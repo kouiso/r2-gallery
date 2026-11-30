@@ -525,6 +525,50 @@ void main() {
     app.dispose();
   });
 
+  testWidgets('#24: 差し替えで読み込み直している間にロックされたら、解除の後に読み込みが終わっても鳴らさない', (tester) async {
+    final app = AppState(bakedEndpoint: '', bakedToken: '')..hasPin = true;
+    final first = _Video();
+    final second = _GatedVideo();
+    final made = <VideoPlayerController>[];
+    Widget view(String url) => MaterialApp(
+          home: Scaffold(
+            body: AppLockScope(
+              app: app,
+              child: VideoView(
+                url: url,
+                controllerFactory: (_) {
+                  final v = made.isEmpty ? first : second;
+                  made.add(v);
+                  return v;
+                },
+                system: _System(),
+              ),
+            ),
+          ),
+        );
+    await tester.pumpWidget(view('https://w.example/m/v.mp4?e=1'));
+    await tester.pump();
+    await tester.pump();
+    expect(first.value.isPlaying, isTrue);
+
+    // 再生中に署名URLが差し替わり、新しい動画の読み込み中にロックされる
+    await tester.pumpWidget(view('https://w.example/m/v.mp4?e=2'));
+    await tester.pump();
+    expect(made, hasLength(2));
+    expect(app.lockNow(), isTrue);
+    await tester.pump();
+    app.unlock();
+    await tester.pump();
+    second.gate.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(second.value.isInitialized, isTrue);
+    expect(second.plays, 0);
+    expect(second.value.isPlaying, isFalse);
+    await _dispose(tester);
+    app.dispose();
+  });
+
   group('#198: 明るさ・音量の操作', () {
     Future<void> drag(
       WidgetTester tester,

@@ -132,6 +132,9 @@ class _FolderBrowseScreenState extends State<FolderBrowseScreen> {
         lib: widget.lib,
         items: target.items,
         index: target.index,
+        // 開いたまま URL が切れた時に、復帰の差し替えをビューアへ届ける（写真タブと同じ）
+        source: _g,
+        readItems: _g.ordered,
         onChanged: () => _g.softRefresh(widget.lib),
         onTrash: (it) => _c.trashOne(context, it));
   }

@@ -188,6 +188,22 @@ class _AlbumApi extends ApiClient {
   }
 }
 
+/// アルバムの行にだけメモがあり、フォルダの応答（objectAt）には無い
+class _NoteAlbumApi extends _AlbumApi {
+  @override
+  Future<AlbumPage> album(String libId, String albumId,
+          {String? cursor, int limit = 60}) async =>
+      AlbumPage(
+          items: [
+            MediaItem(
+                key: 'a.jpg', type: 'image', url: _url('a.jpg'), note: '家族旅行'),
+          ],
+          cursor: null,
+          title: 't',
+          count: 1,
+          readOnly: false);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -324,6 +340,31 @@ void main() {
     // 期限内の行は引き直さない
     await s.openTarget(s.items[0]);
     expect(api.objectAtCalls, ['b.jpg']);
+    s.dispose();
+  });
+
+  test('期限切れの行を引き直しても、アルバムのメモ・撮影日時・表紙は残す', () async {
+    final api = _NoteAlbumApi();
+    final s = AlbumDetailState(api, 'photos', 'al');
+    await s.refresh();
+    s.items = [
+      MediaItem(
+        key: 'a.jpg',
+        type: 'image',
+        url: _url('a-old', expired: true),
+        thumbUrl: _url('a-thumb'),
+        note: '家族旅行',
+        createdAt: 1700000000,
+      ),
+    ];
+    final t = await s.openTarget(s.items[0]);
+    expect(api.objectAtCalls, ['a.jpg']);
+    final row = t!.items[0];
+    // URL は新しい物へ替わり、フォルダの応答に無いメモと撮影日時、期限内の表紙は今の行のまま
+    expect(row.url, contains('a.jpg-fresh'));
+    expect(row.note, '家族旅行');
+    expect(row.createdAt, 1700000000);
+    expect(row.thumbUrl, _url('a-thumb'));
     s.dispose();
   });
 

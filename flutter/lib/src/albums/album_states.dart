@@ -423,9 +423,24 @@ abstract class _PagedMediaState extends ChangeNotifier with _SafeNotify {
       return null;
     }
     if (_disposed || fresh == null) return null;
-    final row = it.lib != null && fresh.lib == null
-        ? MediaItem.fromJson({...fresh.toJson(), 'lib': it.lib})
-        : fresh;
+    // フォルダの応答はアルバム固有のメモ・撮影日時・表紙を持たないので、今の行を土台にして
+    // 署名URLだけを新しい物へ替える（そのまま置き換えるとビューアのメモ欄が空になる）
+    final base = items.where((x) => _rowId(x) == _rowId(it)).firstOrNull ?? it;
+    final thumb = base.thumbUrl != null && !signedUrlExpired(base.thumbUrl!)
+        ? base.thumbUrl
+        : (fresh.thumbUrl ?? base.thumbUrl);
+    final row = MediaItem(
+      key: base.key,
+      type: fresh.type,
+      url: fresh.url,
+      thumbUrl: thumb,
+      note: base.note ?? fresh.note,
+      createdAt: base.createdAt ?? fresh.createdAt,
+      size: fresh.size ?? base.size,
+      lib: base.lib ?? it.lib ?? fresh.lib,
+      thumbStored: base.thumbStored,
+      viewUrl: fresh.viewUrl,
+    );
     items = [for (final x in items) _rowId(x) == _rowId(it) ? row : x];
     notifyListeners();
     final at = indexIn(items);

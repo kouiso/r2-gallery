@@ -255,6 +255,9 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                     lib: widget.lib,
                     items: target.items,
                     index: target.index,
+                    // 開いたまま URL が切れた時に、復帰の差し替えをビューアへ届ける（写真タブと同じ）
+                    source: s,
+                    readItems: () => s.items,
                     onChanged: s.refresh);
               } finally {
                 _opening = false;

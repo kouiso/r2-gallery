@@ -402,7 +402,11 @@ class _VideoViewState extends State<VideoView>
     }
     // 解除後に勝手に鳴り出さんよう、背面から戻った時の再開の印も消す
     _wasPlaying = false;
-    if (!_started && widget.active) _startCancelledByLock = true;
+    if (!_started && widget.active) {
+      _startCancelledByLock = true;
+      // 差し替えで引き継いだ「再生中だった」印が残ると、解除後の読み込み完了で鳴ってしまう
+      if (_refreshAutoplay != null) _refreshAutoplay = false;
+    }
   }
 
   @override

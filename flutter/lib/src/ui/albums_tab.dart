@@ -8,6 +8,7 @@ import '../albums/album_states.dart';
 import '../albums/album_widgets.dart';
 import 'folder_browse_screen.dart';
 import '../api/models.dart';
+import '../grid/state_views.dart';
 import '../state/app_state.dart';
 import '../state/write_guard.dart';
 import 'write_guard_notice.dart';
@@ -393,6 +394,9 @@ class _AlbumsTabState extends State<AlbumsTab> {
               ],
             ]),
           ),
+          // 一覧が残っている時の取得失敗（表紙の取り直しが断られた時など）は、一覧の上に帯で知らせる
+          if (h.error != null && (h.albums.isNotEmpty || h.folders.isNotEmpty))
+            ErrorBanner(message: h.error!, onRetry: () => h.load(widget.lib)),
           Expanded(child: content),
         ]);
       },

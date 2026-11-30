@@ -13,6 +13,8 @@ import 'package:r2_gallery/src/api/models.dart';
 import 'package:r2_gallery/src/state/app_state.dart';
 import 'package:r2_gallery/src/ui/albums_tab.dart';
 import 'package:r2_gallery/src/ui/media_tile.dart';
+import 'package:r2_gallery/src/ui/viewer_screen.dart';
+import 'package:r2_gallery/src/grid/state_views.dart';
 
 MediaItem _img(String key, {String? lib, int? at, int? size}) => MediaItem(
     key: key,
@@ -815,6 +817,64 @@ void main() {
     });
   });
 
+  group('開いたビューアへの URL 差し替えの口', () {
+    testWidgets('アルバムの中から開いたビューアは、一覧の変化を受け取る', (t) async {
+      final api = _FakeApi()
+        ..albumList = [const Album(id: 'x', title: '旅', readOnly: false)]
+        ..albumTitle['x'] = '旅'
+        ..albumItems['x'] = [
+          MediaItem(key: '1.jpg', type: 'image', url: 'https://w.example/m/1.jpg?e=9999999999'),
+        ];
+      final app = _app(api);
+      await t.pumpWidget(MaterialApp(
+          home: AlbumDetailScreen(
+              app: app,
+              lib: 'a',
+              album: const Album(id: 'x', title: '旅', readOnly: false))));
+      await t.pumpAndSettle();
+      await t.tap(_tile('1.jpg'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 600));
+      final v = t.widget<ViewerScreen>(find.byType(ViewerScreen));
+      expect(v.source, isNotNull);
+      expect(v.readItems!().map((i) => i.key), ['1.jpg']);
+    });
+
+    testWidgets('フォルダから開いたビューアは、一覧の変化を受け取る', (t) async {
+      final api = _FakeApi()
+        ..tree['f/'] = (
+          items: [
+            MediaItem(key: 'f/1.jpg', type: 'image', url: 'https://w.example/m/f/1.jpg?e=9999999999'),
+          ],
+          folders: <String>[],
+        );
+      final app = _app(api);
+      await t.pumpWidget(
+          _host(FolderBrowseScreen(app: app, lib: 'a', prefix: 'f/')));
+      await t.pumpAndSettle();
+      await t.tap(_tile('f/1.jpg'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 600));
+      final v = t.widget<ViewerScreen>(find.byType(ViewerScreen));
+      expect(v.source, isNotNull);
+      expect(v.readItems!().map((i) => i.key), ['f/1.jpg']);
+    });
+  });
+
+  testWidgets('アルバム一覧: 一覧が出ている時の取得の断りは、一覧の上に帯で知らせる', (t) async {
+    final api = _RejectingAlbumsApi()
+      ..albumList = [const Album(id: 'x', title: '旅', readOnly: false)];
+    final app = _app(api);
+    await t.pumpWidget(_host(AlbumsTab(app: app, lib: 'a')));
+    await t.pumpAndSettle();
+    expect(find.byType(ErrorBanner), findsNothing);
+    api.reject = true;
+    await t.fling(find.byType(CustomScrollView), const Offset(0, 400), 1000);
+    await t.pumpAndSettle();
+    expect(find.byType(ErrorBanner), findsOneWidget);
+    expect(find.text('旅'), findsOneWidget);
+  });
+
   test('期限切れの差し替えが成功したら、前の拒否の帯を消す', () async {
     final api = _ExpiredCoverApi();
     final s = AlbumsHomeState(api);
@@ -870,5 +930,15 @@ class _FailMoreApi extends ApiClient {
         title: 't',
         count: 2,
         readOnly: false);
+  }
+}
+
+/// 取り直しだけが断られる worker（認証切れ）。一覧は最初の取得で出ている
+class _RejectingAlbumsApi extends _FakeApi {
+  bool reject = false;
+  @override
+  Future<List<Album>> albums(String libId) async {
+    if (reject) throw const ApiError(403, 'forbidden');
+    return super.albums(libId);
   }
 }

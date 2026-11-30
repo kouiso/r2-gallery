@@ -379,6 +379,32 @@ void main() {
       expect(ctl.made.last.dataSource, contains('e=2'));
     });
 
+    testWidgets('一覧が署名URLを引き直しても、開いているページを保ったまま新しいURLの動画へ差し替わる', (tester) async {
+      final ctl = _Controllers();
+      MediaItem v(String key, int e) => MediaItem(
+          key: key, type: 'video', url: 'https://w.example/m/$key?e=$e');
+      final feed = _Feed([v('a.mp4', 1), v('b.mp4', 1), v('c.mp4', 1)]);
+      await _pump(
+        tester,
+        _viewer(
+          items: feed.items,
+          initialIndex: 1,
+          source: feed,
+          readItems: () => feed.items,
+          controllerFactory: ctl.create,
+        ),
+      );
+      expect(find.text('b.mp4'), findsOneWidget);
+      expect(ctl.made.last.dataSource, contains('b.mp4?e=1'));
+
+      feed.load([v('a.mp4', 2), v('b.mp4', 2), v('c.mp4', 2)]);
+      await tester.pump();
+      await tester.pump();
+      // ページは b.mp4 のまま、動画だけ新しいURLで作り直される
+      expect(find.text('b.mp4'), findsOneWidget);
+      expect(ctl.made.last.dataSource, contains('b.mp4?e=2'));
+    });
+
     testWidgets('ロックしていなければ、差し替えはその場で動画に反映される', (tester) async {
       final ctl = _Controllers();
       MediaItem v(String url) =>

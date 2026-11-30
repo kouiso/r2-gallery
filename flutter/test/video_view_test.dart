@@ -497,18 +497,20 @@ void main() {
   testWidgets('#24: 読み込み中にロックされた動画は、解除の後に読み込みが終わっても鳴らさない', (tester) async {
     final app = AppState(bakedEndpoint: '', bakedToken: '')..hasPin = true;
     final video = _GatedVideo();
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: AppLockScope(
-          app: app,
-          child: VideoView(
-            url: 'https://w.example/m/a.mp4',
-            controllerFactory: (_) => video,
-            system: _System(),
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AppLockScope(
+            app: app,
+            child: VideoView(
+              url: 'https://w.example/m/a.mp4',
+              controllerFactory: (_) => video,
+              system: _System(),
+            ),
           ),
         ),
       ),
-    ));
+    );
     await tester.pump();
     expect(app.lockNow(), isTrue);
     await tester.pump();
@@ -525,27 +527,29 @@ void main() {
     app.dispose();
   });
 
-  testWidgets('#24: 差し替えで読み込み直している間にロックされたら、解除の後に読み込みが終わっても鳴らさない', (tester) async {
+  testWidgets('#24: 差し替えで読み込み直している間にロックされたら、解除の後に読み込みが終わっても鳴らさない', (
+    tester,
+  ) async {
     final app = AppState(bakedEndpoint: '', bakedToken: '')..hasPin = true;
     final first = _Video();
     final second = _GatedVideo();
     final made = <VideoPlayerController>[];
     Widget view(String url) => MaterialApp(
-          home: Scaffold(
-            body: AppLockScope(
-              app: app,
-              child: VideoView(
-                url: url,
-                controllerFactory: (_) {
-                  final v = made.isEmpty ? first : second;
-                  made.add(v);
-                  return v;
-                },
-                system: _System(),
-              ),
-            ),
+      home: Scaffold(
+        body: AppLockScope(
+          app: app,
+          child: VideoView(
+            url: url,
+            controllerFactory: (_) {
+              final v = made.isEmpty ? first : second;
+              made.add(v);
+              return v;
+            },
+            system: _System(),
           ),
-        );
+        ),
+      ),
+    );
     await tester.pumpWidget(view('https://w.example/m/v.mp4?e=1'));
     await tester.pump();
     await tester.pump();
@@ -709,6 +713,36 @@ void main() {
       expect(rig.system.volumeSets, isEmpty);
       expect(rig.video.volumeSets, isNotEmpty);
       expect(rig.video.volumeSets.last, lessThan(1.0));
+      await _dispose(tester);
+    });
+
+    testWidgets('署名URLの差し替えで、動画の音量を新しいプレイヤーへ引き継ぐ', (tester) async {
+      final system = _System()..vol = null;
+      final made = <_Video>[];
+      Widget view(String url) => MaterialApp(
+        home: Scaffold(
+          body: VideoView(
+            url: url,
+            controllerFactory: (_) {
+              final v = _Video();
+              made.add(v);
+              return v;
+            },
+            system: system,
+          ),
+        ),
+      );
+      await tester.pumpWidget(view('https://w.example/m/a.mp4?e=1'));
+      await tester.pump();
+      await tester.pump();
+      await drag(tester, const Offset(600, 300), 200);
+      final lowered = made.first.value.volume;
+      expect(lowered, lessThan(1.0));
+      await tester.pumpWidget(view('https://w.example/m/a.mp4?e=2'));
+      await tester.pump();
+      await tester.pump();
+      expect(made, hasLength(2));
+      expect(made.last.value.volume, lowered);
       await _dispose(tester);
     });
 

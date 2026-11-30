@@ -182,6 +182,8 @@ class _VideoViewState extends State<VideoView>
           if (!mounted || c != _c) return;
           if (_resumePosition > Duration.zero) {
             await c.seekTo(_resumePosition);
+            // 待つ間にまた差し替わると、控えた設定は次のプレイヤー向け。ここで消費せん
+            if (!mounted || c != _c) return;
           }
           // 再生を始める前に反映する。ロックでの停止や自動再生の取り消しはこの後の _maybeStart が従来どおり行う
           final volume = _carryVolume;
@@ -237,14 +239,14 @@ class _VideoViewState extends State<VideoView>
     // ロックで取り消された開始は、読み込みが解除の後に終わっても自動で鳴らさない
     final cancelledByLock = _startCancelledByLock;
     _startCancelledByLock = false;
-    // 読み込み中に背面へ回っていたら、ここで鳴らさず戻った時に再生する
-    if (_background) {
-      _wasPlaying = true;
-      return;
-    }
     // URL差し替えで作り直した直後に元が止まっていたなら、動かし直さない
     final auto = _refreshAutoplay ?? !cancelledByLock;
     _refreshAutoplay = null;
+    // 読み込み中に背面へ回っていたら、ここで鳴らさず戻った時に再生する（ロックで取り消された開始は戻っても鳴らさん）
+    if (_background) {
+      if (auto) _wasPlaying = true;
+      return;
+    }
     if (!auto) return;
     unawaited(_resumeAfterForeground(_c, ++_resumeGeneration));
   }
@@ -428,10 +430,12 @@ class _VideoViewState extends State<VideoView>
       _resumeGeneration++;
       // 署名URLの引き直しでは同じメディアが新しいURLへ変わるだけなので、
       // 再生位置と再生/一時停止をそのまま引き継ぐ（#24 作業B）
-      _carryBackground = _session?.backgroundAllowed ?? false;
-      _carryVolume = _volumeViaPlayer && _c.value.isInitialized
-          ? _c.value.volume
-          : null;
+      // 前の差し替えの設定がまだ反映前なら、それを残す（初期化前の動画は音量を持たず、セッションも既定のまま）
+      _carryBackground =
+          _carryBackground || (_session?.backgroundAllowed ?? false);
+      if (_volumeViaPlayer && _c.value.isInitialized) {
+        _carryVolume = _c.value.volume;
+      }
       if (_c.value.isInitialized) {
         _resumePosition = _c.value.position;
         _refreshAutoplay = _c.value.isPlaying;

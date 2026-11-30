@@ -1444,10 +1444,12 @@ class GalleryState extends ChangeNotifier {
     }
     // 走っている間に重ねて頼まれても同じ取り直しを待たせる
     final running = _resigning;
-    if (running != null) return running;
+    // 並びを変えた後の行には、前の世代で始めた取り直しは効かん。同じ世代の間だけ使い回す
+    if (running != null && _resigningEpoch == epoch) return running;
     if (!hasExpiredUrls) return Future.value();
     final run = _resignLoaded(lib);
     _resigning = run;
+    _resigningEpoch = epoch;
     return run.whenComplete(() {
       if (identical(_resigning, run)) _resigning = null;
     });
@@ -1456,6 +1458,7 @@ class GalleryState extends ChangeNotifier {
   /// 走っている署名URLの差し替え。開く時に、終わるのを待ってからその1件だけの引き直しへ進むため
   /// （待たずに引き直すと、差し替えが替える行まで1件ずつ重ねて取る）。
   Future<void>? _resigning;
+  int _resigningEpoch = 0;
 
   /// 載っている行を ID で新しい行へ差し替える。消えた行や続きのページの
   /// 有無はここでは変えない（差分は softRefresh の仕事）。取り直しは
@@ -1525,7 +1528,7 @@ class GalleryState extends ChangeNotifier {
     // 復帰の差し替えが走っていれば終わりを待つ。それで直っていればそのまま開き、
     // 直らなかった時だけ下でその1件を引き直す（#24 決めた事 5）
     final resigning = _resigning;
-    if (resigning != null) {
+    if (resigning != null && _resigningEpoch == epoch) {
       try {
         await resigning;
       } catch (_) {}

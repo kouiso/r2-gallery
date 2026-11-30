@@ -48,6 +48,8 @@ class AlbumsHomeState extends ChangeNotifier with _SafeNotify {
   /// 作成・名前変更・削除で進める。表紙の取り直しが飛んでいる間に手元で変えた一覧を、
   /// 変える前の時点の答えで上書きしないための印（load と違い取り直しの世代は進めない）
   int _mutations = 0;
+  // 送信中の作成・名前変更・削除の数。裏の取り直しの一覧が、まだ反映されていない変更を巻き戻さんための印
+  int _inflight = 0;
 
   Future<void> load(String lib) async {
     final e = ++_epoch;
@@ -85,7 +87,7 @@ class AlbumsHomeState extends ChangeNotifier with _SafeNotify {
   /// 裏の手入れなので、読み込み中の表示にはせず、断られた時（認証切れなど）だけ帯で見せる。
   /// 回線の不調なら今のアルバムを残す（`load` だと失敗のたびに帯が出て一覧が消える見た目になる）。
   Future<void> refreshIfExpired(String lib) async {
-    if (loading || _resigning || this.lib != lib) return;
+    if (loading || _resigning || _inflight > 0 || this.lib != lib) return;
     if (!albums.any(
         (a) => a.coverUrl != null && signedUrlExpired(a.coverUrl!))) {
       return;
@@ -98,7 +100,7 @@ class AlbumsHomeState extends ChangeNotifier with _SafeNotify {
         api.albums(lib),
         api.folder(lib, prefix: ''),
       ]);
-      if (e != _epoch || m != _mutations) return;
+      if (e != _epoch || m != _mutations || _inflight > 0) return;
       final a = got[0];
       final f = got[1];
       if (a is List<Album>) albums = a;
@@ -107,7 +109,7 @@ class AlbumsHomeState extends ChangeNotifier with _SafeNotify {
       error = null;
       notifyListeners();
     } on Object catch (err) {
-      if (e != _epoch || m != _mutations) return;
+      if (e != _epoch || m != _mutations || _inflight > 0) return;
       if (isClientRejection(err)) {
         error = err.toString();
         notifyListeners();
@@ -140,6 +142,7 @@ class AlbumsHomeState extends ChangeNotifier with _SafeNotify {
   Future<String?> create(String lib, String title) async {
     final tempId = 'pending:${++_tempSeq}';
     _mutations++;
+    _inflight++;
     pending.add(tempId);
     albums = [...albums, Album(id: tempId, title: title, readOnly: false)];
     notifyListeners();
@@ -156,6 +159,8 @@ class AlbumsHomeState extends ChangeNotifier with _SafeNotify {
     } on ApiError catch (e) {
       albums = albums.where((a) => a.id != tempId).toList();
       err = e.toString();
+    } finally {
+      _inflight--;
     }
     pending.remove(tempId);
     notifyListeners();
@@ -167,6 +172,7 @@ class AlbumsHomeState extends ChangeNotifier with _SafeNotify {
     final before = albums.where((a) => a.id == albumId).firstOrNull;
     if (before == null) return null;
     _mutations++;
+    _inflight++;
     _replace(albumId, _withTitle(before, title));
     try {
       await api.albumRename(lib, albumId, title);
@@ -177,6 +183,8 @@ class AlbumsHomeState extends ChangeNotifier with _SafeNotify {
         _replace(albumId, before);
       }
       return e.toString();
+    } finally {
+      _inflight--;
     }
   }
 
@@ -186,6 +194,7 @@ class AlbumsHomeState extends ChangeNotifier with _SafeNotify {
     if (at < 0) return null;
     final removed = albums[at];
     _mutations++;
+    _inflight++;
     albums = [...albums]..removeAt(at);
     notifyListeners();
     try {
@@ -197,6 +206,8 @@ class AlbumsHomeState extends ChangeNotifier with _SafeNotify {
         notifyListeners();
       }
       return e.toString();
+    } finally {
+      _inflight--;
     }
   }
 

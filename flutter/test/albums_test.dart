@@ -875,6 +875,23 @@ void main() {
     expect(find.text('旅'), findsOneWidget);
   });
 
+  test('作成の送信中に期限切れの取り直しが走っても、作成中の行を消さない', () async {
+    final gate = Completer<String>();
+    final api = _CreateGatedApi(gate);
+    final s = AlbumsHomeState(api);
+    await s.load('a');
+    final creating = s.create('a', '新規');
+    await Future<void>.delayed(Duration.zero);
+    expect(s.albums.map((a) => a.title), contains('新規'));
+    // 送信中の復帰では取り直さん（一覧にまだ無い作成中の行を巻き戻すため）
+    await s.refreshIfExpired('a');
+    expect(s.albums.map((a) => a.title), contains('新規'));
+    gate.complete('new-id');
+    expect(await creating, isNull);
+    expect(s.albums.any((a) => a.id == 'new-id' && a.title == '新規'), isTrue);
+    s.dispose();
+  });
+
   test('期限切れの差し替えが成功したら、前の拒否の帯を消す', () async {
     final api = _ExpiredCoverApi();
     final s = AlbumsHomeState(api);
@@ -897,6 +914,14 @@ class _GatedObjectApi extends _FakeApi {
     await gate.future;
     return null;
   }
+}
+
+/// 作成の返事を外から止めておける worker。表紙のURLは期限切れ。
+class _CreateGatedApi extends _ExpiredCoverApi {
+  _CreateGatedApi(this.gate);
+  final Completer<String> gate;
+  @override
+  Future<String> albumCreate(String lib, String title) => gate.future;
 }
 
 /// 一覧の取得は常に成功する（表紙のURLは期限切れ）。

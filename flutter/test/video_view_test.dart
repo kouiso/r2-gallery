@@ -746,6 +746,39 @@ void main() {
       await _dispose(tester);
     });
 
+    testWidgets('読み込み待ちの間にもう一度URLが変わっても、音量は最後のプレイヤーへ届く', (tester) async {
+      final system = _System()..vol = null;
+      final made = <_Video>[];
+      Widget view(String url) => MaterialApp(
+        home: Scaffold(
+          body: VideoView(
+            url: url,
+            controllerFactory: (_) {
+              // 2本目は読み込みを止めておき、その間に3本目へ差し替える
+              final v = made.length == 1 ? _GatedVideo() : _Video();
+              made.add(v);
+              return v;
+            },
+            system: system,
+          ),
+        ),
+      );
+      await tester.pumpWidget(view('https://w.example/m/a.mp4?e=1'));
+      await tester.pump();
+      await tester.pump();
+      await drag(tester, const Offset(600, 300), 200);
+      final lowered = made.first.value.volume;
+      expect(lowered, lessThan(1.0));
+      await tester.pumpWidget(view('https://w.example/m/a.mp4?e=2'));
+      await tester.pump();
+      await tester.pumpWidget(view('https://w.example/m/a.mp4?e=3'));
+      await tester.pump();
+      await tester.pump();
+      expect(made, hasLength(3));
+      expect(made.last.value.volume, lowered);
+      await _dispose(tester);
+    });
+
     testWidgets('触った時点で現在値と変更対象を出す', (tester) async {
       final rig = await _pump(tester);
       rig.system.bright = 0.37;

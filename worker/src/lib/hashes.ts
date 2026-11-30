@@ -230,6 +230,12 @@ export interface EnsureResult {
  * 小さい写真ばかりの回は終わりの 1 回だけになり、大きい動画の回は 1 本ごとに残る
  */
 const FLUSH_BYTES = 32 * 1024 * 1024;
+/**
+ * 量に届かなくても、前に書いてからこれだけ経ったら書く。小さい物でも読むのが遅い回に途中で
+ * 切られると、終わりの 1 回だけでは 1 回ぶんの計算が全部残らないため。アプリの受け取りの
+ * 待ち時間（5 分）よりずっと短くする
+ */
+const FLUSH_MS = 10_000;
 
 /**
  * 渡された物のうち、有効な記録が無い物を計算して記録する。小さい物から進める
@@ -265,7 +271,9 @@ export async function ensureHashes(
   let hashed = 0;
   let fresh = new Map<string, HashRecord>();
   let freshBytes = 0;
+  let flushedAt = Date.now();
   const flush = async () => {
+    flushedAt = Date.now();
     if (!fresh.size) return;
     const batch = fresh;
     fresh = new Map();
@@ -288,7 +296,7 @@ export async function ensureHashes(
       entry = undefined;
     }
   };
-  // 同時に開ける接続に上限があるので 4 本ずつ読み、溜まった量ごとに記録する。最後にまとめて
+  // 同時に開ける接続に上限があるので 4 本ずつ読み、溜まった量か経った時間ごとに記録する。最後にまとめて
   // 書くと、途中で落ちた時に 1 件も残らず、次の呼び出しも同じ所で落ち続ける
   for (let j = 0; j < picked.length; j += 4) {
     await Promise.all(
@@ -301,7 +309,7 @@ export async function ensureHashes(
         known.set(row[0], got.sha256);
       }),
     );
-    if (freshBytes >= FLUSH_BYTES) await flush();
+    if (freshBytes >= FLUSH_BYTES || Date.now() - flushedAt >= FLUSH_MS) await flush();
   }
   await flush();
   return { known, hashed, pending: todo.length - picked.length, skipped, entry };

@@ -130,6 +130,8 @@ interface Library {
   recorded: number;
   /** 記録の無い、中身が同じ 2 枚の組の数。走査はこれを計算する */
   pairs: number;
+  /** 一覧に無い（もう消えた）物の記録。走査の終わりの掃除で落ちる */
+  gone?: string[];
 }
 
 /**
@@ -164,6 +166,7 @@ async function seedLibrary(id: string, o: Library): Promise<void> {
     if (tasks.length >= 100) await flush();
   }
   await flush();
+  for (const key of o.gone ?? []) items[key] = { size: 1, etag: "gone", sha256: "0".repeat(64) };
   await env.META.put(hashesPath(id), JSON.stringify({ version: 1, items }));
 }
 
@@ -196,19 +199,29 @@ describe("重複の走査が記録ファイルを読み書きする回数", () =
     },
     async () => {
       const id = "hio1";
+      const gone = `${id}/gone.jpg`;
       // 200 組 = 400 件。既定の予算（1 回 200 件）で 2 回の呼び出しに分かれる
-      await seedLibrary(id, { recorded: 3000, pairs: 200 });
+      await seedLibrary(id, { recorded: 3000, pairs: 200, gone: [gone] });
       const r = await scanUntilDone(id);
       console.log("hashes-io", id, JSON.stringify({ ...r, perCall: undefined }), r.perCall);
 
       expect(r.hashed).toBe(400);
-      expect(r.calls).toBe(2);
-      for (const c of r.perCall) {
-        // 読むのは呼び出しの頭の 1 回だけ（書いた後に読み直さない）
-        expect(c.gets).toBeLessThanOrEqual(1);
-        // 書くのは計算し終えた時の 1 回と、走査の終わりの掃除の 1 回まで
-        expect(c.puts).toBeLessThanOrEqual(2);
-      }
+      // 読むのは呼び出しの頭の 1 回だけ（書いた後に読み直さない）。書くのは計算し終えた時の
+      // 1 回だけで、走査を終える回だけ掃除の 1 回が足される（以前は 1 回の呼び出しで 6〜7 回読み、5 回書いた）
+      expect(r.perCall.map((c) => [c.gets, c.puts])).toEqual([
+        [1, 1],
+        [1, 2],
+      ]);
+      // 掃除は直前に書いた時の etag を条件にして書けた（読み直していない）。消えた物の記録は落ち、
+      // 計算した記録と元からの記録は残る
+      const items = (
+        (await (await env.META.get(hashesPath(id)))!.json()) as {
+          items: Record<string, unknown>;
+        }
+      ).items;
+      expect(items[gone]).toBeUndefined();
+      expect(Object.keys(items).filter((k) => k.startsWith(`${id}/dup/`))).toHaveLength(400);
+      expect(Object.keys(items).filter((k) => k.startsWith(`${id}/rec/`))).toHaveLength(3000);
     },
   );
 

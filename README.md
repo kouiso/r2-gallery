@@ -155,7 +155,7 @@ Only the Worker writes it — digests it computed itself, or that R2 verified on
 same `etag`. Digests are computed lazily, only for objects that share a byte size with another one
 (`POST /v1/:lib/duplicates/scan`, bounded by `DUP_SCAN_BYTES` and `DUP_SCAN_OBJECTS` per call; objects above
 `DUP_MAX_OBJECT_BYTES` are skipped). Each call reads the hashes file once and writes it once per 32 MB
-hashed (plus once at the end), not once per object batch. To fill the digests of an existing library
+or 10 s of hashing (plus once at the end), not once per object batch. To fill the digests of an existing library
 from a PC instead of keeping the app's "中身を確認中…" screen open, run
 `R2G_ENDPOINT=... R2G_TOKEN=... node tools/duplicate-scan.mjs --lib <id>` (it only calls the scan
 endpoint until `pending` is 0; the Worker still does the hashing). `GET /v1/:lib/duplicates` returns the groups,

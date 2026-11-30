@@ -59,8 +59,9 @@ Canonical skills live in `.agents/skills/<name>/SKILL.md`:
 - `fad-distribute` — merging to `main` ships the APK to Firebase App Distribution automatically (operator-managed `r2-flutter-build` lane); confirm or force a release.
 - `fad-invite` — FAD のテスター追加・削除: `fad-invite`. Run it before adding or removing any tester (one person at a time: env, project, OS, person).
 - `worker-deploy` — deploy `worker/` to the `r2-gallery` Cloudflare Worker without local CF credentials.
+- `review-pr` — review a PR (no argument: read-only, ends at an HTML sheet; `pending <PR>`: posts a pending review draft). Mirrored in full (with `assets/`) under `.claude/skills/`, not as a stub.
 
-Claude Code resolves the generated stubs under `.claude/skills/` which point at the canonical files; other agents read `.agents/skills/` directly.
+Claude Code resolves the generated stubs under `.claude/skills/` which point at the canonical files (skills that ship `assets/`, such as `review-pr`, are mirrored verbatim instead); other agents read `.agents/skills/` directly.
 
 ## GitHub Project での作業管理
 

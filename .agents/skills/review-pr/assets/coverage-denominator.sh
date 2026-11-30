@@ -45,7 +45,7 @@ for PR in "$@"; do
   # 紐づく Issue の集合 = closingIssuesReferences ∪ PR本文の Closes/Refs/#NNNN/issue URL。
   # closingIssuesReferences だけでは足りん: base が別PRやと GitHub が Closes を紐付けへんし、
   # 「Refs: <親Issue>」は最初から紐付け対象やない。2026-08-10 に落としたのはこの2つ
-  # (myfans#17954 = Refs だけ / myfans#20983 = base が別PRで未紐付け)。
+  # (example-site#17954 = Refs だけ / example-site#20983 = base が別PRで未紐付け)。
   { printf '%s' "$meta" | jq -r '.closingIssuesReferences[]? | "\(.repository.owner.login)/\(.repository.name) \(.number)"'
     printf '%s' "$body" \
       | grep -oE '(https?://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[0-9]+|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+)' \

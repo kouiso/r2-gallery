@@ -77,7 +77,7 @@ Phase 3e のカウントが 0 件やと**示してから**言う。示さずに�
 Detection: `MODE: PENDING` を宣言した AND Phase 3d の件数表を出さずに投稿工程を省略した = VIOLATION。
 Detection: 宣言したモードと、実際に走った Phase の範囲が食い違う = VIOLATION。
 
-Origin: 2026-08-10 — getozinc/myfans-web#3193 で `MODE: PENDING` と宣言しながら Phase 1 の途中で
+Origin: 2026-08-10 — example-org/example-web#3193 で `MODE: PENDING` と宣言しながら Phase 1 の途中で
 結論だけ出し、最後に「PENDING で呼ばれとるけど下書きは作ってへん（重複になるため）」と自分で
 省略を決めた。宣言は厳密側、実行は省力側という都合のええ読み替えやった。
 
@@ -159,7 +159,7 @@ Before executing this command, read the following files:
 - `prompt/skills/review-perspectives.md` — review dimensions and "better way" perspectives
 - `prompt/skills/github-pending-review.md` — GraphQL API for pending review threads
 - `~/.claude/hooks/validate-ghostwrite-tone.sh` — PR comment tone enforcement (rules: Step build-iii below)
-- `~/.claude-work/projects/-Users-kouiso-ghq-getozinc/memory/MEMORY.md` — kouiso's accumulated review policies (Review draft posting policy / Review comment 文体ルール / Finding 採用基準 / 既存 draft 処理 / Spec Fetch Coverage Report / 取得失敗 trial-and-error / 未解決ブロッカー粘着 / Submit 運用)
+- `~/.claude-work/projects/-Users-kouiso-ghq-example-org/memory/MEMORY.md` — kouiso's accumulated review policies (Review draft posting policy / Review comment 文体ルール / Finding 採用基準 / 既存 draft 処理 / Spec Fetch Coverage Report / 取得失敗 trial-and-error / 未解決ブロッカー粘着 / Submit 運用)
 
 ## Trigger
 
@@ -241,7 +241,7 @@ Origin: 2026-08-10 kouiso 「情報を再帰的に取ってきてからレビュ
   </rule>
 
   <rule id="5" priority="P1">
-    <trigger>IF starting a PR review on any getozinc repository</trigger>
+    <trigger>IF starting a PR review on any example-org repository</trigger>
     <action>THEN read REVIEW.md and AGENTS.md before reading a single line of code: `cat $(git rev-parse --show-toplevel)/REVIEW.md && cat $(git rev-parse --show-toplevel)/AGENTS.md`. Extract instant-reject conditions (e.g., `as` ban, `any` ban, DRY mandatory) before reviewing.</action>
     <reason>BECAUSE project-specific rules override generic review instincts. Past incident: REVIEW.md violations (`as jest.Mock`, inline `typeof` guard, DRY) were missed entirely because REVIEW.md was not read first.</reason>
   </rule>
@@ -490,7 +490,7 @@ For each surviving candidate PR's author, search all in-scope repos for paired/c
 Cache by author to avoid duplicate calls:
 
 ```bash
-gh pr list --repo getozinc/<each_repo> --author <author> --state open --json number,title,headRefName,reviewDecision,updatedAt,isDraft
+gh pr list --repo example-org/<each_repo> --author <author> --state open --json number,title,headRefName,reviewDecision,updatedAt,isDraft
 ```
 
 Repos in scope: pull them from the owner, do not hardcode a list.
@@ -559,7 +559,7 @@ Recurse into spec references until **no new URL or path appears**. Targets:
 
 - URLs in PR body / Issue body / all comment bodies / linked SBI / PBI / parent issue / CodeRabbit threads + replies
 - **Path references** in the form `<repo>/<dir>/.../file.ts:42` — fetch the file at the specified line
-- Notion long-term plan migration: https://www.notion.so/6-12-88b408bc2da3837785fe81eb87637c43
+- Notion long-term plan migration: <Notion の仕様書の URL>
 
 Recurse depth ≥ 2 levels. Stop only when a full pass yields zero new URLs / paths.
 
@@ -770,7 +770,7 @@ Detection: any review finding was stated before this script's output appeared = 
 Detection: a coverage table appears in the output but no invocation of the script precedes it = VIOLATION.
 
 Origin: 2026-08-09 kouiso 「さいきてきにみてくれなくてコレやり直し実はさん回目なんですけど」。
-getozinc/myfans-web#3193 で3セッション連続、Phase 1a の再帰を途中で止めたまま指摘を出し、
+example-org/example-web#3193 で3セッション連続、Phase 1a の再帰を途中で止めたまま指摘を出し、
 指摘されてから「考慮漏れでした」と後追いした。Phase 1a/1b はどちらも「手で書く宣言」やったので、
 省いても何も検知されんかった。
 
@@ -806,8 +806,8 @@ Origin: 2026-08-10 kouiso 「いいえみてへんですじゃないだろ。」
 (結論を2回出し、kouiso に「全部見たか」と聞かれて初めて Issue コメント・Figma・Slack の
 未取得を白状した)。散文の義務は「読んだつもり」を止められへん。止まるのは、読むべきものの
 総数が先に**数字で**出とる時だけ。だから2回目の修正は文章やのうてスクリプトにした。
-手で数えた時に落ちたのは myfans#17954(Refsのみで未紐付け・コメント2件に決定ログ)、
-myfans#20983(baseが別PRで未紐付け)、myfans#19344(親のブロッカー・コメント2件)、Figma2枚、Slack1本。
+手で数えた時に落ちたのは example-site#17954(Refsのみで未紐付け・コメント2件に決定ログ)、
+example-site#20983(baseが別PRで未紐付け)、example-site#19344(親のブロッカー・コメント2件)、Figma2枚、Slack1本。
 
 ### Phase 1.5: External Resource Fetch Gate (Mandatory before Phase 2)
 
@@ -841,7 +841,7 @@ Each PR's URL is attempted independently. If one PR's URL is stuck, move on to o
 Detection: 「取得できへん」と報告した AND その資源種別について `ToolSearch` の全件列挙が無い = VIOLATION。
 Detection: 1つのMCPサーバの 403/401 を、そのベンダー全体が取得不能である根拠に使った = VIOLATION。
 
-Origin: 2026-08-27 — myfans-web#3539 のレビューで `mcp__figma__*` が 403、1Password CLI が
+Origin: 2026-08-27 — example-web#3539 のレビューで `mcp__figma__*` が 403、1Password CLI が
 Service Account Deleted やったのを見て「Figma は取得不能」と報告した。同じセッションに
 `mcp__figdiff__*` が別トークン付きで繋がっており、`inspect_node` で一発で取れた。
 kouiso「FIgmaはあんたさすがにとれないの？」「figma のmcpつながってるんだからそれはいけるでしょ」。
@@ -874,7 +874,7 @@ Then ask kouiso (single AskUserQuestion call with these options, in plain Japane
 Detection: 取得失敗について AskUserQuestion を出した AND その本文に full URL が入ってへん = VIOLATION。
 Detection: 取得失敗報告の表を出さずに AskUserQuestion へ進んだ = VIOLATION。
 
-Origin: 2026-08-24 getozinc/myfans-web #3465/#3466/#3471。Notion 仕様書と Slack スレッドが
+Origin: 2026-08-24 example-org/example-web #3465/#3466/#3471。Notion 仕様書と Slack スレッドが
 ログイン壁で開けず、A/B/C/D は出したが URL を貼らんかった。kouiso 「/forge そういう時はリンクを頂戴。」
 
 **Prohibited**:
@@ -939,7 +939,7 @@ Launch one subagent per review dimension (or merged dimension pair, for Small sc
    `SBI主張` — labelled, so the subagent can tell them apart.
 
    **The PBI body alone is not the spec — its comment thread is.** Fetch every comment
-   (`gh api repos/<owner>/mypappy/issues/<pbi>/comments --paginate`) and append a
+   (`gh api repos/<owner>/example-app/issues/<pbi>/comments --paginate`) and append a
    `DECISION_LOG` to `SPEC_BASELINE`: one line per comment that decides a value, an item
    list, an ordering, a gating tier, or an out-of-scope call, as
    `<date> <author>: <decision verbatim>`. Sort ascending. **The latest decision wins over
@@ -968,7 +968,7 @@ Launch one subagent per review dimension (or merged dimension pair, for Small sc
      = VIOLATION (fetching is not using).
 
    Origin: 2026-07-31 kouiso 「レビューの時はまず先にPBIの仕様を確認しないとダメです」。
-   getozinc 4PR のレビューで PBI mypappy#1187 / #1843 を Phase 1 で取得済みやったのに、
+   example-org 4PR のレビューで PBI example-app#1187 / #1843 を Phase 1 で取得済みやったのに、
    subagent へ渡した仕様は実装者が書いた SBI 本文から作っており、PBI の AC と対象外
    （「メッセージの種類」を含めない・公式アカウントのみは対象外・項目構成はさがす画面と
    #914 に一致させる）が照合基準に入ってへんかった。取得と使用が別物やった。
@@ -1101,7 +1101,7 @@ Procedure:
      name the behavior that is wrong, not the style that differs.
 
    BECAUSE the 2a template states these and the 2d template did not, 2d was the only lane that could
-   feed out-of-scope candidates into Phase 3 — which happened on getozinc/mypappy-api#1523 (2026-07-27):
+   feed out-of-scope candidates into Phase 3 — which happened on example-org/example-app-api#1523 (2026-07-27):
    a 2d NEW finding (then run on Devin) pointed at an unchanged line and consumed reviewer attention before being dropped.
 5. **Output validation**: a round counts only if the FINAL VERDICT block parses with exactly one verdict per submitted finding-id AND `NEW: <n>` equals the number of parseable same-schema NEW findings in the output. Malformed → re-prompt once with a schema reminder; still malformed → treat as transport failure (Fallback rules below), carrying forward any verdicts already obtained.
 6. **Debate loop (R2, R3)**: for each `REFUTED`, parent re-reads the actual diff lines and either concedes (drop/downgrade, record why) or rebuts with diff evidence. Re-submit ONLY contested items — but each round's prompt is self-contained: it re-references the payload files AND includes the prior round's verdict block + the parent's rebuttals (each `codex exec` run is stateless; never assume it remembers R1). R1 = initial pass; each re-submission increments R; validation re-prompts do not increment. Stop at `CONSENSUS: YES` or after R3 — surviving objections are recorded as unresolved.
@@ -1211,8 +1211,8 @@ Detection: a configuration value (a label, a base branch, a feature flag, a depl
 Detection: a finding kept `[MUST]` on a surface that is closed by default = VIOLATION.
 
 Origin: 2026-07-30 kouiso 「webはいままいぺーじや課金管理以外のきのうはつかえなかったようなきが
-します」→「私から指摘が出る時点で配慮が足りないです」。getozinc/mypappy-api#1483 で
-「web の男性ユーザーが解除できないぼかしを踏む」を `[MUST]` として立てたが、mypappy-web は
+します」→「私から指摘が出る時点で配慮が足りないです」。example-org/example-app-api#1483 で
+「web の男性ユーザーが解除できないぼかしを踏む」を `[MUST]` として立てたが、example-app-web は
 `IS_CLOSING_STARTED` でサービス終了に向けて閉じる作りで、検索画面は閉鎖案内に差し替わる。
 `src/pages/search/index.tsx` と `UserCard.tsx` の存在だけを根拠にして、そのフラグを読まんかった。
 実際は広告審査のため `ENABLE_WEB_FEATURES = true` で一時的に開いとっただけで、恒久的な欠陥やなく
@@ -1334,7 +1334,7 @@ Detection: 3e AskUserQuestion offered Approve AND the diff touches rendered UI A
 did not say the screen was unseen = VIOLATION.
 Detection: the sheet `.closer` says 「Approve を止める理由にはならん」 for an unseen UI change = VIOLATION
 (that sentence is the decision being taken away from kouiso).
-Origin: 2026-09-04 myfans-web#3624 — 27-line profile-metric change, screen never seen, sheet said
+Origin: 2026-09-04 example-web#3624 — 27-line profile-metric change, screen never seen, sheet said
 「Approve を止める理由にはならん」, question offered only Approve/skip. kouiso「必要ないのか
 サボったのかどっち？」「だから俺が契約終了になるんだよ。なんでてめえはおなじみすばっかりするねん」.
 
@@ -1439,7 +1439,7 @@ Detection: the post set for one PR has zero suggestion blocks AND ≥1 finding w
 Origin: 2026-07-30 kouiso 「フランクにするのと簡潔単純明快にするのと、suggestion 入れられる
 ところにはsuggestion いれるのと、インラインコメントにできないやつは基本的にはupしないのと、
 90%以下のときは保険にするって言うルール守ってなくない？」— 何度目かの同じ指摘。
-getozinc 6PR の下書き9件で、9件全部が `[MUST] (BUG)` を本文頭に出し、suggestion は 1/9、
+example-org 6PR の下書き9件で、9件全部が `[MUST] (BUG)` を本文頭に出し、suggestion は 1/9、
 リリース順の相談が2件（うち1件は PR 本文行き）混ざり、本文は断定のまま末尾に「〜と思います」を
 足す形になっとった。原因はこのファイル自身にあった。build-iii の Required format が
 `[<TAG>] (<CATEGORY>)` を**必須**にしており、rule 5 は `(CATEGORY)` だけ禁じて `[MUST]` を
@@ -1564,7 +1564,7 @@ Detection: the finding's own evidence lists more sites than the posted body does
 
 Origin: 2026-07-30 kouiso 「レビュイーはその2箇所をきっちり直した。でも同じ値を組み立てる経路は
 3箇所あって、チャット一覧の分が名指しから漏れとった。だから直らん。→ コレ最悪なので次絶対
-起きないように防いで欲しいです」。getozinc/mypappy-api#1483 で `isPrivate` を詰めてへん箇所を
+起きないように防いで欲しいです」。example-org/example-app-api#1483 で `isPrivate` を詰めてへん箇所を
 2つだけ名指しし、3箇所目（chat の生SQL経路）を列挙せんかった。レビュイーは名指しされた2箇所を
 直し、3箇所目が残ってレビューが1往復増えた。§2a dimension 3 の "search ALL callers" は
 指摘を**見つける**側にだけ在って、**投稿する本文**に総数を書かせる手順が無かった。
@@ -1585,7 +1585,7 @@ Detection: a comment restates a point already made in the same comment = VIOLATI
 
 Every user-facing report, HTML sheet, and chat summary about a review MUST identify each PR as
 **repo + #number + PR title** on first mention, e.g.
-`mypappy-api#1483 — feat: 女性プロフィール写真の2枚目以降をポイント消費で閲覧可能にする`.
+`example-app-api#1483 — feat: 女性プロフィール写真の2枚目以降をポイント消費で閲覧可能にする`.
 A bare `api#1483` or `#1483` is not enough: kouiso runs several PR reviews at once, and a number
 alone forces a lookup to remember which feature it is.
 
@@ -1986,7 +1986,7 @@ Detection: `reviewDecision` か失敗チェックを「詰まり」「ブロッ�
   AND それが必須設定であることを示してへん = VIOLATION。
 Detection: 帳票で赤いけど止めてへん状態を、止める仕組みと同じ表に並べた = VIOLATION。
 
-Origin: 2026-08-25 getozinc/myfans-web#3471。`CHANGES_REQUESTED` と赤い Vercel を
+Origin: 2026-08-25 example-org/example-web#3471。`CHANGES_REQUESTED` と赤い Vercel を
 「詰まり2つ」として帳票の1つの表に赤字で並べ、`.lede` に「マージは今まだ通らん」、
 Approve 可否の列に「いいえ」と書いた。実際は rulesets が空・保護が 404・直近の #3498 が
 CHANGES_REQUESTED のままマージ済みで、何も止めてへんかった。Phase 4c はこの時すでに

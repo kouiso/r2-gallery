@@ -4,7 +4,7 @@
 # Why this exists: Phase 1a ("recurse until no new URL appears") and Phase 1b
 # ("print the coverage table") were both things the model narrated by hand. Under
 # time pressure the narration got skipped and the review ran on a partial spec —
-# three times on getozinc/myfans-web#3193 alone (2026-08-07 .. 2026-08-09).
+# three times on example-org/example-web#3193 alone (2026-08-07 .. 2026-08-09).
 # Fetching 13 SBIs one at a time is ~26 round trips, so skipping was cheaper than
 # complying. This script inverts that: full fetch is ONE call, and the coverage
 # table is its stdout, so the table cannot exist without the fetch having happened.
@@ -53,7 +53,7 @@ mapfile -t ISSUES < <(jq -r '.closingIssuesReferences[]? | "\(.repository.owner.
 
 # also pick up bare issue references written in the PR body (parent PBI etc.)
 # The parent PBI is often named ONLY in a conversation comment (a handoff doc), never
-# in the PR body — that is how getozinc/myfans#17854 was missed. Scan every comment
+# in the PR body — that is how example-org/example-site#17854 was missed. Scan every comment
 # surface, not just the body.
 mapfile -t BODYISSUES < <( { jq -r .body "$pr_json"; \
     jq -r '.[].body // ""' "$OUT/pr-conversation.json" 2>/dev/null; \

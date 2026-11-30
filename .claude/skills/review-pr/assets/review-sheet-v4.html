@@ -138,7 +138,7 @@ table.fl .loc{font-family:ui-monospace,Menlo,monospace;font-size:.75rem;color:va
   <h1>PBI 3本ぶら下がりの6PR再レビュー — 投稿する指摘 25件</h1>
   <p class="act">結論: <b>6本ぜんぶ Approve はできひん。</b>投稿する指摘は<b>25件</b>（MUST 8 ・ SHOULD 15 ・ 判断待ち 2）。（今回はkouisoの依頼で、MUST/SHOULD以外の参考指摘は非表示にしています）</p>
   <p class="act" style="margin-top:.7rem;font-size:.9375rem">推奨マージ順: <b>api#1530 → native#1958 ＋ web#1188 → api#1483 → native#1904</b></p>
-  <p class="src">mypappy#742 / #1817 / #1787 ぶら下がりの6PR · stogashi146 の api#1523 は除外</p>
+  <p class="src">example-app#742 / #1817 / #1787 ぶら下がりの6PR · <別の作者> の api#1523 は除外</p>
 </section>
 
 <h2>PRごとの Approve可否 と 必要な指摘</h2>
@@ -460,7 +460,7 @@ Me.icons に `isPrivate` を足して、表示用のURLと updateProfile 入力�
   </dl>
   <p class="pc"><span>コードだけ <b>88%</b></span><span>実機込み <b>55%</b></span><span>未測: おすすめカードから実際に買って確かめとらん</span></p>
   <details><summary>投稿する文面（既存スレッドへの返信）</summary>
-<pre><code>@nokotojon こちらも同じ結論でした。
+<pre><code>@<レビュー相手> こちらも同じ結論でした。
 
 `handlePurchaseSuccess` が dispatch している `updateUserInList` は UserDetailSlice を更新しますが、
 Card の user は RecommendationModal から渡る RecommendedUsersSlice 由来なので届かない気がします。
@@ -661,8 +661,8 @@ Issue のテスト項目「別のボトムタブへ移動→メッセージタ�
 <h2>どこまで調べたか</h2>
 <details class="trail">
   <summary>読んだもの・かけた検証</summary>
-  <p><b>仕様</b>: 親のPBI 3本（mypappy#742 / #1817 / #1787）の本文と、ぶら下がるコメント62件。子のSBI 6本。PRのコメント241件（うち kouiso の指摘は inline 21件・本文12件）。Figma は確定版の中身を実際に開いて、絞り込みの画面が2枚とも表示状態で存在することと、画面の文言を確認した。Notion のリンクは全部で0件やった。</p>
-  <p><b>対象の確定</b>: PBI から辿れるPRはこの6本で全部。他に紐づくものは無かった。stogashi146 の api#1523 は指示どおり外した。</p>
+  <p><b>仕様</b>: 親のPBI 3本（example-app#742 / #1817 / #1787）の本文と、ぶら下がるコメント62件。子のSBI 6本。PRのコメント241件（うち kouiso の指摘は inline 21件・本文12件）。Figma は確定版の中身を実際に開いて、絞り込みの画面が2枚とも表示状態で存在することと、画面の文言を確認した。Notion のリンクは全部で0件やった。</p>
+  <p><b>対象の確定</b>: PBI から辿れるPRはこの6本で全部。他に紐づくものは無かった。<別の作者> の api#1523 は指示どおり外した。</p>
   <p><b>レビュー</b>: 6本を別々の担当が並行で見て、6つの観点（規約・不具合・影響範囲・書き方・速さ・要件との一致）を全ファイルに当てた。</p>
   <p><b>敵対レビュー</b>: Codex は使用量の上限で 8/5 まで使えんかったので、Claude で独立2本を立てた。1本は「本当にその通り動くか」を実ファイルで追う担当、もう1本は「このPRのせいか、範囲外やないか、重複やないか」を潰す担当。この2本で 18件 → 9件 に絞れた。</p>
   <p><b>2本が割れた3件</b>: #1919 のタブの件は、こちらで <code>ThemedTabView</code> を開いてタブの見出しが描画されとることを確認し、「切替できん」やなく「自動で移らんだけ」と裁定した。</p>

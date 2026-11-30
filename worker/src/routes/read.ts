@@ -18,6 +18,7 @@ import { trashRetentionDays } from "../lib/objects";
 import { loadAlbums, loadIndex, mediaFor, otherAlbum } from "../lib/store";
 import type { GlobalAlbum, GlobalAlbumItem, IndexAlbum } from "../lib/store";
 import { signedUrl } from "../lib/sign";
+import { loadTitlesBestEffort } from "../lib/titles";
 
 export function handleLibraries(env: Env): Response {
   return json({
@@ -203,6 +204,13 @@ export async function handleAlbum(
       }),
     );
   }
+  const titleMaps = new Map(
+    await Promise.all(
+      [...new Set(slice.map(libOf))].map(
+        async (id) => [id, await loadTitlesBestEffort(env, id)] as const,
+      ),
+    ),
+  );
   const items = await Promise.all(
     slice.map((i) =>
       mediaFor(
@@ -211,6 +219,7 @@ export async function handleAlbum(
         libOf(i),
         i,
         i.thumb ? undefined : catalogs.get(libOf(i))?.hasThumb(i.key),
+        titleMaps.get(libOf(i))?.[i.key],
       ),
     ),
   );
@@ -313,11 +322,17 @@ export async function handleFolders(
     const at = parseFolderCursor(viewSort, cursor);
     const start = at ? indexAfter(viewSort, view.points, at) : 0;
     const slice = view.files.slice(start, start + 200);
+    const titles = await loadTitlesBestEffort(env, lib);
     const items = await Promise.all(
       slice.map(([key, size, uploaded]) =>
-        mediaFor(env, origin, lib, { key, createdAt: uploaded }, catalog?.hasThumb(key)).then(
-          (m) => ({ ...m, size }),
-        ),
+        mediaFor(
+          env,
+          origin,
+          lib,
+          { key, createdAt: uploaded },
+          catalog?.hasThumb(key),
+          titles[key],
+        ).then((m) => ({ ...m, size })),
       ),
     );
     const last = view.points[start + slice.length - 1];
@@ -341,9 +356,17 @@ export async function handleFolders(
       MEDIA_EXT.test(o.key) &&
       (!recursive || (!o.key.startsWith(SYSTEM_PREFIX) && !o.key.startsWith(TRASH_PREFIX))),
   );
+  const titles = await loadTitlesBestEffort(env, lib);
   const items = await Promise.all(
     files.map((o) =>
-      mediaFor(env, origin, lib, { key: o.key, createdAt: o.uploaded.getTime() }).then((m) => ({
+      mediaFor(
+        env,
+        origin,
+        lib,
+        { key: o.key, createdAt: o.uploaded.getTime() },
+        undefined,
+        titles[o.key],
+      ).then((m) => ({
         ...m,
         size: o.size,
       })),

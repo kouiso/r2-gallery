@@ -152,6 +152,14 @@ function writeExtraFile(raw, dir) {
     .flatMap((line) => line.split(","))
     .map((w) => w.trim())
     .filter(Boolean);
+  // 写し元の load_extra は「#」で始まる行を注釈として捨てるため、語の頭の「#」は禁止語が黙って効かなくなる。
+  // 秘密の中身を出さないよう、語そのものは message に入れず番号だけ示して止める。
+  const hashIndex = words.findIndex((w) => w.startsWith("#"));
+  if (hashIndex >= 0) {
+    throw new Error(
+      `QN_FORBIDDEN_WORDS の ${hashIndex + 1} 番目の語が「#」で始まっています。注釈は行頭の「#」だけで書き、語の頭には使わないでください`,
+    );
+  }
   if (words.length === 0) return null;
   const file = path.join(dir, `public-text-extra-${process.pid}.txt`);
   fs.writeFileSync(file, `${words.join("\n")}\n`, { mode: 0o600 });

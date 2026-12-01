@@ -586,6 +586,14 @@ describe("owner rules from QN_PUBLIC_TEXT_RULES and words from QN_FORBIDDEN_WORD
     expect(r.hits).toEqual([{ rule: "追加の禁止語 2 番目", line: 1, count: 1 }]);
     expect(caller.writeExtraFile("# だけ\n , ,\n", dir)).toBe(null);
   });
+
+  it("stops with an error instead of silently dropping a word that starts with #", () => {
+    const dir = makeTmpDir();
+    expect(() => caller.writeExtraFile("サンプル商事,#秘密チャンネル", dir)).toThrow(/2 番目/);
+    expect(() => caller.writeExtraFile("a\n # b", dir)).toThrow(/2 番目/);
+    // 値そのものは error message に出さない
+    expect(() => caller.writeExtraFile("a,#秘密チャンネル", dir)).not.toThrow(/秘密チャンネル/);
+  });
 });
 
 describe("workflow wiring", () => {

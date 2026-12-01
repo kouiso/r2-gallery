@@ -20,4 +20,4 @@ javac -d "$OUT" \
 
 java -cp "$OUT" app.r2gallery.r2_gallery.PipPolicyProbe
 java -cp "$OUT" app.r2gallery.r2_gallery.ForegroundPromotionProbe
-java -cp "$OUT" app.r2gallery.r2_gallery.PickSpecProbe
+java -cp "$OUT" app.r2gallery.r2_gallery.PickSpecProbe "$SRC/main/kotlin/$PKG/UploadPicker.kt"

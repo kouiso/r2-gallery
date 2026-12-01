@@ -1,5 +1,8 @@
 package app.r2gallery.r2_gallery;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.Arrays;
 
 /**
@@ -11,7 +14,28 @@ public final class PickSpecProbe {
         if (!got.equals(want)) throw new AssertionError(name + ": " + got + " != " + want);
     }
 
-    public static void main(String[] args) {
+    private static void has(String name, String src, String needle) {
+        if (!src.contains(needle)) throw new AssertionError(name + ": missing " + needle);
+    }
+
+    private static void lacks(String name, String src, String needle) {
+        if (src.contains(needle)) throw new AssertionError(name + ": must not contain " + needle);
+    }
+
+    public static void main(String[] args) throws Exception {
+        // PickSpec だけ検査しても UploadPicker.kt が OPEN_DOCUMENT へ戻れば退行を見逃すので、
+        // Intent を組む Kotlin 側の行も読んで、PickSpec 経由であることと持続権利の要求が無いことを確かめる
+        if (args.length < 1) throw new AssertionError("UploadPicker.kt のパスが要る");
+        String kt = new String(Files.readAllBytes(Paths.get(args[0])), StandardCharsets.UTF_8);
+        has("intent from PickSpec", kt, "Intent(PickSpec.action())");
+        has("category from PickSpec", kt, "addCategory(PickSpec.openableCategory())");
+        has("mime from PickSpec", kt, "putExtra(Intent.EXTRA_MIME_TYPES, PickSpec.mimeTypes())");
+        has("multiple from PickSpec", kt,
+                "putExtra(Intent.EXTRA_ALLOW_MULTIPLE, PickSpec.allowMultiple())");
+        has("read grant", kt, "addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)");
+        lacks("no OPEN_DOCUMENT", kt, "ACTION_OPEN_DOCUMENT");
+        lacks("no persistable flag", kt, "FLAG_GRANT_PERSISTABLE_URI_PERMISSION");
+
         // Google フォト等の DocumentsProvider 以外の選び先が要るので GET_CONTENT。
         // OPEN_DOCUMENT にすると Files（DocumentsUI）だけになり #219 の退行になる
         is("action", PickSpec.action(), "android.intent.action.GET_CONTENT");

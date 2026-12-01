@@ -629,6 +629,26 @@ describe("email allow list", () => {
   });
 });
 
+describe("noreply exception is limited to the email rule", () => {
+  it("keeps extra forbidden words that look like a noreply local part", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "tc-"));
+    const file = caller.writeExtraFile("Acme", dir);
+    const r = caller.runPublicCheck("Acme@noreply.github.com\nok", { extraFile: file });
+    expect(r.ok).toBe(false);
+    expect(r.hits.map((h) => h.rule)).toEqual(["追加の禁止語 1 番目"]);
+  });
+
+  it("keeps token-shaped text inside a noreply-looking address", () => {
+    const r = caller.runPublicCheck("ghp_abcdefghijkl@noreply.github.com");
+    expect(r.ok).toBe(false);
+  });
+
+  it("still runs owner rules when the body is only a noreply address", () => {
+    const owner = caller.loadOwnerRules('[{"id":"c","pattern":"Acme","flags":"i"}]');
+    expect(caller.runPublicCheck("Acme@noreply.github.com", { ownerRules: owner }).ok).toBe(false);
+  });
+});
+
 describe("workflow wiring", () => {
   const workflow = readFileSync(path.join(ROOT, ".github/workflows/text-checks.yml"), "utf8");
 
@@ -651,6 +671,8 @@ describe("workflow wiring", () => {
 
   it("keeps the PR code out of the runner and separates concurrency per checked object", () => {
     expect(workflow).toContain("ref: ${{ github.event.repository.default_branch }}");
+    // 呼び出し側が既定ブランチに無い間（マージ前）は赤にせず飛ばす
+    expect(workflow).toContain("if: steps.caller.outputs.present == 'true'");
     expect(workflow).toMatch(/group: text-checks-.*github\.event\.comment\.id/);
   });
 });

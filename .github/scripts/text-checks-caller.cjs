@@ -185,20 +185,34 @@ function runCli(script, args, text, extraFile) {
   });
 }
 
+// メール規則の名前（本体 public_text_check.py の RULES）。noreply の除外はこの規則の判定にだけ使う。
+const EMAIL_RULE = "メールアドレス";
+
 // 公開内容チェック。本文が空（終了コード 2）は書いてはいけないものが無いので OK とする。
 // ownerRules は loadOwnerRules の結果。省くと組み込みの規則と追加の禁止語だけで判定する。
+// noreply を除いた本文はメール規則だけに使う。ほかの規則・追加の禁止語は元の本文のまま判定し、
+// noreply に似た語（Acme@noreply.github.com の Acme など）に隠れた禁止語や鍵の形を見落とさない。
 function runPublicCheck(
   text,
   { extraFile = null, ownerRules = { status: "none", rules: [] } } = {},
 ) {
-  const r = runCli("public_text_check.py", [], stripAllowedEmails(text), extraFile);
+  const r = runCli("public_text_check.py", [], text, extraFile);
   if (r.status !== 0 && r.status !== 1 && r.status !== 2)
     throw new Error(`public_text_check.py が終了コード ${r.status} で止まりました`);
   const base = r.status === 2 ? { hits: [], notices: [] } : JSON.parse(r.stdout);
+  let emailHits = [];
+  if (r.status !== 2) {
+    // 追加の禁止語は元の本文の判定で済んでいるので、2回目には渡さない。
+    const e = runCli("public_text_check.py", [], stripAllowedEmails(text), null);
+    if (e.status !== 0 && e.status !== 1 && e.status !== 2)
+      throw new Error(`public_text_check.py が終了コード ${e.status} で止まりました`);
+    if (e.status !== 2) emailHits = JSON.parse(e.stdout).hits.filter((h) => h.rule === EMAIL_RULE);
+  }
   // 本文が空でも、持ち主の規則が読めない時は赤にする（黙って素通りさせない）。
+  // 空かどうかは元の本文で決める。
   const ownerHits =
     r.status === 2 && ownerRules.status !== "unreadable" ? [] : runOwnerRules(text, ownerRules);
-  const hits = [...base.hits, ...ownerHits];
+  const hits = [...base.hits.filter((h) => h.rule !== EMAIL_RULE), ...emailHits, ...ownerHits];
   return { ok: hits.length === 0, hits, notices: base.notices };
 }
 

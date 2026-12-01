@@ -48,7 +48,19 @@ jobs:
             .github/text-checks.config.json
             .github/text-checks.headings.json
           sparse-checkout-cone-mode: false
+      # pull_request_review 系は PR の枝の workflow で動くので、呼び出し側が既定ブランチへ入る前は
+      # ファイルが無く Cannot find module で赤になる。無い間は検査を飛ばし、入った後に動く。
+      - name: Detect caller on default branch
+        id: caller
+        run: |
+          if [ -f .github/scripts/text-checks-caller.cjs ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::text-checks-caller.cjs is not on the default branch yet; skipping."
+          fi
       - name: Run checks
+        if: steps.caller.outputs.present == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           # 追加の禁止語（改行かカンマ区切り）と持ち主の規則（JSON）。リポにもログにも置かない。

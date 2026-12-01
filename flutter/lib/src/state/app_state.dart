@@ -1531,7 +1531,11 @@ class GalleryState extends ChangeNotifier {
     if (resigning != null && _resigningEpoch == epoch) {
       try {
         await resigning;
-      } catch (_) {}
+      } catch (err) {
+        // 差し替えの失敗は _resignLoaded が帯か記録で扱い済み。ここは終わりを待つだけで、
+        // 直ったかは直後の signedUrlExpired で判定し、直らなければ1件を引き直す
+        debugPrint('resign wait failed: $err');
+      }
       if (_disposed) return null;
       final now = ordered();
       final at = now.indexWhere((x) => x.key == it.key && x.lib == it.lib);

@@ -420,7 +420,11 @@ abstract class _PagedMediaState extends ChangeNotifier with _SafeNotify {
     if (resigning != null) {
       try {
         await resigning;
-      } catch (_) {}
+      } catch (err) {
+        // 差し替えの失敗は _resignLoaded が帯か記録で扱い済み。ここは終わりを待つだけで、
+        // 直ったかは直後の signedUrlExpired で判定し、直らなければ1件を引き直す
+        debugPrint('resign wait failed: $err');
+      }
       if (_disposed) return null;
       final at = indexIn(items);
       if (at >= 0 && !signedUrlExpired(items[at].url)) {

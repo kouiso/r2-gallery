@@ -121,6 +121,12 @@ class _VideoViewState extends State<VideoView>
   bool _wasPlaying = false;
   // 署名URLの引き直しで同じ動画が新URLへ変わった時、停止中なら動かし直さないための印（#24 作業B）
   bool? _refreshAutoplay;
+  // 署名URLの引き直しで作り直す時に、利用者が選んだ設定を新しいプレイヤーへ引き継ぐ
+  bool _carryBackground = false;
+  double? _carryVolume;
+  // 読み込み中（まだ再生を始めていない）にロックが掛かった印。ロックは再生の意図を取り消すので、
+  // 解除後の URL 差し替えで null の _refreshAutoplay が「自動再生する」に化けないよう覚えておく
+  bool _startCancelledByLock = false;
   // 初期化が終わる前に背面へ回ることがあるので、コントローラの状態と別に覚えておく
   bool _background = false;
   int _resumeGeneration = 0;
@@ -161,6 +167,7 @@ class _VideoViewState extends State<VideoView>
     _initFailed = false;
     _initError = null;
     _started = false;
+    _startCancelledByLock = false;
     _initializing = false;
     c.addListener(_onTick);
     // PageViewの隣ページは準備だけに留め、可視動画のdecoder所有権を奪わない。
@@ -175,6 +182,17 @@ class _VideoViewState extends State<VideoView>
           if (!mounted || c != _c) return;
           if (_resumePosition > Duration.zero) {
             await c.seekTo(_resumePosition);
+            // 待つ間にまた差し替わると、控えた設定は次のプレイヤー向け。ここで消費せん
+            if (!mounted || c != _c) return;
+          }
+          // 再生を始める前に反映する。ロックでの停止や自動再生の取り消しはこの後の _maybeStart が従来どおり行う
+          final volume = _carryVolume;
+          final background = _carryBackground;
+          _carryVolume = null;
+          _carryBackground = false;
+          if (volume != null) await c.setVolume(volume);
+          if (background && mounted && c == _c) {
+            await _session?.setBackgroundAllowed(true);
           }
         })
         .then((_) {
@@ -218,14 +236,17 @@ class _VideoViewState extends State<VideoView>
     if (_started || !widget.active || isAppLocked) return;
     if (!_c.value.isInitialized) return;
     _started = true;
-    // 読み込み中に背面へ回っていたら、ここで鳴らさず戻った時に再生する
+    // ロックで取り消された開始は、読み込みが解除の後に終わっても自動で鳴らさない
+    final cancelledByLock = _startCancelledByLock;
+    _startCancelledByLock = false;
+    // URL差し替えで作り直した直後に元が止まっていたなら、動かし直さない
+    final auto = _refreshAutoplay ?? !cancelledByLock;
+    _refreshAutoplay = null;
+    // 読み込み中に背面へ回っていたら、ここで鳴らさず戻った時に再生する（ロックで取り消された開始は戻っても鳴らさん）
     if (_background) {
-      _wasPlaying = true;
+      if (auto) _wasPlaying = true;
       return;
     }
-    // URL差し替えで作り直した直後に元が止まっていたなら、動かし直さない
-    final auto = _refreshAutoplay ?? true;
-    _refreshAutoplay = null;
     if (!auto) return;
     unawaited(_resumeAfterForeground(_c, ++_resumeGeneration));
   }
@@ -395,6 +416,11 @@ class _VideoViewState extends State<VideoView>
     }
     // 解除後に勝手に鳴り出さんよう、背面から戻った時の再開の印も消す
     _wasPlaying = false;
+    if (!_started && widget.active) {
+      _startCancelledByLock = true;
+      // 差し替えで引き継いだ「再生中だった」印が残ると、解除後の読み込み完了で鳴ってしまう
+      if (_refreshAutoplay != null) _refreshAutoplay = false;
+    }
   }
 
   @override
@@ -404,9 +430,18 @@ class _VideoViewState extends State<VideoView>
       _resumeGeneration++;
       // 署名URLの引き直しでは同じメディアが新しいURLへ変わるだけなので、
       // 再生位置と再生/一時停止をそのまま引き継ぐ（#24 作業B）
+      // 前の差し替えの設定がまだ反映前なら、それを残す（初期化前の動画は音量を持たず、セッションも既定のまま）
+      _carryBackground =
+          _carryBackground || (_session?.backgroundAllowed ?? false);
+      if (_volumeViaPlayer && _c.value.isInitialized) {
+        _carryVolume = _c.value.volume;
+      }
       if (_c.value.isInitialized) {
         _resumePosition = _c.value.position;
         _refreshAutoplay = _c.value.isPlaying;
+      } else if (_startCancelledByLock) {
+        // 読み込み中にロックされた動画は、差し替えなくても解除後に鳴らない。差し替えでも鳴らさない
+        _refreshAutoplay = false;
       }
       _disposeController();
       _create();
@@ -801,8 +836,10 @@ class _VideoViewState extends State<VideoView>
               ),
             if (failed && !_pipMode)
               _Overlay(
-                text: ErrorDetails.compose('再生できませんでした',
-                    _initError ?? _c.value.errorDescription),
+                text: ErrorDetails.compose(
+                  '再生できませんでした',
+                  _initError ?? _c.value.errorDescription,
+                ),
                 icon: Icons.replay,
                 label: 'リトライ',
                 onTap: _retry,
@@ -1033,25 +1070,32 @@ class _VideoViewState extends State<VideoView>
                 ),
                 _controlButton('+10秒', Icons.forward_10, () => _skip(10)),
                 if (_session != null && _session!.pipSupported)
-                  Builder(builder: (ctx) {
-                    final messenger = ScaffoldMessenger.maybeOf(ctx);
-                    return SizedBox.square(
-                      dimension: 48,
-                      child: IconButton(
-                        key: const ValueKey('pip-button'),
-                        tooltip: '小窓で再生',
-                        padding: const EdgeInsets.all(4),
-                        icon: const Icon(
-                          Icons.picture_in_picture_alt,
-                          color: AppColors.accent,
+                  Builder(
+                    builder: (ctx) {
+                      final messenger = ScaffoldMessenger.maybeOf(ctx);
+                      return SizedBox.square(
+                        dimension: 48,
+                        child: IconButton(
+                          key: const ValueKey('pip-button'),
+                          tooltip: '小窓で再生',
+                          padding: const EdgeInsets.all(4),
+                          icon: const Icon(
+                            Icons.picture_in_picture_alt,
+                            color: AppColors.accent,
+                          ),
+                          onPressed: _session!.closed
+                              ? null
+                              : () => unawaited(
+                                  enterPipFromSurface(
+                                    messenger,
+                                    _session!,
+                                    _surfaceKey,
+                                  ),
+                                ),
                         ),
-                        onPressed: _session!.closed
-                            ? null
-                            : () => unawaited(enterPipFromSurface(
-                                messenger, _session!, _surfaceKey)),
-                      ),
-                    );
-                  }),
+                      );
+                    },
+                  ),
                 SizedBox.square(
                   dimension: 48,
                   child: IconButton(
@@ -1124,9 +1168,11 @@ class _Overlay extends StatelessWidget {
             // 詳しい理由を出す設定では複数行になるので、中央寄せで端に余白を取る
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: Text(text,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: AppColors.onScrimText)),
+              child: Text(
+                text,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppColors.onScrimText),
+              ),
             ),
             const SizedBox(height: 8),
             Icon(icon, color: Colors.white, size: 48, semanticLabel: label),

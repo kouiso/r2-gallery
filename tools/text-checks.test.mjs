@@ -88,7 +88,10 @@ describe("upstream examples (no repo config)", () => {
     });
     expect(caller.runFormatCheck(example("pr_ng.md"), "pr", CORE)).toEqual({
       ok: false,
-      problems: ["見出し「変更内容」がありません", "「関連Issue」に #番号 か issue の URL がありません"],
+      problems: [
+        "見出し「変更内容」がありません",
+        "「関連Issue」に #番号 か issue の URL がありません",
+      ],
     });
   });
 
@@ -109,7 +112,8 @@ describe("upstream examples (no repo config)", () => {
 describe("headings config for this repo", () => {
   it("accepts the org feature form headings with config, fails without", () => {
     // 組織の新規開発フォームの見出し: なぜ欲しいか → 背景、どうなったら終わりか → 完了条件
-    const pbi = "### なぜ欲しいか（必須）\n探す手間を減らす。\n\n### どうなったら終わりか（必須）\n- 一覧に出る\n";
+    const pbi =
+      "### なぜ欲しいか（必須）\n探す手間を減らす。\n\n### どうなったら終わりか（必須）\n- 一覧に出る\n";
     expect(caller.runFormatCheck(pbi, "issue", CORE).ok).toBe(false);
     expect(caller.runFormatCheck(pbi, "issue")).toEqual({ ok: true, problems: [] });
   });
@@ -160,7 +164,8 @@ describe("headings config for this repo", () => {
 
   it("rejects a PR without a summary section (対象 issue / 変更内容 / 検証 only)", () => {
     // #218 系の形: 概要にあたる欄が無いので 概要 不足で赤
-    const pr = "## 対象 issue\n\nCloses #182\n\n## 変更内容\n\n- テストを足した\n\n## 検証\n\n- pnpm test\n";
+    const pr =
+      "## 対象 issue\n\nCloses #182\n\n## 変更内容\n\n- テストを足した\n\n## 検証\n\n- pnpm test\n";
     const r = caller.runFormatCheck(pr, "pr");
     expect(r.ok).toBe(false);
     expect(r.problems).toContain("見出し「概要」がありません");
@@ -186,9 +191,16 @@ describe("headings config for this repo", () => {
 describe("skip rules", () => {
   const skip = (target) => caller.shouldSkipFormat(target, config);
 
-  it("skips bot actors by the [bot] suffix", () => {
+  it("skips only the listed bots (dependabot, renovate, github-actions)", () => {
     expect(skip({ kind: "issue", author: "github-actions[bot]" })).toBe(true);
-    expect(skip({ kind: "pull_request", author: "devin-ai-integration[bot]" })).toBe(true);
+    expect(skip({ kind: "pull_request", author: "dependabot[bot]" })).toBe(true);
+    expect(skip({ kind: "pull_request", author: "renovate[bot]" })).toBe(true);
+  });
+
+  it("checks PRs by devin-ai-integration[bot] (#11 S2)", () => {
+    expect(skip({ kind: "pull_request", author: "devin-ai-integration[bot]" })).toBe(false);
+    expect(caller.isBotActor("devin-ai-integration[bot]", config)).toBe(false);
+    expect(config.skipActors).not.toContain("devin-ai-integration[bot]");
   });
 
   it("does not treat a deleted user (null author) as a bot", () => {
@@ -242,7 +254,9 @@ describe("marker comment upsert", () => {
   it("creates a comment when none exists and the check failed", async () => {
     const { result, calls } = await run([], `${marker}\nNG`, false);
     expect(result).toBe("created");
-    expect(calls).toEqual([["create", { owner: "o", repo: "r", issue_number: 5, body: `${marker}\nNG` }]]);
+    expect(calls).toEqual([
+      ["create", { owner: "o", repo: "r", issue_number: 5, body: `${marker}\nNG` }],
+    ]);
   });
 
   it("creates nothing when none exists and the check passed", async () => {
@@ -252,7 +266,9 @@ describe("marker comment upsert", () => {
   it("updates the bot comment when the text changed", async () => {
     const { result, calls } = await run([botComment(`${marker}\nNG`, 7)], `${marker}\nOK`, true);
     expect(result).toBe("updated");
-    expect(calls).toEqual([["update", { owner: "o", repo: "r", comment_id: 7, body: `${marker}\nOK` }]]);
+    expect(calls).toEqual([
+      ["update", { owner: "o", repo: "r", comment_id: 7, body: `${marker}\nOK` }],
+    ]);
   });
 
   it("does not update when the text is identical", async () => {
@@ -365,5 +381,235 @@ describe("format report", () => {
     expect(caller.formatReport("format", { ok: true, problems: [] }, config)).toBe(
       `${config.marker}:format\n書き方チェック: OK`,
     );
+  });
+});
+
+describe("edited issues are checked only when a format marker comment exists (#11 decision 11)", () => {
+  const run = (o) => caller.shouldRunFormat(o);
+
+  it("skips an edited issue that was never flagged", () => {
+    expect(run({ kind: "issue", action: "edited", hasFormatMarker: false })).toBe(false);
+  });
+
+  it("checks an edited issue once the marker comment exists", () => {
+    expect(run({ kind: "issue", action: "edited", hasFormatMarker: true })).toBe(true);
+  });
+
+  it("checks every issue in full when it is opened or reopened", () => {
+    expect(run({ kind: "issue", action: "opened", hasFormatMarker: false })).toBe(true);
+    expect(run({ kind: "issue", action: "reopened", hasFormatMarker: false })).toBe(true);
+  });
+
+  it("keeps checking edited PRs (the org template applies to them)", () => {
+    expect(run({ kind: "pull_request", action: "edited", hasFormatMarker: false })).toBe(true);
+  });
+});
+
+describe("comments and reviews are checked too (#11 decision 12)", () => {
+  const user = { login: "someone" };
+
+  it("maps each event to its own marker key and body", () => {
+    const issue = caller.describeEvent("issues", {
+      action: "opened",
+      issue: { number: 5, body: "b", user, title: "t", labels: [{ name: "bug" }] },
+    });
+    expect(issue).toMatchObject({
+      kind: "issue",
+      number: 5,
+      key: "public-body",
+      checksFormat: true,
+      labels: ["bug"],
+    });
+    const pr = caller.describeEvent("pull_request_target", {
+      action: "edited",
+      pull_request: { number: 6, body: "b", user, draft: true },
+    });
+    expect(pr).toMatchObject({
+      kind: "pull_request",
+      number: 6,
+      key: "public-body",
+      checksFormat: true,
+      draft: true,
+    });
+    const comment = caller.describeEvent("issue_comment", {
+      action: "created",
+      issue: { number: 7 },
+      comment: { id: 101, body: "c", user },
+    });
+    expect(comment).toMatchObject({
+      kind: "comment",
+      number: 7,
+      body: "c",
+      key: "public-comment-101",
+      checksFormat: false,
+    });
+    const review = caller.describeEvent("pull_request_review", {
+      action: "submitted",
+      pull_request: { number: 8 },
+      review: { id: 202, body: "r", user },
+    });
+    expect(review).toMatchObject({
+      kind: "review",
+      number: 8,
+      key: "public-review-202",
+      checksFormat: false,
+    });
+    const reviewComment = caller.describeEvent("pull_request_review_comment", {
+      action: "created",
+      pull_request: { number: 8 },
+      comment: { id: 303, body: "rc", user },
+    });
+    expect(reviewComment).toMatchObject({
+      kind: "review_comment",
+      key: "public-review-comment-303",
+      checksFormat: false,
+    });
+  });
+
+  it("gives different markers to different comments so a clean one never overwrites a hit", () => {
+    const a = caller.describeEvent("issue_comment", {
+      issue: { number: 1 },
+      comment: { id: 1, body: "x", user },
+    });
+    const b = caller.describeEvent("issue_comment", {
+      issue: { number: 1 },
+      comment: { id: 2, body: "y", user },
+    });
+    expect(a.key).not.toBe(b.key);
+  });
+
+  it("accepts a review with a null body", () => {
+    const t = caller.describeEvent("pull_request_review", {
+      pull_request: { number: 8 },
+      review: { id: 1, body: null, user },
+    });
+    expect(caller.runPublicCheck(t.body).ok).toBe(true);
+  });
+
+  it("throws for an unsupported event instead of silently passing", () => {
+    expect(() => caller.describeEvent("push", {})).toThrow();
+  });
+
+  it("ignores comments written by this workflow so notices never loop", () => {
+    const own = caller.describeEvent("issue_comment", {
+      issue: { number: 1 },
+      comment: { id: 1, body: "x", user: { login: "github-actions[bot]" } },
+    });
+    expect(caller.isOwnComment(own)).toBe(true);
+    const marked = caller.describeEvent("issue_comment", {
+      issue: { number: 1 },
+      comment: { id: 2, body: `${config.marker}:format\nOK`, user },
+    });
+    expect(caller.isOwnComment(marked)).toBe(true);
+    const third = caller.describeEvent("issue_comment", {
+      issue: { number: 1 },
+      comment: { id: 3, body: "ok", user },
+    });
+    expect(caller.isOwnComment(third)).toBe(false);
+    const body = caller.describeEvent("issues", {
+      issue: { number: 1, body: "x", user: { login: "github-actions[bot]" } },
+    });
+    expect(caller.isOwnComment(body)).toBe(false);
+  });
+});
+
+describe("owner rules from QN_PUBLIC_TEXT_RULES and words from QN_FORBIDDEN_WORDS (#11 decision 15)", () => {
+  const rulesJson = JSON.stringify([
+    { id: "customer", pattern: "サンプル商事", flags: "i" },
+    { id: "weak", pattern: "weakpoint-[0-9]+" },
+  ]);
+
+  it("is 'none' and falls back to builtin rules when the secret is unset", () => {
+    expect(caller.loadOwnerRules(undefined)).toEqual({ status: "none", rules: [] });
+    expect(caller.loadOwnerRules("  \n")).toEqual({ status: "none", rules: [] });
+    expect(
+      caller.runPublicCheck("サンプル商事の件", { ownerRules: caller.loadOwnerRules("") }).ok,
+    ).toBe(true);
+  });
+
+  it("flags an owner rule by id and line only, never the matched text or the pattern", () => {
+    const owner = caller.loadOwnerRules(rulesJson);
+    expect(owner.status).toBe("ok");
+    const r = caller.runPublicCheck("1行目\nサンプル商事さんと weakpoint-42 と weakpoint-7", {
+      ownerRules: owner,
+    });
+    expect(r.ok).toBe(false);
+    expect(r.hits).toEqual([
+      { rule: "持ち主の規則 customer", line: 2, count: 1 },
+      { rule: "持ち主の規則 weak", line: 2, count: 2 },
+    ]);
+    const report = caller.formatReport("public", r, config, "public-comment-1");
+    for (const leaked of ["サンプル商事", "weakpoint", "42"])
+      expect(report.includes(leaked)).toBe(false);
+  });
+
+  it("honors the case flag and does not match when nothing hits", () => {
+    const owner = caller.loadOwnerRules(rulesJson);
+    expect(caller.runPublicCheck("さんぷる商事", { ownerRules: owner }).ok).toBe(true);
+    expect(caller.runPublicCheck("Weakpoint-1", { ownerRules: owner }).ok).toBe(true);
+  });
+
+  it.each([
+    ["broken JSON", "{not json"],
+    ["not an array", '{"id":"a","pattern":"b"}'],
+    ["rule without id", '[{"pattern":"x"}]'],
+    ["rule without pattern", '[{"id":"a"}]'],
+    ["invalid regex", '[{"id":"a","pattern":"("}]'],
+    ["invalid flags", '[{"id":"a","pattern":"x","flags":"zz"}]'],
+  ])("fails the check (red) when the rules are unreadable: %s", (_name, raw) => {
+    const owner = caller.loadOwnerRules(raw);
+    expect(owner.status).toBe("unreadable");
+    const r = caller.runPublicCheck("ふつうの文", { ownerRules: owner });
+    expect(r.ok).toBe(false);
+    const report = caller.formatReport("public", r, config, "public-body");
+    expect(report).toContain("- 持ち主の規則を読めません");
+    expect(report).not.toMatch(/行目/);
+  });
+
+  it("also fails an empty body when the rules are unreadable", () => {
+    expect(caller.runPublicCheck("", { ownerRules: caller.loadOwnerRules("{") }).ok).toBe(false);
+    expect(caller.runPublicCheck("", { ownerRules: caller.loadOwnerRules(rulesJson) }).ok).toBe(
+      true,
+    );
+  });
+
+  it("does not hang or report empty matches for a rule that can match nothing", () => {
+    const owner = caller.loadOwnerRules('[{"id":"empty","pattern":"x*"}]');
+    expect(caller.runPublicCheck("abc", { ownerRules: owner }).ok).toBe(true);
+  });
+
+  it("reads QN_FORBIDDEN_WORDS split by newline or comma and skips comment lines", () => {
+    const dir = makeTmpDir();
+    const file = caller.writeExtraFile("# 注釈, ignored\nサンプル商事, 別の語\n\n", dir);
+    expect(readFileSync(file, "utf8")).toBe("サンプル商事\n別の語\n");
+    const r = caller.runPublicCheck("別の語です", { extraFile: file });
+    expect(r.hits).toEqual([{ rule: "追加の禁止語 2 番目", line: 1, count: 1 }]);
+    expect(caller.writeExtraFile("# だけ\n , ,\n", dir)).toBe(null);
+  });
+});
+
+describe("workflow wiring", () => {
+  const workflow = readFileSync(path.join(ROOT, ".github/workflows/text-checks.yml"), "utf8");
+
+  it("triggers on comments and reviews as well as issue and PR bodies", () => {
+    for (const trigger of [
+      "issues:",
+      "pull_request_target:",
+      "issue_comment:",
+      "pull_request_review:",
+      "pull_request_review_comment:",
+    ])
+      expect(workflow).toContain(`  ${trigger}`);
+  });
+
+  it("reads both secrets and no longer uses the old PUBLIC_TEXT_EXTRA", () => {
+    expect(workflow).toContain("secrets.QN_PUBLIC_TEXT_RULES");
+    expect(workflow).toContain("secrets.QN_FORBIDDEN_WORDS");
+    expect(workflow).not.toContain("secrets.PUBLIC_TEXT_EXTRA");
+  });
+
+  it("keeps the PR code out of the runner and separates concurrency per checked object", () => {
+    expect(workflow).toContain("ref: ${{ github.event.repository.default_branch }}");
+    expect(workflow).toMatch(/group: text-checks-.*github\.event\.comment\.id/);
   });
 });

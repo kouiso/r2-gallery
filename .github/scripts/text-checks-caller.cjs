@@ -1,4 +1,4 @@
-// issue と PR の本文のチェックの呼び出し側（#11）。コメントは見ない（workflow が本文の作成・編集でだけ動く）。
+// issue・PR の本文とコメント・レビューのチェックの呼び出し側（#11）。#11 の詳細設計（決めた事の11・12・15）に合わせる。
 // github-script が require するので CommonJS で書く。兄弟リポの同名ファイルと中身をそろえる。
 // 判定は brain #110 の本体の写し（.github/scripts/text-checks/ の Python）に任せ、
 // ここでは「対象外の判定」「本体の CLI を --json で呼ぶ」「知らせる文を作る」だけをする。
@@ -9,11 +9,126 @@ const path = require("node:path");
 
 const CHECKS_DIR = path.join(__dirname, "text-checks");
 // 組織の既定フォーム・PRテンプレートと、このリポで使われている見出しを、本体の見出しの別名として渡す設定（brain #135・#139）。
+const BOT_LOGIN = "github-actions[bot]";
 const HEADINGS_CONFIG = path.join(__dirname, "..", "text-checks.headings.json");
 
+// 書き方チェックを飛ばす作成者は設定の名簿だけ。[bot] で終わる全部を外すと、この repo の PR の作者
+// devin-ai-integration[bot] が検査されなくなるので、サフィックスでは判定しない（#11 の詳細設計 S2）。
 function isBotActor(login, config) {
   if (!login) return false;
-  return login.endsWith("[bot]") || (config.skipActors || []).includes(login);
+  return (config.skipActors || []).includes(login);
+}
+
+// edited の時は、書き方チェックの目印コメントが既にある issue だけを検査する（#11 決めた事の11）。
+// 開いた時に赤にならなかった既存の issue に、追記しただけで赤のコメントが付くのを防ぐ。
+// PR は組織テンプレートの形なので、edited でも全部を検査する。
+function shouldRunFormat({ kind, action, hasFormatMarker }) {
+  if (kind === "issue" && action === "edited") return hasFormatMarker;
+  return true;
+}
+
+// 検査した物ごとの目印の鍵と、検査する本文を、イベントから取り出す（#11 決めた事の12）。
+// 本文と、コメント・レビュー・レビューのコメントを同じ形に揃える。
+function describeEvent(eventName, p) {
+  const base = { action: p.action, labels: [], draft: false, title: "" };
+  switch (eventName) {
+    case "issues":
+      return {
+        ...base,
+        kind: "issue",
+        number: p.issue.number,
+        body: p.issue.body,
+        author: p.issue.user?.login ?? null,
+        key: "public-body",
+        checksFormat: true,
+        labels: (p.issue.labels || []).map((l) => l.name),
+        title: p.issue.title || "",
+      };
+    case "pull_request_target":
+      return {
+        ...base,
+        kind: "pull_request",
+        number: p.pull_request.number,
+        body: p.pull_request.body,
+        author: p.pull_request.user?.login ?? null,
+        key: "public-body",
+        checksFormat: true,
+        draft: Boolean(p.pull_request.draft),
+      };
+    case "issue_comment":
+      return {
+        ...base,
+        kind: "comment",
+        number: p.issue.number,
+        body: p.comment.body,
+        author: p.comment.user?.login ?? null,
+        key: `public-comment-${p.comment.id}`,
+        checksFormat: false,
+      };
+    case "pull_request_review":
+      return {
+        ...base,
+        kind: "review",
+        number: p.pull_request.number,
+        body: p.review.body,
+        author: p.review.user?.login ?? null,
+        key: `public-review-${p.review.id}`,
+        checksFormat: false,
+      };
+    case "pull_request_review_comment":
+      return {
+        ...base,
+        kind: "review_comment",
+        number: p.pull_request.number,
+        body: p.comment.body,
+        author: p.comment.user?.login ?? null,
+        key: `public-review-comment-${p.comment.id}`,
+        checksFormat: false,
+      };
+    default:
+      throw new Error(`未対応のイベントです: ${eventName}`);
+  }
+}
+
+// 自分（Actions）が書いたコメントを検査すると、通知が通知を呼んで回り続ける。目印で始まる本文も飛ばす。
+function isOwnComment(target) {
+  if (!["comment", "review", "review_comment"].includes(target.kind)) return false;
+  return target.author === BOT_LOGIN || (target.body || "").startsWith("<!-- text-checks:");
+}
+
+// 持ち主の規則（顧客名・DB の名前・弱点の語）は repo の secret QN_PUBLIC_TEXT_RULES に JSON で置く。
+// 形: [{"id":"customer","pattern":"...","flags":"i"}]。無ければ "none"（組み込みの規則だけで判定する）。
+// 読めない時は "unreadable" にして検査を赤にする。理由はログに出さない（規則の中身が漏れないように）。
+function loadOwnerRules(raw) {
+  if (!raw?.trim()) return { status: "none", rules: [] };
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return { status: "unreadable", rules: [] };
+    const rules = parsed.map((r) => {
+      if (typeof r?.id !== "string" || !r.id || typeof r.pattern !== "string")
+        throw new Error("shape");
+      const flags = [...new Set(`${typeof r.flags === "string" ? r.flags : ""}g`)].join("");
+      return { id: r.id, regex: new RegExp(r.pattern, flags) };
+    });
+    return { status: "ok", rules };
+  } catch {
+    return { status: "unreadable", rules: [] };
+  }
+}
+
+// 持ち主の規則を行ごとに当てる。当たった文字は返さず、規則の id と行番号と件数だけ返す。
+function runOwnerRules(text, owner) {
+  if (owner.status === "unreadable")
+    return [{ rule: "持ち主の規則を読めません", line: null, count: 1 }];
+  const hits = [];
+  (text || "").split(/\r?\n/).forEach((line, i) => {
+    for (const { id, regex } of owner.rules) {
+      regex.lastIndex = 0;
+      const count = [...line.matchAll(regex)].filter((m) => m[0] !== "").length;
+      if (count) hits.push({ rule: `持ち主の規則 ${id}`, line: i + 1, count });
+    }
+  });
+  return hits;
 }
 
 function shouldSkipFormat({ kind, author, labels = [], draft = false, title = "" }, config) {
@@ -27,12 +142,19 @@ function shouldSkipFormat({ kind, author, labels = [], draft = false, title = ""
   return false;
 }
 
-// 追加の禁止語はリポにもログにも置かないので、secret の中身だけを runner の一時ファイルに書いて
-// 本体へはパスで渡す（1行1語、# で始まる行は注釈）。未設定なら null。
+// 追加の禁止語（secret QN_FORBIDDEN_WORDS。leak-check と同じく改行かカンマ区切り、# で始まる行は注釈）は
+// リポにもログにも置かないので、中身だけを runner の一時ファイルに書いて本体へはパスで渡す。未設定なら null。
 function writeExtraFile(raw, dir) {
   if (!raw?.trim()) return null;
+  const words = raw
+    .split("\n")
+    .filter((line) => !line.startsWith("#"))
+    .flatMap((line) => line.split(","))
+    .map((w) => w.trim())
+    .filter(Boolean);
+  if (words.length === 0) return null;
   const file = path.join(dir, `public-text-extra-${process.pid}.txt`);
-  fs.writeFileSync(file, raw.endsWith("\n") ? raw : `${raw}\n`, { mode: 0o600 });
+  fs.writeFileSync(file, `${words.join("\n")}\n`, { mode: 0o600 });
   return file;
 }
 
@@ -49,13 +171,20 @@ function runCli(script, args, text, extraFile) {
 }
 
 // 公開内容チェック。本文が空（終了コード 2）は書いてはいけないものが無いので OK とする。
-function runPublicCheck(text, { extraFile = null } = {}) {
+// ownerRules は loadOwnerRules の結果。省くと組み込みの規則と追加の禁止語だけで判定する。
+function runPublicCheck(
+  text,
+  { extraFile = null, ownerRules = { status: "none", rules: [] } } = {},
+) {
   const r = runCli("public_text_check.py", [], text || "", extraFile);
-  if (r.status === 2) return { ok: true, hits: [], notices: [] };
-  if (r.status !== 0 && r.status !== 1)
+  if (r.status !== 0 && r.status !== 1 && r.status !== 2)
     throw new Error(`public_text_check.py が終了コード ${r.status} で止まりました`);
-  const data = JSON.parse(r.stdout);
-  return { ok: data.ok, hits: data.hits, notices: data.notices };
+  const base = r.status === 2 ? { hits: [], notices: [] } : JSON.parse(r.stdout);
+  // 本文が空でも、持ち主の規則が読めない時は赤にする（黙って素通りさせない）。
+  const ownerHits =
+    r.status === 2 && ownerRules.status !== "unreadable" ? [] : runOwnerRules(text, ownerRules);
+  const hits = [...base.hits, ...ownerHits];
+  return { ok: hits.length === 0, hits, notices: base.notices };
 }
 
 // 書き方チェック。kind は issue か pr。既定ではこのリポの見出しの設定を渡す。configFile: null で本体の既定だけで判定する。
@@ -70,7 +199,6 @@ function runFormatCheck(text, kind, { configFile = HEADINGS_CONFIG } = {}) {
 
 // 公開リポでは第三者が同じ目印のコメントを書けるので、目印を探す時は投稿者も見る。
 // 他人のコメントを更新しようとすると権限エラーで job が落ち、正規の通知も後続の検査も止まる。
-const BOT_LOGIN = "github-actions[bot]";
 
 function findMarkerComment(comments, marker) {
   return comments.find(
@@ -103,7 +231,7 @@ function groupHits(hits) {
   for (const h of hits) {
     const g = byRule.get(h.rule) || { rule: h.rule, count: 0, lines: [] };
     g.count += h.count;
-    g.lines.push(h.line);
+    if (h.line !== null) g.lines.push(h.line);
     byRule.set(h.rule, g);
   }
   return [...byRule.values()];
@@ -113,8 +241,8 @@ function formatReport(kind, result, config, key = kind) {
   const marker = `${config.marker}:${key}`;
   if (kind === "public") {
     if (result.ok) return `${marker}\n公開内容チェック: OK（当たった規則はありません）`;
-    const rows = groupHits(result.hits).map(
-      (g) => `- ${g.rule}: ${g.count}件、${g.lines.join("・")}行目`,
+    const rows = groupHits(result.hits).map((g) =>
+      g.lines.length ? `- ${g.rule}: ${g.count}件、${g.lines.join("・")}行目` : `- ${g.rule}`,
     );
     return [
       marker,
@@ -132,6 +260,11 @@ function formatReport(kind, result, config, key = kind) {
 }
 
 module.exports = {
+  shouldRunFormat,
+  describeEvent,
+  isOwnComment,
+  loadOwnerRules,
+  runOwnerRules,
   CHECKS_DIR,
   HEADINGS_CONFIG,
   isBotActor,

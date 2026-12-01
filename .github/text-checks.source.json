@@ -1,5 +1,5 @@
 {
-  "$comment": "brain #110 の本体（Python 3 標準ライブラリのみ）の写し。写しは一字も変えない。直すときは brain 側を直してから、commit を書き換えて写し直す。写しを手で直すと sha256 がずれて .github/scripts/text-checks.test.mjs が落ちる。",
+  "$comment": "brain #110 の本体（Python 3 標準ライブラリのみ）の写し。写しは一字も変えない。直すときは brain 側を直してから、commit を書き換えて写し直す。写しを手で直すと sha256 がずれて tools/text-checks.test.mjs が落ちる。",
   "status": "vendored",
   "repo": "kouiso/brain",
   "issue": 110,

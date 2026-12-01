@@ -3,7 +3,7 @@
 // ③呼び出し側（text-checks-caller.cjs）が規則名だけを返し、当たった文字や追加の語を出さないことを確かめる。
 // 秘密の形の例は、検査ツールに本物と間違われないよう文字をつないで作る（どれも作り物）。
 import { createHash } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -120,6 +120,26 @@ describe("headings config for this repo", () => {
     expect(caller.runFormatCheck(bug, "issue")).toEqual({ ok: true, problems: [] });
   });
 
+  // 組織フォームの見出し（kouiso/.github 54c0dbbd 以降）。必須欄が埋まれば緑、完了条件が空なら赤。
+  const CURRENT_FORMS = {
+    feature: ["なぜやるのか", "完成の定義"],
+    bug: ["なぜ直したいか", "完成の定義"],
+    todo: ["依頼内容", "完了の定義"],
+  };
+  for (const [form, [why, done]] of Object.entries(CURRENT_FORMS)) {
+    it(`accepts the current org ${form} form headings (${why} / ${done})`, () => {
+      const body = `### ${why}（必須）\n理由を書いた。\n\n### ${done}（必須）\n- 終わりの形を書いた\n`;
+      expect(caller.runFormatCheck(body, "issue")).toEqual({ ok: true, problems: [] });
+    });
+
+    it(`rejects the current org ${form} form when ${done} is empty`, () => {
+      const body = `### ${why}（必須）\n理由を書いた。\n\n### ${done}（必須）\n\n`;
+      const r = caller.runFormatCheck(body, "issue");
+      expect(r.ok).toBe(false);
+      expect(r.problems.length).toBeGreaterThan(0);
+    });
+  }
+
   it("accepts hand-written issue headings used in this repo (再現 / 完了条件)", () => {
     // #219 の形: 再現・原因・対処・完了条件
     const issue =
@@ -164,28 +184,126 @@ describe("headings config for this repo", () => {
 });
 
 describe("skip rules", () => {
-  it("skips bot actors, draft PRs, alert labels, and [SBI] titles for the format check", () => {
-    expect(caller.shouldSkipFormat({ kind: "issue", author: "github-actions[bot]" }, config)).toBe(true);
-    expect(caller.shouldSkipFormat({ kind: "pull_request", author: "devin-ai-integration[bot]" }, config)).toBe(true);
-    expect(caller.shouldSkipFormat({ kind: "pull_request", author: "someone", draft: true }, config)).toBe(true);
-    expect(
-      caller.shouldSkipFormat({ kind: "issue", author: "someone", labels: ["ci-failure"] }, config),
-    ).toBe(true);
-    // 組織の SBI フォームは本文を空にする決まりなので、件名の [SBI] で飛ばす（#97・#53 の形）。
-    expect(
-      caller.shouldSkipFormat({ kind: "issue", author: "someone", title: "[SBI] ロゴの案を決める" }, config),
-    ).toBe(true);
-    expect(
-      caller.shouldSkipFormat({ kind: "issue", author: "someone", title: "[PBI][bug] 落ちる" }, config),
-    ).toBe(false);
-    expect(caller.shouldSkipFormat({ kind: "issue", author: "someone", labels: ["bug"] }, config)).toBe(false);
-    // devin ラベルは人間の PBI にも付くので対象外にしない（#11 自体が devin ラベル）。
-    expect(
-      caller.shouldSkipFormat({ kind: "issue", author: "someone", labels: ["devin"] }, config),
-    ).toBe(false);
-    expect(
-      caller.shouldSkipFormat({ kind: "pull_request", author: "someone", draft: false }, config),
-    ).toBe(false);
+  const skip = (target) => caller.shouldSkipFormat(target, config);
+
+  it("skips bot actors by the [bot] suffix", () => {
+    expect(skip({ kind: "issue", author: "github-actions[bot]" })).toBe(true);
+    expect(skip({ kind: "pull_request", author: "devin-ai-integration[bot]" })).toBe(true);
+  });
+
+  it("does not treat a deleted user (null author) as a bot", () => {
+    expect(caller.isBotActor(null, config)).toBe(false);
+    expect(skip({ kind: "issue", author: null })).toBe(false);
+  });
+
+  it("skips draft PRs but not ready PRs", () => {
+    expect(skip({ kind: "pull_request", author: "someone", draft: true })).toBe(true);
+    expect(skip({ kind: "pull_request", author: "someone", draft: false })).toBe(false);
+  });
+
+  it("skips issues with an alert label but not with an ordinary label", () => {
+    expect(skip({ kind: "issue", author: "someone", labels: ["ci-failure"] })).toBe(true);
+    expect(skip({ kind: "issue", author: "someone", labels: ["bug"] })).toBe(false);
+  });
+
+  it("skips [SBI] titles only (SBI form body is empty by org rule)", () => {
+    expect(skip({ kind: "issue", author: "someone", title: "[SBI] ロゴの案を決める" })).toBe(true);
+    expect(skip({ kind: "issue", author: "someone", title: "[PBI][bug] 落ちる" })).toBe(false);
+  });
+
+  it("does not skip the devin label (human PBIs carry it too)", () => {
+    expect(skip({ kind: "issue", author: "someone", labels: ["devin"] })).toBe(false);
+  });
+});
+
+describe("marker comment upsert", () => {
+  const marker = `${config.marker}:format`;
+  const botComment = (body, id = 1) => ({ id, body, user: { login: caller.BOT_LOGIN } });
+  const stranger = (body, id = 2) => ({ id, body, user: { login: "someone" } });
+  const makeClient = () => {
+    const calls = [];
+    return {
+      calls,
+      rest: {
+        issues: {
+          updateComment: async (a) => calls.push(["update", a]),
+          createComment: async (a) => calls.push(["create", a]),
+        },
+      },
+    };
+  };
+  const run = (existing, text, ok) => {
+    const github = makeClient();
+    return caller
+      .upsertComment({ github, owner: "o", repo: "r", number: 5, existing, marker, text, ok })
+      .then((result) => ({ result, calls: github.calls }));
+  };
+
+  it("creates a comment when none exists and the check failed", async () => {
+    const { result, calls } = await run([], `${marker}\nNG`, false);
+    expect(result).toBe("created");
+    expect(calls).toEqual([["create", { owner: "o", repo: "r", issue_number: 5, body: `${marker}\nNG` }]]);
+  });
+
+  it("creates nothing when none exists and the check passed", async () => {
+    expect(await run([], `${marker}\nOK`, true)).toEqual({ result: "none", calls: [] });
+  });
+
+  it("updates the bot comment when the text changed", async () => {
+    const { result, calls } = await run([botComment(`${marker}\nNG`, 7)], `${marker}\nOK`, true);
+    expect(result).toBe("updated");
+    expect(calls).toEqual([["update", { owner: "o", repo: "r", comment_id: 7, body: `${marker}\nOK` }]]);
+  });
+
+  it("does not update when the text is identical", async () => {
+    expect(await run([botComment(`${marker}\nNG`)], `${marker}\nNG`, false)).toEqual({
+      result: "none",
+      calls: [],
+    });
+  });
+
+  it("rewrites an old failure comment as skipped when the target becomes out of scope", async () => {
+    const text = caller.skippedFormatText(config);
+    const { result, calls } = await run([botComment(`${marker}\nNG`, 9)], text, true);
+    expect(result).toBe("updated");
+    expect(calls[0][1].body).toBe(text);
+    expect(text.startsWith(`${marker}\n`)).toBe(true);
+  });
+
+  it("ignores a third-party comment that copies the marker", async () => {
+    const { result, calls } = await run([stranger(`${marker}\nfake`)], `${marker}\nNG`, false);
+    expect(result).toBe("created");
+    expect(calls.map((c) => c[0])).toEqual(["create"]);
+  });
+
+  it("does not match a marker that only shares a prefix", () => {
+    expect(caller.findMarkerComment([botComment(`${marker}-other\nx`)], marker)).toBeUndefined();
+  });
+});
+
+describe("error paths and grouping", () => {
+  it("groups several lines of one rule into one row with the summed count", () => {
+    const g = caller.groupHits([
+      { rule: "A", line: 1, count: 1 },
+      { rule: "A", line: 3, count: 2 },
+      { rule: "B", line: 2, count: 1 },
+    ]);
+    expect(g).toEqual([
+      { rule: "A", count: 3, lines: [1, 3] },
+      { rule: "B", count: 1, lines: [2] },
+    ]);
+  });
+
+  it("throws when the format checker stops with an unexpected exit code (broken config)", () => {
+    const dir = makeTmpDir();
+    const bad = path.join(dir, "bad.json");
+    writeFileSync(bad, "{ not json");
+    expect(() => caller.runFormatCheck("本文", "pr", { configFile: bad })).toThrow(/終了コード/);
+  });
+
+  it("treats a null issue body like an empty body", () => {
+    expect(caller.runPublicCheck(null).ok).toBe(true);
+    expect(caller.runFormatCheck(null, "issue", CORE).ok).toBe(false);
   });
 });
 

@@ -68,7 +68,36 @@ function runFormatCheck(text, kind, { configFile = HEADINGS_CONFIG } = {}) {
   return { ok: data.ok, problems: data.problems };
 }
 
-// 規則ごとにまとめる（同じ規則が何行にも当たったら1行にする）。
+// 公開リポでは第三者が同じ目印のコメントを書けるので、目印を探す時は投稿者も見る。
+// 他人のコメントを更新しようとすると権限エラーで job が落ち、正規の通知も後続の検査も止まる。
+const BOT_LOGIN = "github-actions[bot]";
+
+function findMarkerComment(comments, marker) {
+  return comments.find(
+    (c) => c.user?.login === BOT_LOGIN && (c.body || "").startsWith(`${marker}\n`),
+  );
+}
+
+// 同じ目印のコメントがあれば内容が違う時だけ更新し、無ければ「要確認」の時だけ新規に作る。
+// 何もしなかった時は "none" を返す。
+async function upsertComment({ github, owner, repo, number, existing, marker, text, ok }) {
+  const found = findMarkerComment(existing, marker);
+  if (found) {
+    if (found.body === text) return "none";
+    await github.rest.issues.updateComment({ owner, repo, comment_id: found.id, body: text });
+    return "updated";
+  }
+  if (ok) return "none";
+  await github.rest.issues.createComment({ owner, repo, issue_number: number, body: text });
+  return "created";
+}
+
+// 対象外に切り替わった後も、対象だった頃の指摘コメントが残り続けると誤解を招くので、この文で書き換える。
+function skippedFormatText(config) {
+  return `${config.marker}:format\n書き方チェック: 対象外（ボット・下書き・対象外ラベル・対象外の件名のため検査していません）`;
+}
+
+// 同じ規則が何行にも当たったら1行にまとめ、通知を短く保つ。
 function groupHits(hits) {
   const byRule = new Map();
   for (const h of hits) {
@@ -112,4 +141,8 @@ module.exports = {
   runFormatCheck,
   groupHits,
   formatReport,
+  BOT_LOGIN,
+  findMarkerComment,
+  upsertComment,
+  skippedFormatText,
 };

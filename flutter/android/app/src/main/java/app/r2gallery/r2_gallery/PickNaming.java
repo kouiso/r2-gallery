@@ -39,10 +39,10 @@ public final class PickNaming {
         }
     }
 
-    /** 一覧に出る系統の拡張子（点なし・小文字）。extForMime が返す物と、別名の jpeg・mpeg を足した集合 */
+    /** 一覧に出る系統の拡張子（点なし・小文字）。extForMime が返す物と、別名の jpeg・mpeg と、MIME が video/mp2t に潰れる m2ts を足した集合 */
     private static final Set<String> MEDIA_EXTS = new HashSet<>(Arrays.asList(
             "jpg", "jpeg", "png", "webp", "gif", "avif", "heic", "heif", "bmp",
-            "mp4", "webm", "mov", "m4v", "mkv", "ts", "mpg", "mpeg", "avi", "flv", "3gp", "wmv"));
+            "mp4", "webm", "mov", "m4v", "mkv", "ts", "m2ts", "mpg", "mpeg", "avi", "flv", "3gp", "wmv"));
 
     /** 名前が既知のメディア拡張子で終わるか。"opaque.v1" や末尾が点の "p." は終わらない */
     public static boolean hasMediaExt(String name) {

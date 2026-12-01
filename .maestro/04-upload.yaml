@@ -33,9 +33,9 @@ appId: app.r2gallery
           text: "^Browse$|^参照$"
 - runFlow:
     when:
-      visible: "maestro-upload.jpg"
+      visible: "maestro-upload\\.jpg"
     commands:
-      - tapOn: "maestro-upload.jpg"
+      - tapOn: "maestro-upload\\.jpg"
 - runFlow:
     when:
       visible: "Photo taken.*"

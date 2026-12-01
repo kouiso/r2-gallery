@@ -23,11 +23,50 @@ public final class PickSpecProbe {
         if (src.contains(needle)) throw new AssertionError(name + ": must not contain " + needle);
     }
 
+    /** Kotlin の行コメントと入れ子のブロックコメントを除く。文字列・文字リテラルの中の // や /* は残す */
+    static String stripComments(String src) {
+        StringBuilder out = new StringBuilder();
+        int i = 0;
+        int n = src.length();
+        while (i < n) {
+            char c = src.charAt(i);
+            if (src.startsWith("\"\"\"", i)) {
+                int end = src.indexOf("\"\"\"", i + 3);
+                int stop = end < 0 ? n : end + 3;
+                out.append(src, i, stop);
+                i = stop;
+            } else if (c == '"' || c == '\'') {
+                int j = i + 1;
+                while (j < n && src.charAt(j) != c) j += src.charAt(j) == '\\' ? 2 : 1;
+                int stop = Math.min(j + 1, n);
+                out.append(src, i, stop);
+                i = stop;
+            } else if (src.startsWith("//", i)) {
+                while (i < n && src.charAt(i) != '\n') i++;
+            } else if (src.startsWith("/*", i)) {
+                int depth = 1;
+                i += 2;
+                while (i < n && depth > 0) {
+                    if (src.startsWith("/*", i)) { depth++; i += 2; }
+                    else if (src.startsWith("*/", i)) { depth--; i += 2; }
+                    else i++;
+                }
+                out.append(' ');
+            } else {
+                out.append(c);
+                i++;
+            }
+        }
+        return out.toString();
+    }
+
     public static void main(String[] args) throws Exception {
         // PickSpec だけ検査しても UploadPicker.kt が OPEN_DOCUMENT へ戻れば退行を見逃すので、
         // Intent を組む Kotlin 側の行も読んで、PickSpec 経由であることと持続権利の要求が無いことを確かめる
         if (args.length < 1) throw new AssertionError("UploadPicker.kt のパスが要る");
-        String kt = new String(Files.readAllBytes(Paths.get(args[0])), StandardCharsets.UTF_8);
+        // コメントに needle や禁止語が書かれても判定が変わらないよう、コメントを除いてから検査する
+        String kt = stripComments(
+                new String(Files.readAllBytes(Paths.get(args[0])), StandardCharsets.UTF_8));
         has("intent from PickSpec", kt, "Intent(PickSpec.action())");
         has("category from PickSpec", kt, "addCategory(PickSpec.openableCategory())");
         has("mime from PickSpec", kt, "putExtra(Intent.EXTRA_MIME_TYPES, PickSpec.mimeTypes())");
@@ -61,6 +100,12 @@ public final class PickSpecProbe {
         is("opaque token+jpeg", PickNaming.resolve("opaque.v1", "image/jpeg"), "opaque.v1.jpg");
         is("trailing dot", PickNaming.resolve("p.", "image/jpeg"), "p.jpg");
         is("only dots", PickNaming.resolve("..", "image/png"), "media.png");
+        is("m2ts kept", PickNaming.resolve("clip.m2ts", "video/mp2t"), "clip.m2ts");
+        is("m2ts known", PickNaming.hasMediaExt("clip.M2TS"), true);
+        // コメント除去: 本物のコードは残し、コメントと入れ子のコメントは落とす
+        is("strip line", stripComments("a // ACTION_OPEN_DOCUMENT\nb"), "a \nb");
+        is("strip block", stripComments("a /* x /* y */ z */ b"), "a   b");
+        is("keep string", stripComments("v(\"http://x\") // c"), "v(\"http://x\") ");
         is("upper ext kept", PickNaming.resolve("IMG_1.JPG", "image/jpeg"), "IMG_1.JPG");
         is("jpeg ext kept", PickNaming.resolve("a.jpeg", "image/jpeg"), "a.jpeg");
         is("other ext+unknown mime kept", PickNaming.resolve("x.txt", "text/plain"), "x.txt");

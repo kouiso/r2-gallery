@@ -70,6 +70,10 @@ jobs:
             const extraFile = checks.writeExtraFile(process.env.QN_FORBIDDEN_WORDS, process.env.RUNNER_TEMP);
             const ownerRules = checks.loadOwnerRules(process.env.QN_PUBLIC_TEXT_RULES);
             if (ownerRules.status === 'none') core.info('owner rules not supplied');
+            // fork の PR のレビュー系イベントは secret が空で届くので、追加の禁止語と持ち主の規則が効いていないことをログに残す。
+            if (context.payload.pull_request?.head?.repo?.fork && !process.env.QN_FORBIDDEN_WORDS && ownerRules.status === 'none') {
+              core.warning('fork PR: secrets are not supplied, so extra forbidden words and owner rules were not applied.');
+            }
             if (ownerRules.status === 'unreadable') core.warning('owner rules unreadable');
 
             const existing = await github.paginate(github.rest.issues.listComments, {

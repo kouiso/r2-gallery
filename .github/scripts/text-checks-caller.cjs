@@ -27,8 +27,7 @@ function shouldRunFormat({ kind, action, hasFormatMarker }) {
   return true;
 }
 
-// 検査した物ごとの目印の鍵と、検査する本文を、イベントから取り出す（#11 決めた事の12）。
-// 本文と、コメント・レビュー・レビューのコメントを同じ形に揃える。
+// 目印の鍵は、コメントの id が違えば別の知らせにするために検査した物ごとに分ける（#11 決めた事の12）。
 function describeEvent(eventName, p) {
   const base = { action: p.action, labels: [], draft: false, title: "" };
   switch (eventName) {
@@ -90,10 +89,19 @@ function describeEvent(eventName, p) {
   }
 }
 
-// 自分（Actions）が書いたコメントを検査すると、通知が通知を呼んで回り続ける。目印で始まる本文も飛ばす。
+// 自分（Actions）が書いたコメントを検査すると、通知が通知を呼んで回り続ける。
+// 目印は第三者も本文に書けるので、本文では判定しない。判定を本文に任せると、目印を写すだけで公開内容チェックを逃れられる。
 function isOwnComment(target) {
   if (!["comment", "review", "review_comment"].includes(target.kind)) return false;
-  return target.author === BOT_LOGIN || (target.body || "").startsWith("<!-- text-checks:");
+  return target.author === BOT_LOGIN;
+}
+
+// 組み込みのメール規則は noreply も止めるが、#11 の決めた事6は「noreply でないメール」だけを止める。
+// 行番号を変えないよう、除く時は同じ長さの空白に置き換える。
+const ALLOWED_EMAIL_PATTERN =
+  /[A-Za-z0-9._%+-]+@(?:users\.)?noreply\.github\.com(?![A-Za-z0-9-]|\.[A-Za-z0-9])/gi;
+function stripAllowedEmails(text) {
+  return (text || "").replace(ALLOWED_EMAIL_PATTERN, (m) => " ".repeat(m.length));
 }
 
 // 持ち主の規則（顧客名・DB の名前・弱点の語）は repo の secret QN_PUBLIC_TEXT_RULES に JSON で置く。
@@ -116,7 +124,7 @@ function loadOwnerRules(raw) {
   }
 }
 
-// 持ち主の規則を行ごとに当てる。当たった文字は返さず、規則の id と行番号と件数だけ返す。
+// 当たった文字は返さない。公開リポのログと通知に、規則が守ろうとした語そのものが載るため。
 function runOwnerRules(text, owner) {
   if (owner.status === "unreadable")
     return [{ rule: "持ち主の規則を読めません", line: null, count: 1 }];
@@ -142,22 +150,21 @@ function shouldSkipFormat({ kind, author, labels = [], draft = false, title = ""
   return false;
 }
 
-// 追加の禁止語（secret QN_FORBIDDEN_WORDS。leak-check と同じく改行かカンマ区切り、# で始まる行は注釈）は
+// 追加の禁止語（secret QN_FORBIDDEN_WORDS。leak-check と同じく改行かカンマ区切りで、注釈の書き方は無い）は
 // リポにもログにも置かないので、中身だけを runner の一時ファイルに書いて本体へはパスで渡す。未設定なら null。
 function writeExtraFile(raw, dir) {
   if (!raw?.trim()) return null;
   const words = raw
-    .split("\n")
-    .filter((line) => !line.startsWith("#"))
-    .flatMap((line) => line.split(","))
+    .split(/[\n,]/)
     .map((w) => w.trim())
     .filter(Boolean);
   // 写し元の load_extra は「#」で始まる行を注釈として捨てるため、語の頭の「#」は禁止語が黙って効かなくなる。
-  // 秘密の中身を出さないよう、語そのものは message に入れず番号だけ示して止める。
+  // leak-check は「#」の語も禁止語にするので、同じ secret の解釈を分けないよう、行頭を含め止める。
+  // 秘密の中身を出さないよう、語そのものは message に入れず番号だけ示す。
   const hashIndex = words.findIndex((w) => w.startsWith("#"));
   if (hashIndex >= 0) {
     throw new Error(
-      `QN_FORBIDDEN_WORDS の ${hashIndex + 1} 番目の語が「#」で始まっています。注釈は行頭の「#」だけで書き、語の頭には使わないでください`,
+      `QN_FORBIDDEN_WORDS の ${hashIndex + 1} 番目の語が「#」で始まっています。注釈の書き方は無いので、語の頭の「#」を外してください`,
     );
   }
   if (words.length === 0) return null;
@@ -184,7 +191,7 @@ function runPublicCheck(
   text,
   { extraFile = null, ownerRules = { status: "none", rules: [] } } = {},
 ) {
-  const r = runCli("public_text_check.py", [], text || "", extraFile);
+  const r = runCli("public_text_check.py", [], stripAllowedEmails(text), extraFile);
   if (r.status !== 0 && r.status !== 1 && r.status !== 2)
     throw new Error(`public_text_check.py が終了コード ${r.status} で止まりました`);
   const base = r.status === 2 ? { hits: [], notices: [] } : JSON.parse(r.stdout);
@@ -271,6 +278,7 @@ module.exports = {
   shouldRunFormat,
   describeEvent,
   isOwnComment,
+  stripAllowedEmails,
   loadOwnerRules,
   runOwnerRules,
   CHECKS_DIR,

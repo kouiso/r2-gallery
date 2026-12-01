@@ -362,7 +362,7 @@ describe("public text check", () => {
 
   it("flags an extra forbidden word by number only, never printing the word", () => {
     const dir = makeTmpDir();
-    const file = caller.writeExtraFile("# 注釈\nサンプル商事", dir);
+    const file = caller.writeExtraFile("サンプル商事", dir);
     expect(statSync(file).mode & 0o777).toBe(0o600);
     const r = caller.runPublicCheck("サンプル商事さんの件", { extraFile: file });
     expect(r.hits).toEqual([{ rule: "追加の禁止語 1 番目", line: 1, count: 1 }]);
@@ -500,7 +500,8 @@ describe("comments and reviews are checked too (#11 decision 12)", () => {
       issue: { number: 1 },
       comment: { id: 2, body: `${config.marker}:format\nOK`, user },
     });
-    expect(caller.isOwnComment(marked)).toBe(true);
+    // 目印は第三者も書けるので、本文が目印で始まっても検査を飛ばさない
+    expect(caller.isOwnComment(marked)).toBe(false);
     const third = caller.describeEvent("issue_comment", {
       issue: { number: 1 },
       comment: { id: 3, body: "ok", user },
@@ -578,21 +579,53 @@ describe("owner rules from QN_PUBLIC_TEXT_RULES and words from QN_FORBIDDEN_WORD
     expect(caller.runPublicCheck("abc", { ownerRules: owner }).ok).toBe(true);
   });
 
-  it("reads QN_FORBIDDEN_WORDS split by newline or comma and skips comment lines", () => {
+  it("reads QN_FORBIDDEN_WORDS split by newline or comma", () => {
     const dir = makeTmpDir();
-    const file = caller.writeExtraFile("# 注釈, ignored\nサンプル商事, 別の語\n\n", dir);
+    const file = caller.writeExtraFile("サンプル商事, 別の語\n\n", dir);
     expect(readFileSync(file, "utf8")).toBe("サンプル商事\n別の語\n");
     const r = caller.runPublicCheck("別の語です", { extraFile: file });
     expect(r.hits).toEqual([{ rule: "追加の禁止語 2 番目", line: 1, count: 1 }]);
-    expect(caller.writeExtraFile("# だけ\n , ,\n", dir)).toBe(null);
+    expect(caller.writeExtraFile(" , ,\n", dir)).toBe(null);
   });
 
-  it("stops with an error instead of silently dropping a word that starts with #", () => {
+  it("stops with an error instead of silently dropping a word that starts with #, at any position", () => {
     const dir = makeTmpDir();
+    expect(() => caller.writeExtraFile("#秘密チャンネル", dir)).toThrow(/1 番目/);
+    expect(() => caller.writeExtraFile("a\n#秘密チャンネル", dir)).toThrow(/2 番目/);
     expect(() => caller.writeExtraFile("サンプル商事,#秘密チャンネル", dir)).toThrow(/2 番目/);
     expect(() => caller.writeExtraFile("a\n # b", dir)).toThrow(/2 番目/);
-    // 値そのものは error message に出さない
-    expect(() => caller.writeExtraFile("a,#秘密チャンネル", dir)).not.toThrow(/秘密チャンネル/);
+  });
+
+  it("does not put the word into the error message", () => {
+    const dir = makeTmpDir();
+    let message = null;
+    try {
+      caller.writeExtraFile("a,#秘密チャンネル", dir);
+    } catch (e) {
+      message = String(e.message);
+    }
+    expect(message).not.toBe(null);
+    expect(message.includes("秘密チャンネル")).toBe(false);
+  });
+
+  it("keeps a # in the middle of a word (only a leading # is rejected)", () => {
+    const dir = makeTmpDir();
+    const file = caller.writeExtraFile("a#b", dir);
+    expect(readFileSync(file, "utf8")).toBe("a#b\n");
+  });
+});
+
+describe("email allow list", () => {
+  it("does not flag noreply addresses but still flags a real address", () => {
+    expect(caller.runPublicCheck("12345+user@users.noreply.github.com").ok).toBe(true);
+    expect(caller.runPublicCheck("user@noreply.github.com").ok).toBe(true);
+    expect(caller.runPublicCheck("user@noreply.github.com.evil.jp").ok).toBe(false);
+    expect(caller.runPublicCheck("someone@company.co.jp").ok).toBe(false);
+  });
+
+  it("keeps line numbers when an allowed address is removed", () => {
+    const r = caller.runPublicCheck("a@noreply.github.com\nx@company.co.jp");
+    expect(r.hits.map((h) => h.line)).toEqual([2]);
   });
 });
 

@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.Arrays;
+import java.util.Objects;
 
 /**
  * ピッカーの Intent の仕様を検査する。OPEN_DOCUMENT は DocumentsProvider しか
@@ -11,7 +12,7 @@ import java.util.Arrays;
  */
 public final class PickSpecProbe {
     private static void is(String name, Object got, Object want) {
-        if (!got.equals(want)) throw new AssertionError(name + ": " + got + " != " + want);
+        if (!Objects.equals(got, want)) throw new AssertionError(name + ": " + got + " != " + want);
     }
 
     private static void has(String name, String src, String needle) {
@@ -32,6 +33,7 @@ public final class PickSpecProbe {
         has("mime from PickSpec", kt, "putExtra(Intent.EXTRA_MIME_TYPES, PickSpec.mimeTypes())");
         has("multiple from PickSpec", kt,
                 "putExtra(Intent.EXTRA_ALLOW_MULTIPLE, PickSpec.allowMultiple())");
+        has("name resolved by PickNaming", kt, "PickNaming.resolve(name ?: uri.lastPathSegment, mime)");
         has("read grant", kt, "addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)");
         lacks("no OPEN_DOCUMENT", kt, "ACTION_OPEN_DOCUMENT");
         lacks("no persistable flag", kt, "FLAG_GRANT_PERSISTABLE_URI_PERMISSION");
@@ -55,7 +57,31 @@ public final class PickSpecProbe {
         is("null name+unknown mime", PickNaming.resolve(null, "application/octet-stream"),
                 "media");
         is("named file kept", PickNaming.resolve("IMG_1.jpg", "image/jpeg"), "IMG_1.jpg");
-        is("dot name kept", PickNaming.resolve("x.txt", "image/jpeg"), "x.txt");
+        // 点があっても既知のメディア拡張子でなければ拡張子を足す（CodeRabbit / Devin の指摘）
+        is("opaque token+jpeg", PickNaming.resolve("opaque.v1", "image/jpeg"), "opaque.v1.jpg");
+        is("trailing dot", PickNaming.resolve("p.", "image/jpeg"), "p.jpg");
+        is("only dots", PickNaming.resolve("..", "image/png"), "media.png");
+        is("upper ext kept", PickNaming.resolve("IMG_1.JPG", "image/jpeg"), "IMG_1.JPG");
+        is("jpeg ext kept", PickNaming.resolve("a.jpeg", "image/jpeg"), "a.jpeg");
+        is("other ext+unknown mime kept", PickNaming.resolve("x.txt", "text/plain"), "x.txt");
+        is("dotted+unknown mime kept", PickNaming.resolve("opaque.v1", null), "opaque.v1");
+        // MIME 表の全分岐。足した拡張子が hasMediaExt に通ること（表と集合のずれを止める）
+        String[][] table = {
+            {"image/jpeg", ".jpg"}, {"image/png", ".png"}, {"image/webp", ".webp"},
+            {"image/gif", ".gif"}, {"image/avif", ".avif"}, {"image/heic", ".heic"},
+            {"image/heif", ".heif"}, {"image/bmp", ".bmp"}, {"video/mp4", ".mp4"},
+            {"video/webm", ".webm"}, {"video/quicktime", ".mov"}, {"video/x-m4v", ".m4v"},
+            {"video/x-matroska", ".mkv"}, {"video/mp2t", ".ts"}, {"video/mpeg", ".mpg"},
+            {"video/x-msvideo", ".avi"}, {"video/x-flv", ".flv"}, {"video/3gpp", ".3gp"},
+            {"video/x-ms-wmv", ".wmv"},
+        };
+        for (String[] row : table) {
+            is("ext " + row[0], PickNaming.extForMime(row[0]), row[1]);
+            is("known " + row[1], PickNaming.hasMediaExt("n" + row[1]), true);
+            is("resolve " + row[0], PickNaming.resolve("n.v1", row[0]), "n.v1" + row[1]);
+        }
+        is("unknown mime", PickNaming.extForMime("application/pdf"), null);
+        is("null mime", PickNaming.extForMime(null), null);
         is("blank name", PickNaming.resolve("  ", "image/png"), "media.png");
         System.out.println("PickSpecProbe ok");
     }

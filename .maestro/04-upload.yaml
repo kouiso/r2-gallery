@@ -2,6 +2,11 @@ appId: app.r2gallery
 ---
 # 端末のファイルを選んでアップロードし、一覧と Worker の両方に入ること
 - launchApp
+# 上げる前の Worker のキーを控える。最後の判定はこの一覧との差分で行う
+- runScript:
+    file: check.js
+    env:
+      CHECK: snapshot
 - runFlow: common/dismiss-no-lock.yaml
 - runFlow: common/open-photo-tab.yaml
 - extendedWaitUntil:
@@ -49,7 +54,8 @@ appId: app.r2gallery
     timeout: 20000
 - tapOn: "アップロード"
 # 一覧に出る名は選んだ側の URI が返す名で決まる。DocumentsUI なら実名、
-# 写真ピッカー系の URI なら番号や image:ID で、PickNaming が拡張子を足す
+# 写真ピッカー系の URI なら番号や image:ID で、PickNaming が拡張子を足す。
+# この待ちは画面の更新を待つだけで合否は決めない（合否は下の check.js の差分）
 - extendedWaitUntil:
     visible: "(maestro-upload|image:.+|msf:.+|[0-9]+|media)\\.jpg"
     timeout: 60000
@@ -57,4 +63,5 @@ appId: app.r2gallery
     file: check.js
     env:
       CHECK: uploaded
+      BEFORE: ${output.before}
 - assertTrue: ${output.check}

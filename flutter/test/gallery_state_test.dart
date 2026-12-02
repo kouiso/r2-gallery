@@ -14,6 +14,43 @@ MediaItem _item(String key, String type, {bool stored = true, int? size}) =>
       size: size,
     );
 
+/// key を読んだ回数を数える行。ページ到着時の全件なめ直しを検査するためだけに使う。
+class _CountingMediaItem extends MediaItem {
+  _CountingMediaItem(String key)
+      : super(
+          key: key,
+          type: 'image',
+          url: 'https://w.example/m/$key',
+          thumbStored: false,
+        );
+
+  static int keyReads = 0;
+
+  @override
+  String get key {
+    keyReads++;
+    return super.key;
+  }
+}
+
+/// 200件ずつの2ページを返す一覧。
+class _BulkPageApi extends _PagedApi {
+  @override
+  Future<FolderPage> folder(String libId,
+      {String prefix = '', String? cursor, bool recursive = false, String? sort, String? type, bool fresh = false}) async {
+    folderCalls++;
+    if (cursor == null) {
+      return FolderPage(
+        items: [for (var i = 0; i < 200; i++) _CountingMediaItem('a$i.jpg')],
+        cursor: 'c1',
+      );
+    }
+    return FolderPage(
+      items: [for (var i = 0; i < 200; i++) _CountingMediaItem('b$i.jpg')],
+    );
+  }
+}
+
 class _PagedApi extends ApiClient {
   int folderCalls = 0;
   bool failFolder = false;
@@ -257,6 +294,37 @@ void main() {
       expect(made, ['small.jpg']);
       expect(g.thumbBackfillFailures, 0);
       expect(api.thumbPuts, ['small.jpg']);
+    });
+
+    test('続きページの重複除けは、足した行だけを調べる', () async {
+      final api = _BulkPageApi();
+      final g = GalleryState(api);
+      await g.refresh('review');
+      expect(g.items, hasLength(200));
+
+      _CountingMediaItem.keyReads = 0;
+      await g.loadMore('review');
+
+      // 直す前は setter が 400 件分の _ids を組み直し、足した 200 件と合わせて
+      // 600 回 key を読んだ。増分なら足した 200 件だけで済む
+      expect(g.items, hasLength(400));
+      expect(_CountingMediaItem.keyReads, 200);
+    });
+
+    test('補完は続きを足しても、前に調べた行をなめ直さない', () async {
+      final api = _BulkPageApi();
+      final g = GalleryState(api);
+      await g.refresh('review');
+      g.backfillThumbs('review', makeThumb: (_) async => null);
+      await g.loadMore('review');
+      expect(g.items, hasLength(400));
+
+      _CountingMediaItem.keyReads = 0;
+      g.backfillThumbs('review', makeThumb: (_) async => null);
+
+      // 直す前は items の代入で走査位置が 0 に戻り、400 件全部を調べ直した
+      expect(_CountingMediaItem.keyReads, 200);
+      g.dispose();
     });
 
     test('大きさの無い行で上限を超えたら失敗として1回数え、後ろの行は続ける（#1 作業2）',

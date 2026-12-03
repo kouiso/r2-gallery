@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { main, runScan, STALL_LIMIT } from "./duplicate-scan.mjs";
 
-/** 応答を順に返す偽の api。呼ばれた経路を残す */
+/** Worker を立てずに CLI の進行判定だけを確かめるため */
 function fakeApi(responses) {
   const paths = [];
   return {

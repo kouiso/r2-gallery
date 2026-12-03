@@ -16,7 +16,7 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { makeApi } from "./similar-signatures.mjs";
+import { makeApi } from "./api-client.mjs";
 
 /** 何度呼んでも計算が進まない時に打ち切る回数（アプリの DuplicatesController.stallLimit と同じ） */
 export const STALL_LIMIT = 3;

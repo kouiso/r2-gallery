@@ -269,7 +269,7 @@ describe("重複の走査が記録ファイルを読み書きする回数", () =
     expect([io.gets, io.puts]).toEqual([1, 2]);
   });
 
-  it("記録を書けなかった分は計算済みに数えない", async () => {
+  it("記録を書けなかった分は計算済みに数えず、残りに残す", async () => {
     const id = "hio4";
     await seedLibrary(id, { recorded: 0, pairs: 3 });
     const io: HashesIo = { gets: 0, getBytes: 0, puts: 0, putBytes: 0 };
@@ -287,8 +287,8 @@ describe("重複の走査が記録ファイルを読み書きする回数", () =
       log.mockRestore();
     }
 
-    // 4 件は読めても記録できていないので、次の呼び出しが同じ物に進めるよう 0 を返す
-    expect(r).toMatchObject({ hashed: 0, pending: 2 });
+    // 4 件は読めても記録できていないので、予算で残した 2 件と合わせて次の呼び出しへ残す
+    expect(r).toMatchObject({ hashed: 0, pending: 6 });
     const items = (
       (await (await env.META.get(hashesPath(id)))!.json()) as {
         items: Record<string, unknown>;

@@ -213,7 +213,7 @@ export interface EnsureResult {
   /** key → sha256（有効な記録がある物・今計算した物） */
   known: Map<string, string>;
   hashed: number;
-  /** 予算切れで計算できなかった数 */
+  /** 記録が残らず次の呼び出しでも計算が要る数（予算で残した物と、書き込めなかった物） */
   pending: number;
   /** 大きすぎて計算しない数 */
   skipped: number;
@@ -269,6 +269,7 @@ export async function ensureHashes(
     bytes += row[1];
   }
   let hashed = 0;
+  let unsaved = 0;
   let fresh = new Map<string, HashRecord>();
   let freshBytes = 0;
   let flushedAt = Date.now();
@@ -292,6 +293,7 @@ export async function ensureHashes(
       hashed += batch.size;
     } catch (e) {
       // 記録できなくても今回の答えは出せる。次回また計算するだけ。土台は捨てて次は読み直す
+      unsaved += batch.size;
       console.error("hash_record_failed", lib, e);
       entry = undefined;
     }
@@ -312,7 +314,7 @@ export async function ensureHashes(
     if (freshBytes >= FLUSH_BYTES || Date.now() - flushedAt >= FLUSH_MS) await flush();
   }
   await flush();
-  return { known, hashed, pending: todo.length - picked.length, skipped, entry };
+  return { known, hashed, pending: todo.length - picked.length + unsaved, skipped, entry };
 }
 
 export interface DuplicateGroup {

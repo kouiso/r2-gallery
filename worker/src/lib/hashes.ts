@@ -278,7 +278,6 @@ export async function ensureHashes(
     const batch = fresh;
     fresh = new Map();
     freshBytes = 0;
-    hashed += batch.size;
     try {
       // 呼び出しの頭で読んだ物（前に書いた物）を土台にし、書く前に読み直さない。
       // 別の呼び出しが先に書いていれば etag が合わず、その時だけ読み直してやり直す
@@ -290,6 +289,7 @@ export async function ensureHashes(
         },
         entry,
       );
+      hashed += batch.size;
     } catch (e) {
       // 記録できなくても今回の答えは出せる。次回また計算するだけ。土台は捨てて次は読み直す
       console.error("hash_record_failed", lib, e);

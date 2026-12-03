@@ -1,5 +1,5 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import worker, { type Env } from "./index";
 
@@ -26,8 +26,15 @@ interface HashesIo {
 
 const hashesPath = (lib: string) => `.system/hashes-${lib}.json`;
 
-/** prefix の下だけが見えるバケット（列挙を接頭辞に絞る） */
-function scopedBucket(prefix: string): R2Bucket {
+interface IoHooks {
+  /** etag の競合で読み直す場面を作るため、書く直前に別の書き込みを挟む */
+  beforePut?: () => Promise<void>;
+  /** 実時間に左右されず途中保存を発火させるため、読む口から時計を進める */
+  beforeObjectGet?: () => void;
+}
+
+/** 同じ LIB_B を使い回しても件数が他の走査に混ざらないよう、prefix の外を隠す */
+function scopedBucket(prefix: string, hooks: IoHooks = {}): R2Bucket {
   const real = env.LIB_B;
   const belongs = (k: string) => k.replace(TRASHED, "").startsWith(prefix);
   return new Proxy(real, {
@@ -44,15 +51,20 @@ function scopedBucket(prefix: string): R2Bucket {
           };
         };
       }
+      if (prop === "get") {
+        return async (k: string, o?: R2GetOptions) => {
+          hooks.beforeObjectGet?.();
+          return target.get(k, o);
+        };
+      }
       const v = Reflect.get(target, prop) as unknown;
       return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
     },
   });
 }
 
-/** 記録ファイルへの読み書きだけを数える META */
-/** beforePut は記録ファイルを書く直前に呼ばれる（別の呼び出しが先に書いた場面を作るため） */
-function countedMeta(lib: string, io: HashesIo, beforePut?: () => Promise<void>): R2Bucket {
+/** 記録ファイル以外の読み書きを件数に混ぜないため */
+function countedMeta(lib: string, io: HashesIo, hooks: IoHooks = {}): R2Bucket {
   const path = hashesPath(lib);
   return new Proxy(env.META, {
     get(target, prop) {
@@ -71,7 +83,7 @@ function countedMeta(lib: string, io: HashesIo, beforePut?: () => Promise<void>)
           if (k === path) {
             io.puts++;
             io.putBytes += v.length;
-            await beforePut?.();
+            await hooks.beforePut?.();
           }
           return target.put(k, v, o);
         };
@@ -82,7 +94,7 @@ function countedMeta(lib: string, io: HashesIo, beforePut?: () => Promise<void>)
   });
 }
 
-function libEnv(id: string, io: HashesIo, beforePut?: () => Promise<void>): Env {
+function libEnv(id: string, io: HashesIo, hooks: IoHooks = {}): Env {
   const binding = `LIB_${id.toUpperCase()}`;
   return {
     ...env,
@@ -90,8 +102,8 @@ function libEnv(id: string, io: HashesIo, beforePut?: () => Promise<void>): Env 
       { id: "a", binding: "LIB_A", title: "Test A" },
       { id, binding, title: id },
     ]),
-    [binding]: scopedBucket(`${id}/`),
-    META: countedMeta(id, io, beforePut),
+    [binding]: scopedBucket(`${id}/`, hooks),
+    META: countedMeta(id, io, hooks),
   } as Env;
 }
 
@@ -170,6 +182,16 @@ async function seedLibrary(id: string, o: Library): Promise<void> {
   await env.META.put(hashesPath(id), JSON.stringify({ version: 1, items }));
 }
 
+/** CI の速さで途中保存の有無が変わらないよう、Date だけを止める */
+async function withControlledDate<T>(fn: () => Promise<T>): Promise<T> {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    return await fn();
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 async function scanUntilDone(id: string) {
   const io: HashesIo = { gets: 0, getBytes: 0, puts: 0, putBytes: 0 };
   const e = libEnv(id, io);
@@ -202,7 +224,7 @@ describe("重複の走査が記録ファイルを読み書きする回数", () =
       const gone = `${id}/gone.jpg`;
       // 200 組 = 400 件。既定の予算（1 回 200 件）で 2 回の呼び出しに分かれる
       await seedLibrary(id, { recorded: 3000, pairs: 200, gone: [gone] });
-      const r = await scanUntilDone(id);
+      const r = await withControlledDate(() => scanUntilDone(id));
       console.log("hashes-io", id, JSON.stringify({ ...r, perCall: undefined }), r.perCall);
 
       expect(r.hashed).toBe(400);
@@ -225,6 +247,56 @@ describe("重複の走査が記録ファイルを読み書きする回数", () =
     },
   );
 
+  it("10 秒経った所では途中の記録を書く", async () => {
+    const id = "hio3";
+    await seedLibrary(id, { recorded: 0, pairs: 3 });
+    const io: HashesIo = { gets: 0, getBytes: 0, puts: 0, putBytes: 0 };
+    let advanced = false;
+    const r = await withControlledDate(async () => {
+      const e = libEnv(id, io, {
+        beforeObjectGet: () => {
+          if (advanced) return;
+          advanced = true;
+          vi.setSystemTime(Date.now() + 10_000);
+        },
+      });
+      return scan(e, id);
+    });
+
+    expect(advanced).toBe(true);
+    expect(r).toMatchObject({ pending: 0, hashed: 6 });
+    // 最初の 4 件を読み終えた所で 1 回書き、残りを終わりで書く
+    expect([io.gets, io.puts]).toEqual([1, 2]);
+  });
+
+  it("記録を書けなかった分は計算済みに数えない", async () => {
+    const id = "hio4";
+    await seedLibrary(id, { recorded: 0, pairs: 3 });
+    const io: HashesIo = { gets: 0, getBytes: 0, puts: 0, putBytes: 0 };
+    const base = libEnv(id, io, {
+      beforePut: async () => {
+        throw new Error("meta_down");
+      },
+    });
+    const e = { ...base, DUP_SCAN_OBJECTS: "4" } as Env;
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let r: Awaited<ReturnType<typeof scan>>;
+    try {
+      r = await withControlledDate(() => scan(e, id));
+    } finally {
+      log.mockRestore();
+    }
+
+    // 4 件は読めても記録できていないので、次の呼び出しが同じ物に進めるよう 0 を返す
+    expect(r).toMatchObject({ hashed: 0, pending: 2 });
+    const items = (
+      (await (await env.META.get(hashesPath(id)))!.json()) as {
+        items: Record<string, unknown>;
+      }
+    ).items;
+    expect(Object.keys(items).filter((k) => k.startsWith(`${id}/dup/`))).toHaveLength(0);
+  });
+
   it("書く前に別の呼び出しが記録を書いていたら、読み直して両方の記録を残す", async () => {
     const id = "hio2";
     await seedLibrary(id, { recorded: 0, pairs: 2 });
@@ -235,16 +307,18 @@ describe("重複の走査が記録ファイルを読み書きする回数", () =
     const rec = { size: put!.size, etag: put!.etag, sha256: await sha256Hex(body) };
     let raced = false;
     const io: HashesIo = { gets: 0, getBytes: 0, puts: 0, putBytes: 0 };
-    const e = libEnv(id, io, async () => {
-      if (raced) return;
-      raced = true;
-      const cur = (await (await env.META.get(hashesPath(id)))?.json()) as {
-        items: Record<string, unknown>;
-      };
-      await env.META.put(
-        hashesPath(id),
-        JSON.stringify({ version: 1, items: { ...cur.items, [other]: rec } }),
-      );
+    const e = libEnv(id, io, {
+      beforePut: async () => {
+        if (raced) return;
+        raced = true;
+        const cur = (await (await env.META.get(hashesPath(id)))?.json()) as {
+          items: Record<string, unknown>;
+        };
+        await env.META.put(
+          hashesPath(id),
+          JSON.stringify({ version: 1, items: { ...cur.items, [other]: rec } }),
+        );
+      },
     });
     const r = await scan(e, id);
     expect(r).toMatchObject({ pending: 0, hashed: 4 });

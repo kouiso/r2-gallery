@@ -158,7 +158,9 @@ same `etag`. Digests are computed lazily, only for objects that share a byte siz
 or 10 s of hashing (plus once at the end), not once per object batch. To fill the digests of an existing library
 from a PC instead of keeping the app's "中身を確認中…" screen open, run
 `R2G_ENDPOINT=... R2G_TOKEN=... node tools/duplicate-scan.mjs --lib <id>` (it only calls the scan
-endpoint until `pending` is 0; the Worker still does the hashing). `GET /v1/:lib/duplicates` returns the groups,
+endpoint until `pending` is 0; the Worker still does the hashing). If objects were written directly to R2,
+refresh the listing first (or wait for a catalog rebuild): the scan only sees objects already in the catalog,
+so `pending` reaching 0 does not cover direct writes that are not indexed yet. `GET /v1/:lib/duplicates` returns the groups,
 `POST /v1/:lib/objects/check` answers "is this already stored?" before an upload, and
 `POST /v1/:lib/ops/trash` with `duplicateOf` moves album memberships to the copy that is kept.
 

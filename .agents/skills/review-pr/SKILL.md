@@ -1,6 +1,6 @@
 ---
 name: review-pr
-description: PR をレビューする時に使う。引数なしは READ-ONLY（GitHub へ書かず HTML の帳票まで）、`pending <PR>` は下書き（pending review）まで投稿する。
+description: PR をレビューする時に使う。引数なしは READ-ONLY（GitHub へ書かず、レビュー本文のコードブロックまで）、`pending <PR>` は下書き（pending review）まで投稿する。
 argument-hint: "[pending] <PR番号またはURL>"
 ---
 
@@ -19,8 +19,8 @@ argument-hint: "[pending] <PR番号またはURL>"
 
 ### READ-ONLY モード（`pending` が無い時）
 
-Phase 0.5 から Phase 3 までを走り、Step build-v の HTML 帳票を出して**そこで止まる**。
-成果物は帳票と、kouiso への説明だけ。Phase 4 以降へ進まん。
+Phase 0.5 から Phase 3 までを走り、Step build-v のレビュー本文（コードブロック1つ）を返して**そこで止まる**。
+成果物はレビュー本文だけ。Phase 4 以降へ進まん。
 
 **このモードで禁止される操作**（1つでも実行したら違反）:
 `addPullRequestReviewThread` / `addPullRequestReview` / `submitPullRequestReview` /
@@ -31,14 +31,6 @@ Phase 0.5 から Phase 3 までを走り、Step build-v の HTML 帳票を出し
 
 終わり方は1行で宣言する。
 `READ-ONLY モードなので投稿はせん。投稿するなら /review-pr pending <PR> で呼び直してほしい。`
-
-**帳票を出した後の説明要求も帳票で返す。** 「どういうこと」「もっと詳しく」「なんで」が来たら、
-チャットに散文で書かんで build-v の HTML に節を足して出し直す。チャットは結論2行と
-ファイルパスだけ。BECAUSE 帳票は読み返せて、チャットの長文は流れて消える。
-1つの案件の説明が帳票とチャットに分かれた時点で、どっちが正本か読み手に分からんようになる。
-
-Detection: レビュー所見について3行を超える説明をチャットへ書いた AND 同ターンで帳票を
-更新してへん = VIOLATION。
 
 BECAUSE 「レビューして」と「下書きを置いて」は別の依頼で、後者は取り消しに手間がかかる外部書き込み。
 引数1語の違いを勝手に埋めるのは、頼まれてへん外部操作を実行することになる。
@@ -92,26 +84,6 @@ Origin: 2026-07-30 kouiso 「review-pr なら投稿しない。pending という
 ための今回のフローが走るというのは維持して欲しいです（codex でも cc どのアカウントでも
 どの端末でも）」。同日に review-pending.md を review-pr.md へ吸収した際、
 吸収先の本文が投稿フローやったため、引数なしでも投稿まで走る状態になっとった。
-
-## 帳票は、レビュー本体と同じか それ以上の労力を割く（2026-08-25 指示）
-
-**指摘を見つける仕事と、それを読める形にする仕事は同じ重さや。** 分からん帳票は、
-指摘が当たっとっても価値が0になる（磯貝さんが読み解く時間で相殺される）。
-だから帳票には、差分を読むのと同じだけ時間をかける。「あとは書くだけ」と思った時が危ない。
-
-送る前に、この6つを全部満たしとるか自分で確認する。1つでも欠けたら送らん。
-
-| # | 条件 | どこに詳細が在るか |
-|---|---|---|
-| 1 | 指摘1件ごとに**図**が在る（`viz`/`svg`/`mermaid`/`tl`） | §指摘は図で見せる |
-| 2 | 指摘1件ごとに**用語**の行が在る（専門語を1行で開く） | §指摘は図で見せる |
-| 3 | 指摘1件ごとに**裏取り**が2種類以上（履歴/全件/代替） | §指摘は裏を取ってから出す |
-| 4 | 指摘1件ごとに**判断の主体**が書いてある | §指摘は裏を取ってから出す |
-| 5 | 番号・ファイル名に**中身の一句**が添えてある | §指摘は図で見せる |
-| 6 | **貼る先が1つなら1ファイル**／手数を数えた | §出す前に、受け取ってからの手数を数える |
-
-1〜4 は `sheet-preflight.py` が機械で止める。5と6は自分で見る。
-そして送る前に **Phase 3f の敵対レビュー**を通す（下記）。これを飛ばしたら帳票は完成やない。
 
 ## 文句が出たら、その場でこのファイルを直す（/bad を待たへん）
 
@@ -565,26 +537,26 @@ Recurse depth ≥ 2 levels. Stop only when a full pass yields zero new URLs / pa
 
 取得したものは1行ずつ `~/.claude/state/review-pr/<owner>__<repo>__<num>.fetched` へ append する。
 参照側の一覧（PR本文・linked issue から拾った `#N` / Notion / Figma の URL）は同じ場所に
-`.refs` として置く。送信前の `sheet-preflight.py --refs ... --fetched ...` がこの差分で落とす。
+`.refs` として置く。取得漏れは `.refs` と `.fetched` の差分で見る。
 
 **Exception**: `closingIssuesReferences` empty AND chore-only PR → recursion exempt.
 
 ### 指摘は裏を取ってから出す。判断は自分で決める
 
-Every finding card carries two more rows, and `sheet-preflight.py` refuses to send without them.
+Every finding carries two more items.
 
-- `<dt>裏取り</dt>` — name at least two of: **履歴**（その値を誰がいつ入れたか。`git log -S` で読む）
+- 裏取り — name at least two of: **履歴**（その値を誰がいつ入れたか。`git log -S` で読む）
   / **全件**（同じ書き方がリポジトリに何箇所あるか。N of N で数える）/ **代替**（他の直し方が
   在るか、無いことを確かめたか）。値を読んだだけの指摘は出さん。
-- `<dt>判断</dt>` — 書き出しは `自分で決めた: …` か `磯貝さん判断が要る理由: …` のどちらか。
+- 判断 — 書き出しは `自分で決めた: …` か `磯貝さん判断が要る理由: …` のどちらか。
   後者は、自分が何を調べて何が決まらんかったかを書いた時だけ通る。
 
 **時間をかければ決まることは、自分で決めて結論だけ出す。** ワシの1分は依頼者の30分に相当する。
 聞く行為そのものが、この輪の中で一番足りてへん資源を使う。だから「AとBどっちにする？」は、
 自分の時間を追加で使っても決まらんと分かった後の最後の手段や。
 
-Detection: a finding was delivered AND its 裏取り row names fewer than two kinds = VIOLATION。
-Detection: a card handed the decision over AND did not name what was already tried = VIOLATION。
+Detection: a finding was delivered AND its 裏取り names fewer than two kinds = VIOLATION。
+Detection: a finding handed the decision over AND did not name what was already tried = VIOLATION。
 
 Origin: 2026-08-25 — 1レビューで3件が外れた。ラベルを履歴を読まずに「漏れ」と呼び、
 `refetchOnMount` の指摘を全件数えずに捏造し、通信量の筋を取り下げの勢いで一緒に捨てた。
@@ -639,65 +611,19 @@ Origin: 2026-08-25 — レビュー中に自分の判断で2本のコミット�
 「やっぱり私がちゃんと判断しないとダメだ。判断しやすいように情報を持ってこないのがいけない」
 と言われた。
 
-### 指摘は図で見せる。読み手は今日この案件に入った人や
+### 指摘は、今日この案件に入った人にも読めるように書く
 
-Every finding card carries a figure and a jargon row. `sheet-preflight.py` refuses to send without
-both. 文字だけの card は、読み手に文章から絵を組み立てさせとる＝説明が失敗しとる。
-
-- `<pre class="viz">` — 時系列やビフォーアフターを罫線で描く。いちばん軽くて確実
-- `<svg>` — 画面の位置関係や重なりを見せる時
-- `<pre class="mermaid">` — 分岐や流れが3つ以上ある時。**Artifact で publish すると描画される**
-- `<table class="tl">` — 「押した → 0.4秒 → 再取得完了」のような時刻の表
-
-`<dt>用語</dt>` には、その card に出てくる専門語を**1行で開く**。
+用語は、指摘に出てくる専門語を**1行で開く**。
 例: `invalidate = 再取得の号令。データが届くのはその後` / `楽観更新 = 通信の返事を待たずに先に画面を変える`。
 
 **読み手は今日この案件に入ったエンジニア。** ファイル名を出す時は何をする所か1句添える
 （`useSwipePostStream.ts`（横スワイプで次の投稿を出す時の一時保管））。番号だけの参照は禁止で、
 `#21096`（プレイリストのリクエストを5分キャッシュで削った対応）のように毎回中身を添える。
 
-Detection: a finding card has no `<svg>` / `<pre class="viz">` / `<pre class="mermaid">` / `<table class="tl">` = VIOLATION。
-Detection: a card has no `<dt>用語</dt>` row = VIOLATION。
+Detection: a finding has no one-line gloss for its technical terms = VIOLATION。
 Detection: an issue or PR number appears with no gloss of what it is = VIOLATION。
 
-Origin: 2026-08-25 — 帳票が日本語の文章をHTMLに詰めただけになっとった。
-「1個1個の指摘が文字ばっかりで見ずらいしわかりずらい。今じゃただhtml上に文字をいっぱい
-書いてるだけだし読みずらいよ」「今日参画してなんもわかってないエンジニアにする説明を徹底して」。
-
-### 帳票は散文で説明せん。節はまず表か図にする
-
-WHEN 帳票の節を書こうとした、または指摘カードの `<dd>` を書こうとした
-THEN **先に表か図の形を決めてから書く。** 段落を書いてから「あとで図にする」は無い。
-
-| 書こうとしとるもの | 正しい形 |
-|---|---|
-| 「なんでこれが0件なのか」「なんで落としたのか」 | 表（見たこと／結果 の2列）。散文の段落にせん |
-| 「AとBが争っとる」 | 表（根拠ごとに1行 + ✅/❌ の列）。地の文で経緯を語らん |
-| 「何が起きるか」の説明 | `<svg>` の図。時系列なら段の比較（変更前／変更後）を1枚に |
-| 台帳・設定・チェックの状態 | 表。1項目1行 |
-| 用語・裏取り・履歴 | 1項目1行の箇条。1行は1文で切る |
-
-段落で書いてええのは、折りたたんだ `<details>` の中（zone 5）だけ。
-
-`sheet-preflight.py` の `check_prose_walls` が機械で止める。止まる条件は3つ:
-`<div class="note">` のような自由散文ブロックが在る／`<h2>` の節に `<table>`・`<svg>`・`<pre>`
-がどれも無い（折りたたみだけの節は除く）／`<p>` か `<dd>` の地の文が 160 字を超えとる。
-
-Detection: 帳票を送った AND `check_prose_walls` が exit 0 で通ってへん = VIOLATION。
-Detection: 指摘カードの外にある節が、表も図も持たん段落だけでできとる = VIOLATION。
-Detection: 「1件ごとに図が在るから条件は満たしとる」と判断して、その周りを散文で埋めた = VIOLATION。
-
-BECAUSE 1件ごとの図・用語・裏取りを数える既存の検査は、**カードの中しか見てへん**。
-カードの周り（なんで0件か・台帳の穴・マージの仕組み・相手との議論）を散文で埋めても、
-既存の検査は全部 OK を返す。実測: 苦情が出た版を新しい検査に掛けたら 12 件止まった。
-同じ版が、それ以前の検査は全部通っとった。
-
-Origin: 2026-09-11 磯貝さん「文字ばっかりで頭使わないと分かりづらい」。
-2本まとめてのレビュー帳票。指摘1件ごとの図・用語・裏取り・判断は全部入れてあり、
-`sheet-preflight.py` も exit 0 で通っとった。それでも読めんかったのは、指摘の周りの4節
-（もう1本が0件な理由／チケット台帳の穴／赤いけど止めてへん状態／止める仕組み）を
-`<div class="note">` の段落で書き、指摘カードの `<dd>` も1つ 200〜300 字の塊にしとったから。
-「図は1枚入れた」で条件を満たしたつもりになり、残り全部を文字で埋めた。
+Origin: 2026-08-25 「今日参画してなんもわかってないエンジニアにする説明を徹底して」。
 
 ### 出す前に、受け取ってからの手数を数える
 
@@ -887,7 +813,7 @@ Origin: 2026-08-24 example-org/example-web #3465/#3466/#3471。Notion 仕様書�
 WHEN `❌ 未取得` に残ったのが Figma / デザイン画像 だけ AND その差分に描画行（component / style / copy /
 layout）の変更が1行も無い（判定条件・型・データの向き先だけ）
 THEN AskUserQuestion は出さん。`.refs` の該当行を `# design-only: <URL> — diff touches no rendered line`
-に書き換えて（preflight は `#` 行を数えん）、帳票の「どこまで調べたか」に URL・試した道・「見た目を変えん
+に書き換えて、レビュー本文の「どこまで調べたか」に URL・試した道・「見た目を変えん
 差分なので照合対象外」を1行で残す。描画行が1行でも在るなら従来どおり 1.5b で聞く。
 
 BECAUSE 「答えが結論を変えん質問」は、この輪で一番足りてへん資源を使うだけや。今回の質問は本文に
@@ -903,7 +829,7 @@ Origin: 2026-09-14 判定条件3行だけの PR のレビュー。サブIssue �
 #### 1.5c — Unresolved blockers
 
 While any URL from this Phase remains unresolved (kouiso has not yet given A/B/C/D), carry one line
-for it in the 帳票 zone 5: `<repo>#<num>: <full-url> — tried <tools>`. Drop the line the moment
+for it in the review report's 「どこまで調べたか」: `<repo>#<num>: <full-url> — tried <tools>`. Drop the line the moment
 kouiso decides. Do not repeat it as a banner on every progress report.
 
 **Exception**: PR has zero external references → no gate, no line.
@@ -1328,13 +1254,13 @@ copy, layout) AND the changed screen has not been looked at on a device / dev en
 sentence and adds option (0) 「先に実機で見る」 naming the exact route and its cost
 (e.g. `dev-f release` label on the author's PR → deploy → 3 viewpoints). (0) is Recommended
 whenever the route exists. Approve-without-seeing is kouiso's explicit pick, never a default the
-sheet's `.closer` line absorbs. Do not apply the gate at 4b — by then the choice is already made.
+the review text absorbs. Do not apply the gate at 4b — by then the choice is already made.
 
 Detection: 3e AskUserQuestion offered Approve AND the diff touches rendered UI AND the body
 did not say the screen was unseen = VIOLATION.
-Detection: the sheet `.closer` says 「Approve を止める理由にはならん」 for an unseen UI change = VIOLATION
+Detection: the review text says 「Approve を止める理由にはならん」 for an unseen UI change = VIOLATION
 (that sentence is the decision being taken away from kouiso).
-Origin: 2026-09-04 example-web#3624 — 27-line profile-metric change, screen never seen, sheet said
+Origin: 2026-09-04 example-web#3624 — 27-line profile-metric change, screen never seen, the review said
 「Approve を止める理由にはならん」, question offered only Approve/skip. kouiso「必要ないのか
 サボったのかどっち？」「だから俺が契約終了になるんだよ。なんでてめえはおなじみすばっかりするねん」.
 
@@ -1397,7 +1323,7 @@ Detection: 90% 以上の finding に保険文が付いとる = VIOLATION（信�
 A comment is posted only when it anchors to a concrete line range in this PR's diff.
 Anything that cannot be anchored — release ordering, which PR should ship first, spec
 arbitration, a point that spans several files with no single owning line — **does not get
-posted at all.** It goes in the HTML sheet and the chat summary, where kouiso decides.
+posted at all.** It goes in the review report (Step build-v) and the chat summary, where kouiso decides.
 
 Reason: an unanchored comment lands as a PR-level wall of text the author cannot act on in
 place. It reads as a blocker without a location, and the thread cannot be resolved by an edit.
@@ -1480,7 +1406,7 @@ For every suggestion block:
 
 1. **No tag, no heading, no bracket prefix in the posted body.** Not `## [MUST]: タイトル`,
    and not an inline `[MUST]` either. The body opens with the plain sentence that says what
-   breaks. `[MUST]` / `[SHOULD]` stay in the internal findings list and the HTML sheet only.
+   breaks. `[MUST]` / `[SHOULD]` stay in the internal findings list and the review report only.
    Reason: the author reads a bracketed severity token as a machine grading them. The severity
    is already carried by what the sentence says — 「〜が開けなくなります」 outranks 「〜も検討できます」
    without a label. Rendering the label makes a colleague's note read like linter output.
@@ -1583,7 +1509,7 @@ Detection: a comment restates a point already made in the same comment = VIOLATI
 
 ###### Step build-iv-c: Name the PR, not just the number
 
-Every user-facing report, HTML sheet, and chat summary about a review MUST identify each PR as
+Every user-facing report and chat summary about a review MUST identify each PR as
 **repo + #number + PR title** on first mention, e.g.
 `example-app-api#1483 — feat: 女性プロフィール写真の2枚目以降をポイント消費で閲覧可能にする`.
 A bare `api#1483` or `#1483` is not enough: kouiso runs several PR reviews at once, and a number
@@ -1592,84 +1518,37 @@ alone forces a lookup to remember which feature it is.
 Fetch the titles with `gh pr view <n> --repo <owner>/<repo> --json number,title` in Phase 1 and
 carry them into every artifact. Same rule for the linked PBI/SBI.
 
-Detection: a report/HTML/summary mentions a PR by number without its title on first mention = VIOLATION.
+Detection: a report/summary mentions a PR by number without its title on first mention = VIOLATION.
 
-###### Step build-v: One consolidated HTML review sheet (mandatory before 4a-post)
+###### Step build-v: One consolidated review report (mandatory before 4a-post)
 
-ONE HTML page per review, then `SendUserFile` (`display: "render"`).
-Never split one review across two pages. A tool success response is NOT receipt — only
-kouiso's own words about the content are.
+返すのはコードブロック1つのレビュー本文だけ。ファイルや別ページは作らん。
+1つのレビューを複数の返事に割らん。順番は次のとおり。
 
-**Canonical layout: `${CLAUDE_SKILL_DIR}/assets/review-sheet-v4.html`.**
-Reuse its `<style>` block and class names as-is. v4 is the version kouiso approved verbatim
-(2026-07-30, 「おーわかりやすい。次からコレ徹底して」) — it added the PBI attribution layer to v3.
-v3 in turn replaced an earlier 9-section skeleton that kouiso rejected as unreadable across two
-sessions (2026-07-28). Do not reintroduce that skeleton's parts: no upfront glossary wall,
-no weight-grouped headings, no confidence block at the bottom of the page.
+1. **結論1行**（Approve するのか下書きに留めるのか）と理由3行以内。続けて `owner/repo#N` + PR タイトル + 機能名 + 規模 + 照合した head SHA。
+   指摘が1つの PBI に集まっていたら、件数を添えて結論に書く（例:「9件のうち8件が PBI #1817 に集中しとる」）。
+   複数 PR にまたがる時は、PBI ごとに PR を並べる。同じ PBI の PR は隣り合わせにする。
+2. **確信度2つ**（下の §confidence）と、`実機込みを 100% にするには:` の1行。
+3. **指摘の一覧**。1件1行で、丸番号 + 1行の題 + 種別（`別コメント` / `レビュー本文` / `質問` / `SUGGEST` / `差し替え`）。PBI ごとに並べ、指摘が0件の PBI も「0件」と書く（書かないと「見てない」と読まれる）。
+4. **指摘ごとの本文**。一覧と同じ順で、`どうなる` → `なぜ` → `どうする` → 確信度（コードだけ NN% / 実機込み NN%）→ `投稿する文面`（そのまま）。修正案を付けない時は、その理由を書く。
+5. **どこまで調べたか**: 取得して読んだもの（PBI/SBI 本文、コメント件数、差分、ログ）と、Phase 2d の相互レビューの結果。
 
-**Order on the page. Five zones, nothing before zone 1.**
+**Confidence: two numbers, both numeric, both above the findings.**
+`コードを読んで言える確信度 NN%` と `実機の見え方を含めた確信度 NN%` を、それぞれ1行の根拠付きで書く。
+2つを1つの数字に混ぜん。どちらも数字を持たせる（`未測` だけは確信度ではない）。
+2つが同じ値の指摘は、それでええ（実行時に依存せん指摘）。
 
-1. **First viewport — the decision.** `.lede` = one-line 結論 (Approve するのか下書きに
-   留めるのか) + why, in ≤3 lines. `.src` = `owner/repo#N` + feature name + branch + 規模 +
-   照合した head SHA. A bare `#1483` is never enough.
-   When findings concentrate in one PBI, say so in the `.lede` with the count
-   (e.g.「9件のうち8件が PBI #1817 に集中しとる」) — that concentration is the single most
-   decision-changing fact on the page and must not be left for kouiso to infer from the list.
-   Immediately below: the `.conf` pair (§confidence) and the `.closer` line.
-   kouiso must be able to decide without scrolling.
-2. **PBI attribution.** Two parts, both mandatory whenever the review spans more than one PR:
-   - a `table.ap` titled 「N個のPBIと、ぶら下がるPR」 with columns
-     `PBI（バッジ + 一行タイトル）` / `ぶら下がるPR（SBI番号付き）` / `止める指摘の件数`.
-   - the Approve-可否 `table.ap` carries a leading `PBI` column and its rows are **ordered so
-     that PRs of the same PBI sit adjacent**.
-   Every PBI gets one `.pbi` colour class (`p<番号>`) used consistently on every appearance.
-   BECAUSE kouiso reviews several PBIs at once; a sheet that lists PRs without their parent PBI
-   forces a lookup per row to remember which feature is at stake.
-3. **`.idx` — every finding as one clickable line, grouped by PBI.** Precede each group with a
-   `.pbihead` (`.pbi` badge + PBI one-line title + 件数). A PBI with zero findings still gets a
-   `.pbihead` saying so — its absence reads as "not reviewed" rather than "clean".
-   Each line: `丸番号` + one-line title + 種別 (`別コメント` / `レビュー本文` / `質問` /
-   `SUGGEST` / `差し替え`). Nothing else. This is the scan surface; it replaces both the count
-   row and the weight-grouped headings.
-4. **One `<article>` per finding, in `.idx` order.** First element inside the article is its
-   `.pbi` badge on its own line — the finding must be attributable to a PBI without scrolling
-   back to the index. Then `h3` = 丸番号 + one-line title.
-   `.at` = `<file>:<line>` + where it will be posted. Then a `dl` of exactly three rows —
-   `どうなる` / `なぜ` / `どうする` — then the `.pc` confidence row, then a `<details>`
-   holding `投稿する文面` verbatim in `<pre>`. When no suggestion block is attached, say why
-   inside that details.
-   Nothing outside those elements. A labelled standalone `<p>` bolted on below the `dl`
-   repeats it and is banned.
-5. **`どこまで調べたか`** — collapsed `<details>`: what was fetched and read (PBI/SBI bodies,
-   comment counts, diffs, logs) and the adversarial-review rounds.
+**The chain is the point.** 各指摘は `結論（どうなる）` → `なぜ（結果へつながる機構）` → `どうする` → `確信度` →
+`100%にするには` の順で書く。何が壊れるかを書かん指摘、仕組みを書かずに直し方だけの指摘は、まだ出せる形やない。
 
-**Confidence: two numbers, both of them numeric, both above the findings.**
-The `.conf` pair carries `コードを読んで言える確信度 NN%` and
-`実機の見え方を含めた確信度 NN%`, each with a one-line 根拠, then `.closer` =
-`実機込みを 100% にするには: <the exact check>` plus the blocker if one exists.
-Per finding, `.pc` repeats the same split as chips: `コードだけ NN%` / `実機込み NN%` +
-what specifically stays unmeasured. Never blend the layers into one number, and never leave
-either layer without a number — `未測` alone is not a confidence value.
-A finding whose two numbers are equal is fine (nothing about it depends on runtime).
+**Plain Japanese at point of use, never as a glossary.** 専門語は、指摘の中で初めて出た所に括弧で訳す。
+冒頭に用語一覧を置かん。
 
-**The chain is the point; the zones only hold it.** Every finding and the page as a whole
-carry `結論（どうなる）` → `なぜ（結果へつながる機構）` → `どうする` → `確信度` →
-`100%にするには`, in that order. A finding that states a mechanism without naming what
-breaks, or names a fix without the mechanism, is incomplete — do not put it on the page.
-
-**Plain Japanese at point of use, never as a glossary.** Per `rules/communication.md` Rule 0
-each term is translated inline in parentheses where it first appears in a finding. An upfront
-list of terms is banned: it forces kouiso to read definitions for findings not yet seen.
-
-Before shipping, apply the deletion test (rules/communication.md Rule 9) to every line: a
-line whose removal does not change what kouiso does next is deleted, not shortened. A line
-that restates what the `投稿する文面` already says fails that test.
-
-Body copy on the page is Kansai/casual (it is chat-facing). The comment bodies inside
-`<pre>` stay 標準語 per Step build-iii.
+出す前に、全行へ削除テストを当てる。消しても kouiso の次の行動が変わらん行は、縮めずに消す。
+`投稿する文面` と同じことを言い直しとる行も消す。
 
 **Merge-readiness per PR is mandatory, and it is a separate question from Approve.**
-The Approve-可否 table carries a `この指摘を全部直せばマージできるか` column with one of:
+PR ごとに `この指摘を全部直せばマージできるか` を次のどれかで書く。
 - `はい` — every blocker is a code change inside this PR.
 - `いいえ` — name what does not close by editing this PR: a sibling repo with no counterpart PR,
   a release-order gate, a spec decision owed by PM, or a dependency on another PR merging first.
@@ -1677,33 +1556,23 @@ The Approve-可否 table carries a `この指摘を全部直せばマージで�
 
 `いいえ` is for reasons that survive Phase 4c's three probes. A red `reviewDecision`, a failing
 check, or a stale Approve is **never** a `いいえ` on its own — run the probes, and if nothing gates
-the merge, the cell is `はい` and those values go in the separate 「赤いけど止めてへん状態」 table.
+the merge, the answer is `はい` and those values go in the separate 「赤いけど止めてへん状態」 section.
 Writing `いいえ` from a flag sends the author chasing a gate that does not exist.
 
-When any row is `いいえ`, the `.lede` says so with the PR name. Never let a reader infer
-"fix these and ship" from a MUST list — that inference is the default and it is often wrong.
-Also state the recommended merge order once, as its own line, whenever the review spans 2+ PRs.
+`いいえ` が1つでもあれば、結論に PR 名を付けて書く。MUST の一覧だけ見て「直せば出せる」と読ません。
+2つ以上の PR にまたがる時は、推奨するマージ順を1行で書く。
 BECAUSE the reviewee plans their work from this answer. Leaving it out makes them fix everything,
 re-request review, and only then discover the PR still cannot merge — a full wasted round.
 
-Detection: the Approve table has no merge-readiness column = VIOLATION.
-Detection: a row is `いいえ` AND the `.lede` does not name it = VIOLATION.
+Detection: a PR has no merge-readiness answer = VIOLATION.
+Detection: an answer is `いいえ` AND the conclusion does not name it = VIOLATION.
 Detection: the review spans 2+ PRs AND no recommended merge order line exists = VIOLATION.
-Detection: the page is missing any of the 5 zones above, or reorders them = VIOLATION.
-Detection: the review spans 2+ PRs AND the page has no PBI→PR table = VIOLATION.
-Detection: the Approve-可否 table has no PBI column, or same-PBI rows are not adjacent = VIOLATION.
-Detection: `.idx` is one flat list instead of PBI-grouped `.pbihead` sections = VIOLATION.
-Detection: an `<article>` carries no `.pbi` badge = VIOLATION.
-Detection: a PBI in scope has zero findings AND no `.pbihead` saying so = VIOLATION
-  (silence reads as "not reviewed", not "clean").
-Detection: findings concentrate in one PBI (≥60% of the total) AND the `.lede` does not state
-  that concentration with its count = VIOLATION.
 Detection: either confidence layer is missing a numeric percentage = VIOLATION.
 Detection: 確信度 is given as a single blended number = VIOLATION.
-Detection: the confidence pair sits below the findings instead of the first viewport = VIOLATION.
-Detection: the page carries an upfront glossary section = VIOLATION.
-Detection: a finding carries no `.pc` per-finding confidence row = VIOLATION.
-Detection: more than one HTML artifact was produced for the same review = VIOLATION.
+Detection: the confidence pair sits below the findings instead of the top = VIOLATION.
+Detection: the report opens with a glossary section = VIOLATION.
+Detection: a finding carries no per-finding confidence = VIOLATION.
+Detection: the review was split across more than one report for the same PR = VIOLATION.
 
 **指摘の番号は参照名。一度付けたら最後まで動かさへん。**
 改版で指摘を落としても、残った指摘の丸番号はそのまま据え置く。欠番が出てええ。
@@ -1722,145 +1591,14 @@ Origin: 2026-08-25 4PRのレビューで21件→15件→14件→13件と3回改�
 
 Detection: a PR is named by number without repo + title/feature on first mention = VIOLATION.
 
-### Phase 3f — 帳票の敵対レビュー（分かりやすさ・省略禁止）
-
-`sheet-preflight.py` は形が揃っとるかしか見ん。**中身が伝わるかは別の目に見せる。**
-build-v の帳票が出来たら、送る前に独立したレビュアーへ渡す。Reviewer-A は新しく呼んだ
-読み取り専用の Claude subagent、Reviewer-B は Codex（skill `codex-delegation`）。Devin と Grok は使わん（kouiso 2026-11-10）。
-片方が落ちとる時は生きとる方で2本走らせ、「同一ベンダー2本＝独立性は担保できず」と明記する。
-
-レビュアーに渡すプロンプト（英語・帳票のHTMLを全文貼る）:
-
-```
-You are reading a code review sheet. You joined this project TODAY and know nothing about it:
-not the product, not the codebase, not the tickets.
-
-For EACH finding, answer these five questions using ONLY the sheet:
-  Q1. What breaks for a user? (one sentence, concrete)
-  Q2. Where is it, and what is that file/function for?
-  Q3. Why is this wrong rather than intentional? What evidence is shown?
-  Q4. What is the reader supposed to DO next?
-  Q5. Which words did you have to guess the meaning of?
-
-Then answer:
-  Q6. Which finding would you have skipped because you could not follow it?
-  Q7. Is any figure decorative rather than load-bearing? Name it.
-
-Output format:
-CLARITY-REVIEW ROUND N:
-- f<id> Q1:<answer or CANNOT-TELL> Q2:<...> Q3:<...> Q4:<...> Q5:<words>
-UNREADABLE: <finding ids where any answer is CANNOT-TELL>
-GUESSED-WORDS: <every word from Q5, deduped>
-VERDICT: <readable / N findings unreadable>
-```
-
-判定と直し方:
-
-- `UNREADABLE` が1件でも在れば、その card を**書き直して再走**。説明を足すんやのうて、
-  図を描き直す。文章を増やして通したら意味が無い
-- `GUESSED-WORDS` に出た語は、その card の `<dt>用語</dt>` に1行で開く。
-  レビュアーが推測した語＝磯貝さんも推測する語や
-- `Q6` で飛ばされた card は、指摘としては死んどる。図と1文を作り直す
-- `Q7` で飾りと言われた図は、載っとる情報が0＝消して描き直す
-
-`UNREADABLE` が0、`Q6` が「無し」になるまでラウンドを回す。最大3ラウンドで、
-それでも残るなら**その card を落とす**（伝わらん指摘を送るのは磯貝さんの時間を使うだけ）。
-
-送付時の報告に1行入れる:
-`帳票の敵対レビュー: <ラウンド数>周 / 書き直した card <N>件 / 用語を足した語 <N>語`
-
-Detection: 帳票を SendUserFile した AND `CLARITY-REVIEW` の出力が残ってへん = VIOLATION。
-Detection: `UNREADABLE` が在る状態で送った = VIOLATION。
-Detection: レビュアーの出力が空やのに「readable」として送った = 検証詐欺（撮り直す）。
-
-Origin: 2026-08-25 — 帳票が「html上に文字をいっぱい書いてるだけ」になっとり、磯貝さんが
-1件ずつ「言ってる意味がまだわかんない」と聞き返す形になった。指摘の正しさだけ見て、
-伝わるかを別の目で確かめてへんかった。「レビューと同じかそれ以上に労力を割いて本気で
-資料を分かりやすく作って欲しい」。
-
-**Step build-v.1 — Pre-send gate (mandatory, before every SendUserFile of this page,
-including re-sends after an edit).** Run:
-
-```bash
-python3 ${CLAUDE_SKILL_DIR}/assets/sheet-preflight.py <sheet.html> \
-  --refs <refs.txt> --fetched ~/.claude/state/review-pr/<owner>__<repo>__<num>.fetched
-```
-
-終了コード 0 でなければ送らん。直して、同じスクリプトを掛け直す。目視で通さん。
-The gate covers: cross-location count agreement inside the page, the four per-comment
-posting rules (build-v.3), and every spec URL the PR points at having actually been fetched.
-
-Detection: SendUserFile した AND 直近の編集以降に sheet-preflight.py が exit 0 で通ってへん = VIOLATION
-Detection: a finding exists in the underlying analysis but is absent from every on-page
-location AND the page was sent = VIOLATION.
-
-**Step build-v.2 — Source-vs-page count check (mandatory, separate from build-v.1).**
-build-v.1 only proves the page agrees with itself; it cannot catch a finding that was never
-transcribed onto the page in the first place, because a number nothing points at cannot be
-internally inconsistent. This happened once in the 2026-07-30 session in addition to the three
-build-v.1-class drifts: two SHOULD findings (`native-1958-breaking-02`, `new-scope-01`) existed
-in the working findings file but were never copied into any HTML table, row, or card — the page
-was self-consistent and still wrong, because it was consistently missing two items.
-
-Before every send, count severity-tagged bullets (`[MUST]`/`[SHOULD]`/`[判断待ち]` or equivalent)
-per PR in the working findings source, and count the matching `<article>`/row entries per PR on
-the page. The two counts must match per PR, not just in aggregate — an aggregate match can hide
-one PR being short by N and another being long by N.
-
-```python
-import re
-src = open('<the findings source file, e.g. FINDINGS.md>').read()
-html = open('<the html file just written>').read()
-# per-PR bullet count in source (adjust the PR-id regex to the source's own naming)
-for pr in ['<pr1>', '<pr2>', '...']:
-    section = re.search(r'## .*%s.*?(?=\n## |\Z)' % re.escape(pr), src, re.S)
-    src_n = len(re.findall(r'^\- [\w.-]+ \[(MUST|SHOULD)\]', section.group(0), re.M)) if section else None
-    html_n = len(re.findall(r'<span class="k">%s</span>' % re.escape(pr), html))
-    print(pr, 'source=%s html=%s' % (src_n, html_n), 'OK' if src_n == html_n else 'MISMATCH')
-```
-
-A mismatch means findings were dropped during transcription, not that the source over-counted —
-verify by reading the missing bullet before assuming the source is wrong.
-
-**Which source to count against, verified 2026-07-30 by actually running this against a real
-multi-round findings file.** Counting against the raw first-pass findings file directly (e.g. the
-initial `FINDINGS.md` before arbitration) gives a wrong number when the review went through
-several rounds (raw pass → Devin round → severity downgrades → late additions scattered under
-headings like `追加`, `H.`, `I.`, `J.`) — the raw per-PR section misses later additions or still
-counts findings a later round downgraded out of MUST/SHOULD. **Do not count against that file.**
-Count against the structured post-arbitration list you already have in hand at build-v time (the
-same per-finding records the cards themselves are generated from — e.g. a `cards` list keyed by
-`(pbi, pr, severity)`), not the prose source file. That list already reflects every round of
-correction, so a straight per-`(pbi, pr)` tally against it is correct with no source-format
-workaround needed. Verified 2026-07-30: run against the raw file → 3 different wrong counts across
-3 attempts; run against the post-arbitration `cards` list → 6/6 PRs matched on the first attempt.
-
-Detection: the page was sent AND this per-PR source-count comparison was not run since the
-findings source was last read = VIOLATION.
-Detection: source count and page count disagree for any PR AND the page was sent anyway = VIOLATION.
-
-**Step build-v.3 — Per-comment posting-rule check.** Four rules, checked mechanically by
-`sheet-preflight.py`: (1) inline-only — a finding with no diff-line anchor is not posted,
+**Step build-v.3 — Per-comment posting-rule check.** 投稿する各コメントに4つの規則を当てる: (1) inline-only — a finding with no diff-line anchor is not posted,
 (2) a single-location fix of ≤10 lines carries a `suggestion` block and the `修正案つき` tag
-agrees with it, (3) a card under 90% confidence carries fallible framing inside the body,
+agrees with it, (3) a finding under 90% confidence carries fallible framing inside the body,
 (4) prose stays under ~350 chars, casual standard Japanese, 🙏 at most once.
 
 Origin: 2026-07-30 kouiso — 「フランクにするのと簡潔単純明快にするのと、suggestion入れられるところには
 suggestionいれるのと、インラインコメントにできないやつは基本的にはupしないのと、90%以下のときは保険にする
-って言うルール守ってなくない？」. All four were already stated (some in earlier skill prose) and still
-missed, so they move from prose the model is trusted to recall into a pre-send script that fails loudly.
-
-Origin: 2026-07-30 kouiso — after the fourth recurrence of this exact pattern in one session,
-「今回みたいな超ストレスになるようなことは二度と止めて欲しいです」「これはあなたのミスです」.
-Each prior fix was reactive (kouiso found the gap, then it was patched) instead of a check run
-before showing the page. This step makes the check itself mandatory and unconditional, not
-contingent on kouiso noticing.
-
-Origin: 2026-07-28 kouiso 指示 — 「このフォーマット見づらいから止めてほしい。一から作り直して
-ほしいのと、確信度とコード上だけの確信度がない」。直前の9節スケルトンは同日に別セッションでも
-見づらいと言われており、2セッション連続の差し戻しで廃止した。旧版の失敗は3点: 用語9件の壁を
-指摘より前に置いた / 確信度をページ末尾に置いて数値が片方しか無かった / MUST0件やのに
-「重い2件」という重さ見出しを付けて分類が結論と食い違った。
+って言うルール守ってなくない？」.
 
 ##### 4a-post: Post one at a time with kouiso approval
 
@@ -1885,8 +1623,8 @@ comment bodies were shown, and that was treated as having explained them.
 | # | Precondition | Done when |
 | --- | --- | --- |
 | a | **Self-closable uncertainty is closed first.** Walk the finding list and ask per finding: "can I settle this with a tool I already have (docs, code read, API, grep)?" If yes → settle it now and restate the finding as a fact. Never carry it into the approval turn as a question, and never offer "shall I go measure it?" as an option — that hands kouiso a task that is Claude's. | Every remaining open item genuinely needs a device / a human decision / information only kouiso holds |
-| b | **Plain-Japanese explanation exists, in the ONE sheet Step build-v mandates.** Per `~/.claude/rules/communication.md` Rule 0, every technical term gets an inline Japanese translation where it first appears in a finding — never collected into an upfront glossary. Confidence follows **Step build-v §confidence**: two numeric layers (`コードを読んで言える確信度 NN%` / `実機の見え方を含めた確信度 NN%` + `実機込みを 100% にするには:`), in the first viewport, and repeated per finding as `.pc` chips. That form is what satisfies Rule 1A-2 here — never blend the layers, and never leave one of them without a number. This row authorizes no second artifact and no chat-prose substitute. Each finding states **what breaks**, not just what the code does. | kouiso could decide without opening the diff |
-| c | **The artifact is actually reachable.** Deliver it with `SendUserFile` (a bare path is not clickable). If several artifacts sit in the same output directory, name the exact filename so kouiso is not left choosing. | kouiso has the file, identified unambiguously |
+| b | **Plain-Japanese explanation exists, in the ONE report Step build-v mandates.** Per `~/.claude/rules/communication.md` Rule 0, every technical term gets an inline Japanese translation where it first appears in a finding — never collected into an upfront glossary. Confidence follows **Step build-v §confidence**: two numeric layers (`コードを読んで言える確信度 NN%` / `実機の見え方を含めた確信度 NN%` + `実機込みを 100% にするには:`), at the top of the report, and repeated per finding. That form is what satisfies Rule 1A-2 here — never blend the layers, and never leave one of them without a number. This row authorizes no second report and no chat-prose substitute. Each finding states **what breaks**, not just what the code does. | kouiso could decide without opening the diff |
+| c | **The report is actually in front of kouiso.** Return it as the code block of Step build-v in the chat reply itself (a file path is not a report). | kouiso has the text and opens nothing |
 
 Then, for each built comment:
 
@@ -1974,7 +1712,7 @@ gh pr list --repo <O>/<R> --state merged --limit 5 --json number,reviewDecision,
 ままマージされた実例が1件あれば、それが止めてへん証拠になる。`mergeable_state` は
 `blocked` だけが「押せん」で、`unstable` は赤いチェックがあるだけの警告や。
 
-帳票では**この2つを別の表に置く**。混ぜると読み手は赤い行を全部ブロッカーと読む。
+報告では**この2つを別の節に置く**。混ぜると読み手は赤い行を全部ブロッカーと読む。
 
 | 置き場所 | 何を入れるか |
 |---|---|
@@ -1984,11 +1722,11 @@ gh pr list --repo <O>/<R> --state merged --limit 5 --json number,reviewDecision,
 Detection: マージ可否を答えた AND 上の3手の出力が報告に無い = VIOLATION。
 Detection: `reviewDecision` か失敗チェックを「詰まり」「ブロッカー」「必要」と書いた
   AND それが必須設定であることを示してへん = VIOLATION。
-Detection: 帳票で赤いけど止めてへん状態を、止める仕組みと同じ表に並べた = VIOLATION。
+Detection: 報告で赤いけど止めてへん状態を、止める仕組みと同じ節に並べた = VIOLATION。
 
 Origin: 2026-08-25 example-org/example-web#3471。`CHANGES_REQUESTED` と赤い Vercel を
-「詰まり2つ」として帳票の1つの表に赤字で並べ、`.lede` に「マージは今まだ通らん」、
-Approve 可否の列に「いいえ」と書いた。実際は rulesets が空・保護が 404・直近の #3498 が
+「詰まり2つ」として報告の1つの表に赤字で並べ、結論に「マージは今まだ通らん」、
+マージ可否に「いいえ」と書いた。実際は rulesets が空・保護が 404・直近の #3498 が
 CHANGES_REQUESTED のままマージ済みで、何も止めてへんかった。Phase 4c はこの時すでに
 存在して「フラグやのうて現物」と書いてあり、スレッドの解消判定には当てたのに
 `reviewDecision` とチェックには当てんかった。条文が無かったんやのうて、適用範囲が

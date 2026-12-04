@@ -197,10 +197,11 @@ describe("skip rules", () => {
     expect(skip({ kind: "pull_request", author: "renovate[bot]" })).toBe(true);
   });
 
-  it("checks PRs by devin-ai-integration[bot] (#11 S2)", () => {
+  it("checks PRs by the Devin bots (#11 owner decision 2026-12-01)", () => {
     expect(skip({ kind: "pull_request", author: "devin-ai-integration[bot]" })).toBe(false);
+    expect(skip({ kind: "pull_request", author: "kouiso-devin-automation[bot]" })).toBe(false);
     expect(caller.isBotActor("devin-ai-integration[bot]", config)).toBe(false);
-    expect(config.skipActors).not.toContain("devin-ai-integration[bot]");
+    expect(config.skipActors).toEqual(["github-actions[bot]", "dependabot[bot]", "renovate[bot]"]);
   });
 
   it("does not treat a deleted user (null author) as a bot", () => {

@@ -4,8 +4,7 @@
   "skipActors": [
     "github-actions[bot]",
     "dependabot[bot]",
-    "renovate[bot]",
-    "kouiso-devin-automation[bot]"
+    "renovate[bot]"
   ],
   "skipIssueLabels": ["alert", "security-alert", "ci-failure"],
   "skipIssueTitlePrefixes": ["[SBI]"]

@@ -15,7 +15,7 @@ appId: app.r2gallery
 - tapOn: "追加"
 # 端末の選択画面は Android の版で DocumentsUI か写真ピッカーになる。どちらでも選べるようにする
 - extendedWaitUntil:
-    visible: "(maestro-upload\\.jpg|Photo taken.*|Photos|Recent|Images|Files|Browse|参照)"
+    visible: "(maestro-upload\\.jpg|Photo taken.*|Photos|Recent|Images|Files|Browse|参照|ファイル)"
     timeout: 30000
 # GET_CONTENT 系ではアプリの選択画面（チューザー）が先に出る。Files を選ぶと DocumentsUI へ進む
 - runFlow:
@@ -52,12 +52,23 @@ appId: app.r2gallery
 - extendedWaitUntil:
     visible: "1件をアップロード"
     timeout: 20000
-- tapOn: "アップロード"
 # 一覧に出る名は選んだ側の URI が返す名で決まる。DocumentsUI なら実名、
-# 写真ピッカー系の URI なら番号や image:ID で、PickNaming が拡張子を足す。
+# 写真ピッカー系の URI なら番号や opaque.v1.jpg のような仲介の名になる。
+# 固定の形で待つと正当な名でタイムアウトするので、確認シートに出た名を控える
+- copyTextFrom:
+    text: ".+\\.jpg"
+    below: "合計サイズ"
+    above: "^アップロード$"
+- runScript:
+    file: name-pattern.js
+    env:
+      NAME: ${maestro.copiedText}
+      BEFORE: ${output.before}
+- tapOn: "アップロード"
+# 同名の保存済みキーがある時は name (2).jpg へ進むので、既存キーから今回の名を計算して待つ。
 # この待ちは画面の更新を待つだけで合否は決めない（合否は下の check.js の差分）
 - extendedWaitUntil:
-    visible: "(maestro-upload|image:.+|msf:.+|[0-9]+|media)\\.jpg"
+    visible: ${output.pickedNamePattern}
     timeout: 60000
 - runScript:
     file: check.js

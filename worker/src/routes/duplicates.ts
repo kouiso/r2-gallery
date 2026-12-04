@@ -38,18 +38,24 @@ export async function handleDuplicateScan(env: Env, lib: string, ctx: Ctx): Prom
   const candidates = [...catalog.bySize().values()].flatMap(needsHash);
   const r = await ensureHashes(env, lib, bucket, candidates, hashBudget(env));
   if (r.pending === 0) {
-    // 走査が終わった所で、もう無い物・入れ替わった物の記録を落とす（ファイルを太らせない）
+    // 走査が終わった所で、もう無い物・入れ替わった物の記録を落とす（ファイルを太らせない）。
+    // 今の呼び出しで読んだ・書いた記録を土台にし、数 MB の記録をもう一度読まない
     try {
-      await mutateHashes(env, lib, (d) => {
-        let dropped = false;
-        for (const [key, rec] of Object.entries(d.items)) {
-          const row = catalog.rows.get(key);
-          if (row && row[3] === rec.etag) continue;
-          delete d.items[key];
-          dropped = true;
-        }
-        return dropped;
-      });
+      await mutateHashes(
+        env,
+        lib,
+        (d) => {
+          let dropped = false;
+          for (const [key, rec] of Object.entries(d.items)) {
+            const row = catalog.rows.get(key);
+            if (row && row[3] === rec.etag) continue;
+            delete d.items[key];
+            dropped = true;
+          }
+          return dropped;
+        },
+        r.entry,
+      );
     } catch (e) {
       console.error("hash_prune_failed", lib, e);
     }

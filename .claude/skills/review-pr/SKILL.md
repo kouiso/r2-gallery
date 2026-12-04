@@ -91,7 +91,7 @@ Origin: 2026-08-10 — example-org/example-web#3193 で `MODE: PENDING` と宣�
   - 対象: 公開かどうかは `gh repo view <owner/repo> --json visibility --jq .visibility` が `PUBLIC` かで決める。公開なら全 PR で Devin Review（devin-ai-integration の bot）を使う。
   - 起動: Devin Review は PR 作成時に自動で走るとは限らない。今の head（`headRefOid`）にレビューが無ければ、PR の作成者か監督が、この skill の外で別の操作として `/devin review` とコメントして起動する。コメントが使えない時は Devin API の pr-reviews へ PR の URL を POST する。この skill を実行している間は、READ-ONLY でも PENDING でも、起動のコメントも API の呼び出しもしない。
   - 書く1行: 今の head で Devin Review が未実施か実行中なら「Devin Review: 今の head <sha> では未実施（または実行中）」と書いて続ける。READ-ONLY は帳票と報告の1行目、PENDING は帳票・Phase 6 の引き継ぎ・報告の1行目に書く。完了済みなら書かない。
-  - マージの条件: 公開リポジトリの PR は、マージする head で Devin Review が完了していて、その指摘が全部直っているか返信して resolve されていることを、ほかのマージ条件に追加で満たす。完了の判定には、指摘の有無ではなく、今の head（`headRefOid`）の commit に付いた `statusCheckRollup` を使う。名前が `Devin Review` の check run が `COMPLETED` になっていれば完了とする（指摘0件でもこの行が残る）。この行が無い、別の head のものだけがある、または `COMPLETED` でない間は未実施・実行中としてマージしない。CodeRabbit が出ている PR は、その指摘も同じく解決する。
+  - マージの条件: 公開リポジトリの PR は、マージする head で Devin Review が完了していて、その指摘が全部直っているか返信して resolve されていることを、ほかのマージ条件に追加で満たす。完了の判定には、指摘の有無ではなく、今の head（`headRefOid`）の commit に付いた `statusCheckRollup` を使う。Devin Review は check run ではなく commit status（StatusContext）として付くので、`context` が `Devin Review` で `state` が `SUCCESS` のものを完了とする（`gh api repos/<owner>/<repo>/commits/<headRefOid>/status` でも見える。指摘0件でもこの行が残る）。この行が無い、別の head のものだけがある、または `SUCCESS` でない間は未実施・実行中としてマージしない。CodeRabbit が出ている PR は、その指摘も同じく解決する。
   - 位置づけ: レビュー担当は2つの bot の指摘を入力として読み、判断は自分で書く。2つは補助であって、マージ条件のレビューには数えない（kouiso 2026-11-30「公開リポジトリはDevinReviewをガンガン使ってください」「PublicPRはDevinレビューに全て合格するのを必須要件とします。（無料なので）Coderabbitが出ている場合はcoderabbitの指摘も解決が必要です」）。
 
 Origin: 2026-07-30 kouiso 「review-pr なら投稿しない。pending という引数がつくと draft 投稿する

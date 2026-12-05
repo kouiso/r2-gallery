@@ -48,6 +48,12 @@ fun main() {
   StreamingBin.decryptFile(smallEncrypted, smallRoundTrip, dek)
   assertTrue(StreamingBin.sha256(smallRoundTrip) == StreamingBin.sha256(smallPlain), "小さな .bin の復号往復が一致する")
 
+  val dartFixture = File("fixtures/flutter-cryptography-2.9.0.bin")
+  val dartOut = File(dir, "dart-fixture.out")
+  StreamingBin.decryptFile(dartFixture, dartOut, dek)
+  val expectedDartPlain = ByteArray(8193) { (it * 19).toByte() }
+  assertTrue(dartOut.readBytes().contentEquals(expectedDartPlain), "Dart cryptography 2.9.0 が作った .bin を読める")
+
   // Flutter 版と同じ規則の独立性を、暗号仕様どおり手動で組んだバイト列でも確認する。
   val manualCipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
   val manualIv = ByteArray(12) { (it + 9).toByte() }
@@ -58,7 +64,7 @@ fun main() {
   StreamingBin.decryptFile(File(dir, "flutter-shape.bin"), manualOut, dek)
   assertTrue(manualOut.readBytes().contentEquals(byteArrayOf(1, 2, 3, 4, 5)), "Flutter版と同じ IV|cipher|tag 形を読める")
 
-  println("D4-JVM-TEST PASS parts=${planned.size} resume=${resume.map { it.partNumber }} streamingBytes=${plain.length()} encryptedBytes=${encrypted.length()} smallRoundTrip=true")
+  println("D4-JVM-TEST PASS parts=${planned.size} resume=${resume.map { it.partNumber }} streamingBytes=${plain.length()} encryptedBytes=${encrypted.length()} smallRoundTrip=true dartFixture=true")
 }
 
 private fun shaBytes(file: File, offset: Long, length: Int): String {

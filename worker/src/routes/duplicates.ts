@@ -9,7 +9,6 @@ import {
   hashBudget,
   isSha256Hex,
   loadHashes,
-  mutateHashes,
   needsHash,
   recordHashBestEffort,
   sha256OfObject,
@@ -36,24 +35,17 @@ export async function handleDuplicateScan(env: Env, lib: string, ctx: Ctx): Prom
   const { bucket } = readable(env, lib);
   const catalog = await loadCatalog(env, lib, bucket, { ctx });
   const candidates = [...catalog.bySize().values()].flatMap(needsHash);
-  const r = await ensureHashes(env, lib, bucket, candidates, hashBudget(env));
-  if (r.pending === 0) {
+  const r = await ensureHashes(env, lib, bucket, candidates, hashBudget(env), (d) => {
     // 走査が終わった所で、もう無い物・入れ替わった物の記録を落とす（ファイルを太らせない）
-    try {
-      await mutateHashes(env, lib, (d) => {
-        let dropped = false;
-        for (const [key, rec] of Object.entries(d.items)) {
-          const row = catalog.rows.get(key);
-          if (row && row[3] === rec.etag) continue;
-          delete d.items[key];
-          dropped = true;
-        }
-        return dropped;
-      });
-    } catch (e) {
-      console.error("hash_prune_failed", lib, e);
+    let dropped = false;
+    for (const [key, rec] of Object.entries(d.items)) {
+      const row = catalog.rows.get(key);
+      if (row && row[3] === rec.etag) continue;
+      delete d.items[key];
+      dropped = true;
     }
-  }
+    return dropped;
+  });
   return json({ pending: r.pending, hashed: r.hashed, skipped: r.skipped });
 }
 

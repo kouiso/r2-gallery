@@ -197,14 +197,72 @@ export interface EnsureResult {
  * 渡された物のうち、有効な記録が無い物を計算して記録する。小さい物から進める
  * （大きい動画 1 本で予算を使い切って、写真が 1 枚も進まないのを避ける）。
  */
+interface ScanHashStore {
+  data: HashesFile;
+  etag: string | null;
+  dirty: boolean;
+  additions: Map<string, HashRecord>;
+  prune: ((data: HashesFile) => boolean) | null;
+  intermediateUsed: boolean;
+}
+
+/**
+ * 走査 1 回の呼び出しで使う書き込み口。記録ファイルは頭で 1 回だけ読み、
+ * 通常時は中間 1 回・最後 1 回までしか書かない。競合した時だけ、従来どおり
+ * 読み直して個別の変更を再適用する（無競合の計測に余分な読み書きを足さない）。
+ */
+async function writeScanHashes(env: Env, lib: string, store: ScanHashStore): Promise<boolean> {
+  if (!store.dirty) return true;
+  const path = hashesPath(lib);
+  try {
+    const put = await env.META.put(path, JSON.stringify(store.data), {
+      httpMetadata: { contentType: "application/json" },
+      onlyIf: new Headers(
+        store.etag ? { "if-match": `"${store.etag}"` } : { "if-none-match": "*" },
+      ),
+    });
+    if (put) {
+      store.etag = put.etag;
+      store.dirty = false;
+      store.additions.clear();
+      return true;
+    }
+  } catch (e) {
+    console.error("hash_record_failed", lib, e);
+  }
+  try {
+    await mutateHashes(env, lib, (d) => {
+      for (const [key, rec] of store.additions) d.items[key] = rec;
+      if (store.prune) store.prune(d);
+    });
+    store.dirty = false;
+    store.additions.clear();
+    return true;
+  } catch (e) {
+    console.error("hash_record_failed", lib, e);
+    return false;
+  }
+}
+
 export async function ensureHashes(
   env: Env,
   lib: string,
   bucket: R2Bucket,
   rows: CatalogRow[],
   budget: HashBudget,
+  pruneOnComplete?: (data: HashesFile) => boolean,
 ): Promise<EnsureResult> {
-  const hashes = await loadHashes(env, lib);
+  const obj = await env.META.get(hashesPath(lib));
+  const hashes: HashesFile = obj ? await obj.json<HashesFile>() : { version: 1, items: {} };
+  hashes.items ??= {};
+  const store: ScanHashStore = {
+    data: hashes,
+    etag: obj?.etag ?? null,
+    dirty: false,
+    additions: new Map(),
+    prune: null,
+    intermediateUsed: false,
+  };
   const known = new Map<string, string>();
   const todo: CatalogRow[] = [];
   let skipped = 0;
@@ -224,8 +282,10 @@ export async function ensureHashes(
     bytes += row[1];
   }
   let hashed = 0;
-  // 同時に開ける接続に上限があるので 4 本ずつ読み、区切りごとに記録する。最後にまとめて
-  // 書くと、途中で落ちた時に 1 件も残らず、次の呼び出しも同じ所で落ち続ける
+  const started = Date.now();
+  let bytesSinceWrite = 0;
+  // 同時に開ける接続に上限があるので 4 本ずつ読む。計算結果は呼び出しの中で保持し、
+  // 32MB・10秒の最初の1回と最後にだけ書く。落ちても中間分は残り、通常時の書き込みは2回以内。
   for (let i = 0; i < picked.length; i += 40) {
     const fresh = new Map<string, HashRecord>();
     const chunk = picked.slice(i, i + 40);
@@ -242,16 +302,28 @@ export async function ensureHashes(
     }
     if (!fresh.size) continue;
     hashed += fresh.size;
-    try {
-      await mutateHashes(env, lib, (d) => {
-        for (const [k, rec] of fresh) d.items[k] = rec;
-      });
-    } catch (e) {
-      // 記録できなくても今回の答えは出せる。次回また計算するだけ
-      console.error("hash_record_failed", lib, e);
+    for (const [key, rec] of fresh) {
+      store.data.items[key] = rec;
+      store.additions.set(key, rec);
+      bytesSinceWrite += rec.size;
+    }
+    store.dirty = true;
+    if (
+      !store.intermediateUsed &&
+      (bytesSinceWrite >= 32 * 1024 * 1024 || Date.now() - started >= 10_000)
+    ) {
+      store.intermediateUsed = true;
+      bytesSinceWrite = 0;
+      await writeScanHashes(env, lib, store);
     }
   }
-  return { known, hashed, pending: todo.length - picked.length, skipped };
+  const pending = todo.length - picked.length;
+  if (pending === 0 && pruneOnComplete) {
+    store.prune = pruneOnComplete;
+    if (pruneOnComplete(store.data)) store.dirty = true;
+  }
+  await writeScanHashes(env, lib, store);
+  return { known, hashed, pending, skipped };
 }
 
 export interface DuplicateGroup {

@@ -2822,6 +2822,31 @@ describe("重複の束", () => {
     ]);
   });
 
+  it("1 回の走査で記録ファイルを読むのは 1 回、書くのは 2 回以内", async () => {
+    const body = bytesOf(90, 24);
+    await Promise.all(
+      Array.from({ length: 81 }, (_, i) => env.LIB_A.put(`dupCount/${i}.png`, body)),
+    );
+    resetCatalogMemory();
+    await rebuildNow();
+
+    const getSpy = vi.spyOn(env.META, "get");
+    const putSpy = vi.spyOn(env.META, "put");
+    let status = 0;
+    try {
+      const res = await jsonPost("/v1/a/duplicates/scan", {}, cachedEnv());
+      status = res.status;
+    } finally {
+      const reads = getSpy.mock.calls.filter(([key]) => key === ".system/hashes-a.json").length;
+      const writes = putSpy.mock.calls.filter(([key]) => key === ".system/hashes-a.json").length;
+      getSpy.mockRestore();
+      putSpy.mockRestore();
+      expect(status).toBe(200);
+      expect(reads).toBe(1);
+      expect(writes).toBeLessThanOrEqual(2);
+    }
+  });
+
   it("読み取り専用のライブラリでも束は見られ、知らないライブラリは 404", async () => {
     expect((await direct("/v1/b/duplicates", {}, cachedEnv())).status).toBe(200);
     expect((await direct("/v1/nope/duplicates", {}, cachedEnv())).status).toBe(404);

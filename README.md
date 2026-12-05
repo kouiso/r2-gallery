@@ -158,6 +158,15 @@ same `etag`. Digests are computed lazily, only for objects that share a byte siz
 `POST /v1/:lib/objects/check` answers "is this already stored?" before an upload, and
 `POST /v1/:lib/ops/trash` with `duplicateOf` moves album memberships to the copy that is kept.
 
+PC から既存ライブラリの記録を埋めるには、接続先とトークンを環境変数で渡して走査の運転手を回す:
+
+```sh
+R2G_ENDPOINT=https://<worker> R2G_TOKEN=<token> node tools/hash-scan.mjs --lib <library id>
+```
+
+計算自体は Worker が行う。道具は `POST /v1/:lib/duplicates/scan` を `pending` が 0 になるまで呼び続け、
+進まない応答や上限回数では 0 以外で終わる。アプリを開いたままにしなくても、記録を最後まで埋められる。
+
 ### 見た目の照合（似ている写真）
 
 設定タブの「重複・似ている写真を探す」は、上の SHA-256（中身がバイト単位で同じ物）に加えて、

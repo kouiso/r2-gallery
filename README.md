@@ -42,6 +42,25 @@ npx wrangler secret put SIGNING_SECRET
 npx wrangler deploy
 ```
 
+### 写真・動画の名前と AI の案（DeepSeek）
+
+名前は key（ファイル名）を書き換えず、META の `.system/titles-<lib>.json` に持つ。一覧・アルバムの応答の
+各項目に `title` が付き、アプリは `title` があればそれを、無ければ key の末尾を名前として出す。
+`PUT /v1/:lib/title`（保存・`title: null` で外す）と `POST /v1/:lib/title/suggest`（案を返すだけで保存しない）を使う。
+どちらも書き込み側の口なので、読み取り専用のライブラリは 403 で断る。
+
+名前の案は Worker から DeepSeek（既定のモデル `deepseek-flash`）を呼んで作る。API キーはアプリに持たせず、Worker の secret に置く。
+
+```sh
+cd worker
+npx wrangler secret put DEEPSEEK_API_KEY      # DeepSeek の API キー（値はここに書かない）
+# 任意: wrangler.toml の [vars] で DEEPSEEK_MODEL（既定 deepseek-flash）を替えられる
+```
+
+- キーが無い Worker では案の口が `503 ai_not_configured` を返す。アプリはエラーを出し、手入力で名前を付けられる。
+- 画像はサムネ（縮小済みの WebP）を送る。動画も代表のコマ（サムネ）だけを送る。サムネが無い画像は原本を送り（JPEG・PNG・GIF・WebP、4 MiB まで）、HEIC は JPEG へ縮小変換してから送る。
+- 送る前にアプリが利用者へ確認し、`consent: true` が無い要求は Worker が 403 で断る。
+
 ## 手元で動かす
 
 `worker/wrangler.toml` は git 管理の外なので、手元ではテスト用の設定 `worker/wrangler.test.toml`

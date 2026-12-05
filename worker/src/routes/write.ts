@@ -24,6 +24,7 @@ import {
   trashAlbumsPath,
   type TrashAlbumMembership,
 } from "../lib/trash-albums";
+import { moveTitleBestEffort } from "../lib/titles";
 import { trashDuplicate } from "./duplicates";
 
 // まとめて消す口の取り消しも、戻した物のサムネの有無をこの置き場で確かめる
@@ -290,6 +291,7 @@ export async function handleCopyMove(
     await journalCreated(env, dst.lib.id, put);
   }
   await dropHashBestEffort(env, src.lib.id, srcKey);
+  await moveTitleBestEffort(env, src.lib.id, srcKey, dst.lib.id, dstKey);
   // 元の key は無くなるので、そのサムネは誰からも参照されない。孤児にしない
   await dropThumbBestEffort(env, src.lib.id, srcKey);
   return json({ ok: true, to: { lib: dst.lib.id, key: dstKey }, size: put.size });

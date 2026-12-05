@@ -42,7 +42,8 @@ object VaultRange {
       }
     }
 
-    val counter = file.readBytes().copyOfRange(0, 12) + ByteArray(4)
+    val counter = ByteArray(16)
+    RandomAccessFile(file, "r").use { it.readFully(counter, 0, 12) }
     writeBe32(counter, 12, (2 + aligned / 16).toInt())
     val cipher = Cipher.getInstance("AES/CTR/NoPadding")
     cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(dek, "AES"), IvParameterSpec(counter))

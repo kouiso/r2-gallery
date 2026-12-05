@@ -1,0 +1,20 @@
+plugins {
+  id 'com.android.application'
+  id 'org.jetbrains.kotlin.android'
+}
+android {
+  namespace 'app.r2gallery'
+  compileSdk 36
+  defaultConfig {
+    applicationId 'app.r2gallery'
+    minSdk 26
+    targetSdk 36
+    versionCode 1
+    versionName '0.0.0-poc'
+  }
+}
+dependencies {
+  implementation project(':capacitor-android')
+  implementation 'androidx.core:core-ktx:1.17.0'
+  implementation 'androidx.appcompat:appcompat:1.7.1'
+}

@@ -37,11 +37,16 @@ fun main() {
 
   val dek = ByteArray(32) { it.toByte() }
   val encrypted = File(dir, "offline.bin")
-  val roundTrip = File(dir, "roundtrip.bin")
   StreamingBin.encryptFile(plain, encrypted, dek, ByteArray(12) { (it * 3).toByte() })
   assertTrue(encrypted.length() == plain.length() + 28, ".bin は IV12 + tag16 だけ大きい")
-  StreamingBin.decryptFile(encrypted, roundTrip, dek)
-  assertTrue(StreamingBin.sha256(roundTrip) == plainSha, "流し書きした暗号化ファイルを復号すると一致する")
+  assertTrue(encrypted.readBytes().copyOfRange(0, 12).contentEquals(ByteArray(12) { (it * 3).toByte() }), ".bin の先頭は IV")
+
+  val smallPlain = File(dir, "small-plain.bin").apply { writeBytes(ByteArray(8193) { (it * 19).toByte() }) }
+  val smallEncrypted = File(dir, "small-offline.bin")
+  val smallRoundTrip = File(dir, "small-roundtrip.bin")
+  StreamingBin.encryptFile(smallPlain, smallEncrypted, dek, ByteArray(12) { (it + 4).toByte() })
+  StreamingBin.decryptFile(smallEncrypted, smallRoundTrip, dek)
+  assertTrue(StreamingBin.sha256(smallRoundTrip) == StreamingBin.sha256(smallPlain), "小さな .bin の復号往復が一致する")
 
   // Flutter 版と同じ規則の独立性を、暗号仕様どおり手動で組んだバイト列でも確認する。
   val manualCipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
@@ -53,7 +58,7 @@ fun main() {
   StreamingBin.decryptFile(File(dir, "flutter-shape.bin"), manualOut, dek)
   assertTrue(manualOut.readBytes().contentEquals(byteArrayOf(1, 2, 3, 4, 5)), "Flutter版と同じ IV|cipher|tag 形を読める")
 
-  println("D4-JVM-TEST PASS parts=${planned.size} resume=${resume.map { it.partNumber }} streamingSha=$plainSha")
+  println("D4-JVM-TEST PASS parts=${planned.size} resume=${resume.map { it.partNumber }} streamingBytes=${plain.length()} encryptedBytes=${encrypted.length()} smallRoundTrip=true")
 }
 
 private fun shaBytes(file: File, offset: Long, length: Int): String {

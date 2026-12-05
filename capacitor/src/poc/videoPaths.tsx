@@ -1,3 +1,4 @@
+import { registerPlugin } from '@capacitor/core';
 import { useEffect, useRef, useState } from 'react';
 
 export function VideoPathA({ src, title }: { src: string; title: string }) {
@@ -27,7 +28,39 @@ export function VideoPathA({ src, title }: { src: string; title: string }) {
   );
 }
 
-export function VideoPathB() {
+type R2PlayerPlugin = {
+  play(options: { url: string }): Promise<void>;
+  stop(): Promise<void>;
+};
+
+const R2Player = registerPlugin<R2PlayerPlugin>('R2Player');
+
+export function VideoPathB({ src }: { src: string }) {
+  const [state, setState] = useState('未再生');
+  const [error, setError] = useState('');
+
+  async function play() {
+    setError('');
+    setState('native play 呼び出し中');
+    try {
+      await R2Player.play({ url: src });
+      setState('native play 呼び出し済み');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setState('native play 失敗');
+    }
+  }
+
+  async function stop() {
+    setError('');
+    try {
+      await R2Player.stop();
+      setState('停止済み');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
   return (
     <section aria-label="道B native player">
       <h2>道B: 透過 WebView の下の Media3 ExoPlayer</h2>
@@ -35,6 +68,10 @@ export function VideoPathB() {
         Android 側の `R2PlayerPlugin` が `PlayerView` を WebView の下へ置き、再生面だけ native に任せる。
         制御 UI は Web 側へ重ねられるかを実機で確かめる。
       </p>
+      <button type="button" onClick={() => void play()}>native で再生</button>
+      <button type="button" onClick={() => void stop()}>停止</button>
+      <p>状態: {state}</p>
+      {error ? <p role="alert">{error}</p> : null}
     </section>
   );
 }

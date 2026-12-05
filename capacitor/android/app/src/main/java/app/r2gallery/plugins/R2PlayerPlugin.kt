@@ -3,7 +3,6 @@ package app.r2gallery.plugins
 import android.graphics.Color
 import android.net.Uri
 import android.view.ViewGroup
-import android.widget.FrameLayout
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -44,9 +43,9 @@ class R2PlayerPlugin : Plugin() {
   private fun attachPlayer() {
     if (player != null) return
     val web = bridge.webView
-    val parent = web.parent as FrameLayout
+    val parent = web.parent as ViewGroup
     val view = PlayerView(context)
-    view.layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+    view.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
     player = ExoPlayer.Builder(context).build()
     view.player = player
     parent.addView(view, 0)

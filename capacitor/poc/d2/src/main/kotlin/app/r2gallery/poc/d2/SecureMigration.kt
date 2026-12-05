@@ -52,7 +52,7 @@ class SecureMigration(
   private fun unwrapStorageKey(): SecretKeySpec {
     val wrappedBase64 = readPrefs(keyPrefsFile)[WRAPPED_KEY_PREF] ?: error("wrapped AES key が無い")
     val wrapped = Base64.getDecoder().decode(wrappedBase64)
-    val spec = OAEPParameterSpec("SHA-256", "MGF1", javax.crypto.spec.MGF1ParameterSpec.SHA1, PSource.PSpecified.DEFAULT)
+    val spec = OAEPParameterSpec("SHA-256", "MGF1", java.security.spec.MGF1ParameterSpec.SHA1, PSource.PSpecified.DEFAULT)
     val cipher = Cipher.getInstance("RSA/ECB/OAEPPadding")
     cipher.init(Cipher.UNWRAP_MODE, rsaPrivateKey, spec)
     val key = cipher.unwrap(wrapped, "AES", Cipher.SECRET_KEY)

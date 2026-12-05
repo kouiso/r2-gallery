@@ -14,7 +14,7 @@ private fun assertTrue(value: Boolean, message: String) {
 }
 
 private fun wrapKey(publicKey: java.security.PublicKey, aes: ByteArray): String {
-  val spec = OAEPParameterSpec("SHA-256", "MGF1", javax.crypto.spec.MGF1ParameterSpec.SHA1, PSource.PSpecified.DEFAULT)
+  val spec = OAEPParameterSpec("SHA-256", "MGF1", java.security.spec.MGF1ParameterSpec.SHA1, PSource.PSpecified.DEFAULT)
   val cipher = Cipher.getInstance("RSA/ECB/OAEPPadding")
   cipher.init(Cipher.WRAP_MODE, publicKey, spec)
   return Base64.getEncoder().encodeToString(cipher.wrap(SecretKeySpec(aes, "AES")))

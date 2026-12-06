@@ -17,6 +17,7 @@ argument-hint: "<PR番号またはURL>"
 - 自分が作った PR は承認しない（`APPROVE` を出さない）。この時は `COMMENT` で出し、レビュー本文に「自分の PR のため承認は出さない」と1行書く。
 - 投稿する名義は、そのリポジトリの決まりに従う。名義を skill の側で決めず、特定の個人の資格情報を指定もしない。
 - 投稿できない時（権限・名義の制限など）は、理由を1行書き、レビュー本文のコードブロックだけを返す。
+- 投稿する review は、実際に読んだ head（初回は Phase 1 で取った `headRefOid`。head が動いて読み直した時は、読み直した新しい head）を `commit_id` に付ける。付けないと GitHub は最新のコミットへ付けるので、読んでいない head への指摘や承認になる。
 - マージはしない。
 
 ### 配布（このリポジトリに置く）
@@ -1434,9 +1435,9 @@ carry them into every artifact. Same rule for the linked PBI/SBI.
 
 Detection: a report/summary mentions a PR by number without its title on first mention = VIOLATION.
 
-###### Step build-v: Review text (before 4a-post)
+###### Step build-v: Review text (before posting)
 
-返すのはコードブロック1つのレビュー本文だけ。ファイルや別ページは作らん。1つのレビューを複数の返事に割らん。
+返すのはコードブロック1つのレビュー本文だけ。4a ではこの本文を review の `body` へ入れ、4b では返事の報告に使う（4b の Approve body は画像だけのまま）。ファイルや別ページは作らん。1つのレビューを複数の返事に割らん。
 
 1. 結論1行（Approve するか、コメントを投稿するか）。続けて `owner/repo#N` + PR タイトル + 照合した head SHA。複数 PR の時は PBI ごとに並べ、推奨するマージ順を1行で書く。
 2. 指摘ごとに、丸番号 + 題、`どうなる`、`どうする`、確信度（コードを読んで言える NN% / 実機込み NN%）、`投稿する文面`。専門語は初めて出た所に括弧で訳す。丸番号は改版でも詰め直さない。
@@ -1459,9 +1460,9 @@ suggestionいれるのと、インラインコメントにできないやつは�
 gh pr view <PR_NUMBER> --repo <OWNER/REPO> --json headRefOid
 ```
 
-Compare against the `headRefOid` captured in Phase 1. If different: the PR head moved while we were
-building comments, so re-fetch the diff, re-run Phase 3 + 4a-build against it, and report in one
-line — `head が <old>→<new> に動いたので作り直した`. Stop and report only when the new diff no longer
+Compare against the reviewed head SHA（初回は Phase 1 で取った `headRefOid`）。If different: the PR head moved while we were
+building comments, so re-fetch the diff, re-run Phase 2 for the new or changed files, refresh the Coverage Matrix and 2d cross-review, then re-run Phase 3 + Phase 3e + 4a-build against it, replace the reviewed head SHA with the new head, and report in one
+line — `head が <old>→<new> に動いたので作り直した`. The new Phase 3e result decides whether the flow goes to 4a or 4b; do not reuse the old gate result. Stop and report only when the new diff no longer
 contains the file the finding points at.
 
 If SHA matches → proceed.
@@ -1469,7 +1470,7 @@ If SHA matches → proceed.
 **Step 1 — Return the review text.** Step build-v のコードブロックを返事に書く。投稿する文面と同じ物を書く。
 
 **Step 2 — Post.**
-- New threads: one `POST /repos/<O>/<R>/pulls/<N>/reviews` with `comments[]` (path / line / body). `event` は Phase 3e の表で決めた値をそのまま使う（ここで選び直さん）。`REQUEST_CHANGES` が使えない時は `COMMENT`。pending にしない。
+- New threads: one `POST /repos/<O>/<R>/pulls/<N>/reviews` with `commit_id`（Step 0 で確かめたレビュー対象 head）, `body`（Step 1 のコードブロックの中身そのまま）, `comments[]` (path / line / body). `event` は Phase 3e の表で決めた値をそのまま使う（ここで選び直さん）。`REQUEST_CHANGES` が使えない時は `COMMENT`。pending にしない。
 - Reply to an existing bot thread (from Phase 3b.5): REST `POST /repos/<O>/<R>/pulls/<N>/comments/<COMMENT_ID>/replies` with `@<author>` mention.
 
 **Step 3 — Report.** `投稿済み: [<TAG>] <1 行 title> — <thread URL>` を1件ずつ。最後に件数と `投稿済み一覧:` の番号付き本文。
@@ -1477,6 +1478,8 @@ If SHA matches → proceed.
 **Post-post verification**: After posting, fetch the review comments via GraphQL and verify the count matches the built list. No content review needed.
 
 #### Phase 4b — Approve sub-flow (when Phase 3e takes the Approve branch)
+
+先に Step build-v のレビュー本文を作り、返事へ返す。Approve の投稿 body は画像だけのままにする。
 
 1. **LGTM image fetch** (2-tier fallback):
    - Tier 1: `WebFetch(url="https://lgtmeow.com/", prompt="Extract one LGTM cat image URL in the form https://lgtm-images.lgtmeow.com/<date>/<uuid>.webp. Return only the URL, nothing else.")`
@@ -1492,7 +1495,7 @@ If SHA matches → proceed.
    verified, no follow-up request, no emoji line, no blank-line-separated sentence.
    Anything the reviewee must act on belongs in an inline comment or a separate issue,
    never in an Approve body.
-3. **Post**: `POST /repos/<O>/<R>/pulls/<N>/reviews` with `event: APPROVE` and `body: <approve_body>`. SUGGEST 以下の指摘が残っていれば、同じ呼び出しの `comments[]` に載せる。`APPROVE` が使えない時（自分の PR など）は `COMMENT`。
+3. **Post**: 先に 4a の Step 0（head の再確認）を行う。head が動いていたら、Step 0 のとおり Phase 2・Phase 3・Phase 3e・4a-build を新しい diff でやり直す。新しい Phase 3e が Approve ならこの手順へ戻り、Approve 以外ならその枝へ進む。`POST /repos/<O>/<R>/pulls/<N>/reviews` with `commit_id`（Step 0 で確かめたレビュー対象 head）, `event: APPROVE` and `body: <approve_body>`. SUGGEST 以下の指摘が残っていれば、同じ呼び出しの `comments[]` に載せる。`APPROVE` が使えない時（自分の PR など）は `COMMENT`。
 4. **Confirm**: report the PR URL and re-display the body verbatim.
 
 **Prohibited in 4b**:
@@ -1563,7 +1566,7 @@ CHANGES_REQUESTED のままマージ済みで、何も止めてへんかった�
 
 After all comments / Approve body are posted:
 
-1. **Head SHA drift check**: re-fetch `headRefOid` and compare to Phase 1 value. If different, the
+1. **Head SHA drift check**: re-fetch `headRefOid` and compare to the reviewed head SHA used in `commit_id`. If different, the
    PR head moved AFTER posting: re-fetch the diff, rebuild the affected comments, delete the posted
    ones that no longer land on an existing line and re-post them, and report in one line
    `head が <old>→<new> に動いたので <N> 件を貼り直した`. Stop and report only when the new diff no

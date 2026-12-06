@@ -2,16 +2,76 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const body = readFileSync('.agents/skills/review-pr/SKILL.md', 'utf8')
+const claudeBody = readFileSync('.claude/skills/review-pr/SKILL.md', 'utf8')
 
-// bot の指摘はレビュー構築の途中でも増える。投稿・引き継ぎの直前に読み直さないと、
-// 未確認の指摘が人の submit へ流れる。
+const section = (startMarker, endMarker) => {
+  const start = body.indexOf(startMarker)
+  expect(start, `${startMarker} がある`).toBeGreaterThanOrEqual(0)
+  const end = body.indexOf(endMarker, start)
+  expect(end, `${endMarker} がある`).toBeGreaterThanOrEqual(0)
+  return body.slice(start, end)
+}
+
+// 公開 PR のマージ判定は、表示や件数ではなく現 head の job-result と現行 diff へ結び付ける。
+// 文言だけの検査では意味の後退を掴めないため、節ごとの構造と写しの一致を見る。
 describe('review-pr skill の公開レビュー条件', () => {
-  it('投稿と Phase 6 引き継ぎの前に bot スレッドを読み直す', () => {
-    expect(body).toContain('Before posting or handing off, re-run the same `reviewThreads` query')
-    expect(body).toContain('Run this check again immediately before the Phase 6 handoff')
+  it('完了判定は jobs API と job-result API で行い、GitHub check に依存しない', () => {
+    const mergeRule = section('- マージの条件:', '- 位置づけ:')
+    expect(mergeRule).toContain('GET https://api.devin.ai/pr-review/jobs?pr_path=')
+    expect(mergeRule).toContain('curl --compressed')
+    expect(mergeRule).toContain('https://api.devin.ai/pr-review/job-result/<job_id>/<version_id>')
+    expect(mergeRule).toContain('`commit_sha` が今の head')
+    expect(mergeRule).toContain('`status` が `completed`')
+    expect(mergeRule).toContain('`metadata.is_finished` が true')
+    expect(mergeRule).toContain('GitHub check の `status: COMPLETED` は実行が止まった意味')
   })
 
-  it('公開リポジトリのマージ条件に CodeRabbit 解決を含める', () => {
-    expect(body).toContain('CodeRabbit が出ている PR は、その指摘も Devin Review と同じく今の head で解決済みであることをマージ条件にする')
+  it('bug は配列の件数ではなく現 head で成り立つかで仕分ける', () => {
+    const mergeRule = section('- マージの条件:', '- 位置づけ:')
+    expect(mergeRule).toContain('今の head で成り立つ bug 指摘が0件')
+    expect(mergeRule).toContain('配列の件数だけで判定せず')
+    expect(mergeRule).toContain('`resolved_by_devin` が true')
+    expect(mergeRule).toContain('現在の head で直っているもの')
+    expect(mergeRule).toContain('誤検知と分かったもの')
+    expect(mergeRule).toContain('理由を帳票へ1行ずつ残して残存 bug から外す')
+  })
+
+  it('bot は補助で、レビュー担当の代わりにはならないが公開条件は満たす', () => {
+    const position = section('- 位置づけ:', 'Origin:')
+    expect(position).toContain('2つは補助で、マージに要る別のレビュー担当のレビューの代わりにはならない')
+    expect(position).toContain('ただし上の公開リポジトリの完了条件は満たす')
+  })
+
+  it('bot 指摘の取り直し手順は 2d を正本にして jobs と job-result まで読む', () => {
+    const cross = section('公開リポジトリでも、この 2d は省略しない。', 'After the unified Coverage Matrix exists')
+    expect(cross).toContain('bot の指摘の取り直しはこの節の手順だけを正本にする')
+    expect(cross).toContain('Phase 3e の投稿判断の直前')
+    expect(cross).toContain('投稿または Phase 6 引き継ぎの直前')
+    expect(cross).toContain('jobs と最終 version の job-result を取り直す')
+    expect(cross).toContain('`Cross-review skipped` の行は作らない')
+
+    const prePost = section('If SHA matches → proceed.', '**Step 0.5')
+    expect(prePost).toContain('canonical procedure is in 2d')
+    expect(prePost).not.toContain('re-run the same `reviewThreads` query used in 2d')
+  })
+
+  it('3e は現物の判定だけで、返信は Phase 4・resolve は skill の外へ分ける', () => {
+    const gate = section('#### Phase 3e', '**UI unseen')
+    expect(gate).toContain('直っているものは「直っている」と帳票へ書くだけ')
+    expect(gate).toContain('この 3e では返信も resolve もしない')
+    expect(gate).toContain('返信が要るものは Phase 4 の承認経路へ載せ')
+    expect(gate).toContain('resolve は skill の外で作成者か監督が行う')
+    expect(gate).not.toContain('直っているものは返信して resolve し')
+  })
+
+  it('マージ可否表と運用条件も現 head で成り立つ bug 0件を使う', () => {
+    const readiness = section('**Merge-readiness per PR is mandatory', '`いいえ` is for reasons')
+    expect(readiness).toContain('今の head で成り立つ bug 指摘が0件')
+    const probes = section('公開リポジトリの運用条件', '止める仕組みを探す3手')
+    expect(probes).toContain('現 head の Devin Review の完了と指摘の解決')
+  })
+
+  it('.claude 側の SKILL.md は正本と同じ', () => {
+    expect(claudeBody).toBe(body)
   })
 })

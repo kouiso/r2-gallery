@@ -1,0 +1,122 @@
+name: Text Checks
+
+# issue・PR の本文と、コメント・レビューの公開内容チェック、issue・PR の書き方チェック（#11 の詳細設計 S1・S2）。
+# 判定は brain #110 の本体の写し .github/scripts/text-checks/（Python 3 標準ライブラリのみ、出どころは
+# .github/text-checks.source.json）。呼び出しと知らせる文は .github/scripts/text-checks-caller.cjs、設定は .github/text-checks.config.json。
+# 本文の自動編集・自動削除はしない。目印つきのコメントを検査した物ごとに作り、直れば同じコメントを更新する。
+# 公開内容チェックは起こしたのが誰でも必ず動く（devin-ai-integration[bot] の物も検査する）。書き方チェックは
+# dependabot・renovate・github-actions と [SBI] 件名などの対象外を飛ばし、issue の edited は目印コメントがある時だけ検査する。
+# 秘密の値は secret QN_PUBLIC_TEXT_RULES（持ち主の規則 JSON）と QN_FORBIDDEN_WORDS（禁止語）から読む。
+# pull_request_target でも PR 側のコードは取り出さない（checkout は既定ブランチのまま）。
+on:
+  issues:
+    types: [opened, edited, reopened]
+  pull_request_target:
+    types: [opened, edited, reopened, ready_for_review]
+  issue_comment:
+    types: [created, edited]
+  pull_request_review:
+    types: [submitted, edited]
+  pull_request_review_comment:
+    types: [created, edited]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+# 検査した物（本文・コメント・レビュー）ごとに分ける。番号だけだと、同じ issue の続けて来たコメントの検査が取り消される。
+concurrency:
+  group: text-checks-${{ github.event_name }}-${{ github.event.issue.number || github.event.pull_request.number }}-${{ github.event.comment.id || github.event.review.id || 'body' }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check issue / PR text
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout default branch (no PR code)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/text-checks/public_text_check.py
+            .github/scripts/text-checks/format_check.py
+            .github/scripts/text-checks-caller.cjs
+            .github/text-checks.config.json
+            .github/text-checks.headings.json
+          sparse-checkout-cone-mode: false
+      # pull_request_review 系は PR の枝の workflow で動くので、呼び出し側が既定ブランチへ入る前は
+      # ファイルが無く Cannot find module で赤になる。無い間は検査を飛ばし、入った後に動く。
+      - name: Detect caller on default branch
+        id: caller
+        run: |
+          if [ -f .github/scripts/text-checks-caller.cjs ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::text-checks-caller.cjs is not on the default branch yet; skipping."
+          fi
+      - name: Run checks
+        if: steps.caller.outputs.present == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          # 追加の禁止語（改行かカンマ区切り）と持ち主の規則（JSON）。リポにもログにも置かない。
+          # 禁止語は runner の一時ファイルに書いて本体へ PUBLIC_TEXT_EXTRA_FILE で渡す。未設定なら組み込みの規則だけで判定する。
+          QN_FORBIDDEN_WORDS: ${{ secrets.QN_FORBIDDEN_WORDS }}
+          QN_PUBLIC_TEXT_RULES: ${{ secrets.QN_PUBLIC_TEXT_RULES }}
+        with:
+          script: |
+            const checks = require('./.github/scripts/text-checks-caller.cjs');
+            const config = require('./.github/text-checks.config.json');
+            const { owner, repo } = context.repo;
+
+            const target = checks.describeEvent(context.eventName, context.payload);
+            if (checks.isOwnComment(target)) {
+              core.info('Skip: comment written by this workflow.');
+              return;
+            }
+
+            const extraFile = checks.writeExtraFile(process.env.QN_FORBIDDEN_WORDS, process.env.RUNNER_TEMP);
+            const ownerRules = checks.loadOwnerRules(process.env.QN_PUBLIC_TEXT_RULES);
+            if (ownerRules.status === 'none') core.info('owner rules not supplied');
+            // fork の PR のレビュー系イベントは secret が空で届くので、追加の禁止語と持ち主の規則が効いていないことをログに残す。
+            if (context.payload.pull_request?.head?.repo?.fork && !process.env.QN_FORBIDDEN_WORDS && ownerRules.status === 'none') {
+              core.warning('fork PR: secrets are not supplied, so extra forbidden words and owner rules were not applied.');
+            }
+            if (ownerRules.status === 'unreadable') core.warning('owner rules unreadable');
+
+            const existing = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number: target.number, per_page: 100,
+            });
+            const upsert = (key, text, ok) =>
+              checks.upsertComment({
+                github, owner, repo, number: target.number, existing,
+                marker: `${config.marker}:${key}`, text, ok,
+              });
+
+            const failures = [];
+
+            const pub = checks.runPublicCheck(target.body, { extraFile, ownerRules });
+            await upsert(target.key, checks.formatReport('public', pub, config, target.key), pub.ok);
+            if (!pub.ok) failures.push(`公開内容チェック: ${checks.groupHits(pub.hits).map((g) => g.rule).join(', ')}`);
+
+            if (target.checksFormat) {
+              const hasFormatMarker = Boolean(checks.findMarkerComment(existing, `${config.marker}:format`));
+              if (checks.shouldRunFormat({ kind: target.kind, action: target.action, hasFormatMarker })) {
+                if (!checks.shouldSkipFormat(target, config)) {
+                  const fmt = checks.runFormatCheck(target.body, target.kind === 'issue' ? 'issue' : 'pr');
+                  await upsert('format', checks.formatReport('format', fmt, config), fmt.ok);
+                  if (!fmt.ok) failures.push(`書き方チェック: ${fmt.problems.length}件不足`);
+                } else {
+                  await upsert('format', checks.skippedFormatText(config), true);
+                }
+              } else {
+                core.info('Skip format check: edited issue without a format marker comment.');
+              }
+            }
+
+            if (failures.length > 0) core.setFailed(failures.join(' / '));
+            else core.info('All text checks passed.');

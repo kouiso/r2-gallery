@@ -122,6 +122,41 @@ void main() {
     });
   }
 
+  testWidgets('署名URLの差し替えで、選んだバックグラウンド再生を新しいセッションへ引き継ぐ', (tester) async {
+    final port = FakePlaybackPort();
+    final owner = PlaybackCoordinator(port);
+    final made = <FakeVideo>[];
+    Widget view(String url) => MaterialApp(
+      home: Scaffold(
+        body: VideoView(
+          url: url,
+          controllerFactory: (_) {
+            final v = FakeVideo();
+            made.add(v);
+            return v;
+          },
+          playbackCoordinator: owner,
+        ),
+      ),
+    );
+    await tester.pumpWidget(view('https://fixture.invalid/a.mp4?e=1'));
+    await tester.pump();
+    await tester.pump();
+    final first = owner.current!;
+    await first.setBackgroundAllowed(true);
+    expect(first.backgroundAllowed, isTrue);
+    await tester.pumpWidget(view('https://fixture.invalid/a.mp4?e=2'));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(made, hasLength(2));
+    final second = owner.current!;
+    expect(second, isNot(same(first)));
+    expect(second.backgroundAllowed, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
   testWidgets('非対応のOS操作を成功表示せず、基本再生を維持する', (tester) async {
     final port = FakePlaybackPort()..supported = false;
     final owner = PlaybackCoordinator(port);
@@ -176,8 +211,9 @@ void main() {
     final button = find.byKey(const ValueKey('pip-button'));
     expect(button, findsOneWidget);
     // 金のアクセント色で描く（#197 の案）
-    final icon = tester.widget<Icon>(find.descendant(
-        of: button, matching: find.byType(Icon)));
+    final icon = tester.widget<Icon>(
+      find.descendant(of: button, matching: find.byType(Icon)),
+    );
     expect(icon.color, AppColors.accent);
     await tester.tap(button);
     await tester.pumpAndSettle();

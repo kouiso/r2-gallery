@@ -91,7 +91,7 @@ Origin: 2026-08-10 — example-org/example-web#3193 で `MODE: PENDING` と宣�
   - 対象: 公開かどうかは `gh repo view <owner/repo> --json visibility --jq .visibility` が `PUBLIC` かで決める。公開なら全 PR で Devin Review（devin-ai-integration の bot）を使う。
   - 起動: Devin Review は PR 作成時に自動で走るとは限らない。今の head（`headRefOid`）にレビューが無ければ、PR の作成者か監督が、この skill の外で別の操作として `/devin review` とコメントして起動する。コメントが使えない時は `POST https://api.devin.ai/pr-review/maybe-launch` に `{"pr_path":"github.com/<owner>/<repo>/pull/<number>","surface":"webapp"}` を送る。この skill を実行している間は、READ-ONLY でも PENDING でも、起動のコメントも API の呼び出しもしない。
   - 書く1行: 今の head で Devin Review が未実施か実行中なら「Devin Review: 今の head <sha> では未実施（または実行中）」と書いて続ける。READ-ONLY は帳票と報告の1行目、PENDING は帳票・Phase 6 の引き継ぎ・報告の1行目に書く。完了済みなら書かない。
-  - マージの条件: 公開リポジトリの PR は、マージする head で Devin Review が完了し、今の head で成り立つ bug 指摘が0件であることを、ほかのマージ条件に追加で満たす。完了の判定には GitHub の check ではなく公開 API を使う。`GET https://api.devin.ai/pr-review/jobs?pr_path=github.com/<owner>/<repo>/pull/<number>` で `commit_sha` が今の head（`headRefOid`）と一致し、`status` が `completed`、最終 version の `metadata.is_finished` が true の job だけを完了とする。最終 version の `job-result` は `curl --compressed 'https://api.devin.ai/pr-review/job-result/<job_id>/<version_id>?pr_path=github.com/<owner>/<repo>/pull/<number>'` で読む。`lifeguard_result.bugs` は配列の件数だけで判定せず、1件ずつ今の head の diff と照合する。`resolved_by_devin` が true のもの・現在の head で直っているもの・誤検知と分かったものは、理由を帳票へ1行ずつ残して残存 bug から外す。判断できないものは残存 bug に残す。残存 bug が0件なら指摘なしとする。`analyses` や `needs_investigation` の memo はマージを止めないが、読んで判断を残す。job が無い、別の head のものだけがある、`completed` でない、最終 version が unfinished、または結果を取れない間は未実施・実行中としてマージしない。GitHub check の `status: COMPLETED` は実行が止まった意味で、キャンセルを成功と区別しないので完了の根拠に使わない。CodeRabbit が出ている PR は、その指摘も Devin Review と同じく今の head で解決済みであることをマージ条件にする。
+  - マージの条件: 公開リポジトリの PR は、マージする head で Devin Review が完了し、今の head で成り立つ bug 指摘が0件であることを、ほかのマージ条件に追加で満たす。完了の判定には GitHub の check ではなく公開 API を使う。`GET https://api.devin.ai/pr-review/jobs?pr_path=github.com/<owner>/<repo>/pull/<number>` で `commit_sha` が今の head（`headRefOid`）と一致し、`status` が `completed`、最終 version の `metadata.is_finished` が true の job だけを完了とする。最終 version の `job-result` は `curl --compressed 'https://api.devin.ai/pr-review/job-result/<job_id>/<version_id>?pr_path=github.com/<owner>/<repo>/pull/<number>'` で読む。`lifeguard_result.bugs` は配列の件数だけで判定せず、1件ずつ今の head の diff と照合する。`resolved_by_devin` が true のもの・現在の head で直っているもの・誤検知と分かったものは、理由を帳票へ1行ずつ残して残存 bug から外す。判断できないものは残存 bug に残す。残存 bug が0件なら指摘なしとする。`analyses` や `needs_investigation` の memo はマージを止めないが、読んで判断を残す。job が無い、別の head のものだけがある、`completed` でない、最終 version が unfinished、または結果を取れない間は未実施・実行中としてマージしない。GitHub check の `status: COMPLETED` は実行が止まった意味で、キャンセルを成功と区別しないので完了の根拠に使わない。CodeRabbit が出ている PR は、その指摘も Devin Review と同じく今の head で解決済みであることをマージ条件にする。Devin Review が残高切れ（HTTP 402 `trial_expired_no_balance` など）で走らない間は、今の head の監督の「判定: must 0件」（レビュー役と反証役つき）で代える。代えたことは PR の「マージ前の確かめ」に1行書く。走れる状態に戻ったら元の条件に戻す。
   - 位置づけ: レビュー担当は2つの bot の指摘を入力として読み、判断は自分で書く。2つは補助で、マージに要る別のレビュー担当のレビューの代わりにはならない。ただし上の公開リポジトリの完了条件は満たす（kouiso 2026-11-30「公開リポジトリはDevinReviewをガンガン使ってください」「PublicPRはDevinレビューに全て合格するのを必須要件とします。（無料なので）Coderabbitが出ている場合はcoderabbitの指摘も解決が必要です」）。
 
 Origin: 2026-07-30 kouiso 「review-pr なら投稿しない。pending という引数がつくと draft 投稿する
@@ -1336,7 +1336,7 @@ Mechanical branch on counts (no AI judgment):
 | `[MUST] = 0` AND `[SHOULD] = 0` AND cross-review unresolved W = 0 | 3-option AskUserQuestion to kouiso: (1) Approve / (2) Post SUGGEST 以下 only / (3) Skip everything |
 | `[MUST] = 0` AND `[SHOULD] = 0` AND cross-review unresolved W ≥ 1 | NO Approve option — present the unresolved reviewer objections to kouiso for arbitration first (2d step 8) |
 
-公開リポジトリでは、Approve の選択肢の説明に、head を問わない Devin Review と CodeRabbit の open スレッド数を文脈として書く。W = 0 は「2d の異議が無い」という意味だけで、「bot の指摘が解決済み」という意味ではない。open が1件以上でも、件数だけで未対応と決めず、Phase 4c と同じく今の head の現物を確かめる。直っているものは「直っている」と帳票へ書くだけで、この 3e では返信も resolve もしない。返信が要るものは Phase 4 の承認経路へ載せ、resolve は skill の外で作成者か監督が行う。今の head で未対応なものが残る時だけ「未対応 N 件。無くなるまでマージしない」と添える。今の head で Devin Review が未実施・実行中なら、未対応が 0 件でも「Devin Review が今の head で完了するまでマージしない」と添える。
+公開リポジトリでは、Approve の選択肢の説明に、head を問わない Devin Review と CodeRabbit の open スレッド数を文脈として書く。W = 0 は「2d の異議が無い」という意味だけで、「bot の指摘が解決済み」という意味ではない。open が1件以上でも、件数だけで未対応と決めず、Phase 4c と同じく今の head の現物を確かめる。直っているものは「直っている」と帳票へ書くだけで、この 3e では返信も resolve もしない。返信が要るものは Phase 4 の承認経路へ載せ、resolve は skill の外で作成者か監督が行う。今の head で未対応なものが残る時だけ「未対応 N 件。無くなるまでマージしない」と添える。今の head で Devin Review が未実施・実行中なら、未対応が 0 件でも「Devin Review が今の head で完了するまでマージしない」と添える。ただし残高切れで走らない間は、公開リポジトリの Devin Review の項に書いた代わりの決まり（今の head の監督の must 0件）を満たせば、この添え書きは要らない。
 
 **UI unseen = not Claude's call.** WHEN the diff touches anything rendered (component, style,
 copy, layout) AND the changed screen has not been looked at on a device / dev env at this head
@@ -1690,7 +1690,7 @@ The Approve-可否 table carries a `この指摘を全部直せばマージで�
 - `いいえ` — name what does not close by editing this PR: a sibling repo with no counterpart PR,
   a release-order gate, a spec decision owed by PM, or a dependency on another PR merging first.
 - `はい（ただし<PR>のマージが先）` — closes by code, but only after a named PR lands.
-- 公開リポジトリの PR は、マージする head で Devin Review が完了し、今の head で成り立つ bug 指摘が0件であることも確認する。表に並んだ修正を入れると新しい head になる時は、今の head の review が済んでいても `はい` と書かず、`はい（ただし修正後の head で Devin Review の完了が先）` と書く。ほかに残る条件があれば同じ可否欄へ分けて追記する。修正なしでマージでき、Devin Review の完了だけが残る場合は `はい（ただし Devin Review の完了が先）` と書く。
+- 公開リポジトリの PR は、マージする head で Devin Review が完了し、今の head で成り立つ bug 指摘が0件であることも確認する。表に並んだ修正を入れると新しい head になる時は、今の head の review が済んでいても `はい` と書かず、`はい（ただし修正後の head で Devin Review の完了が先）` と書く。ほかに残る条件があれば同じ可否欄へ分けて追記する。修正なしでマージでき、Devin Review の完了だけが残る場合は `はい（ただし Devin Review の完了が先）` と書く。Devin Review が残高切れで走らない間は、今の head の監督の must 0件で代えられるので、それを満たしていれば完了待ちにせず、代えたことを「マージ前の確かめ」に1行書く。
 
 `いいえ` is for reasons that survive Phase 4c's three probes. A red `reviewDecision`, a failing
 check, or a stale Approve is **never** a `いいえ` on its own — run the probes, and if nothing gates
@@ -1981,7 +1981,7 @@ For every unresolved thread, produce one row:
 `isResolved` を見て「未対応」と書くのと同じ誤りや。確かめる前に「詰まり」「ブロッカー」
 「マージへの一手」と呼ぶな。
 
-公開リポジトリの運用条件（現 head の Devin Review の完了と指摘の解決）は、GitHub が強制しなくてもマージ条件として残る。上の3手は GitHub 側の強制を調べる手順なので、この運用条件を消さず、可否欄では両方を分けて書く。
+公開リポジトリの運用条件（現 head の Devin Review の完了と指摘の解決）は、GitHub が強制しなくてもマージ条件として残る。上の3手は GitHub 側の強制を調べる手順なので、この運用条件を消さず、可否欄では両方を分けて書く。残高切れで Devin Review が走らない間の代わりの決まり（今の head の監督の must 0件）もここに含める。
 
 止める仕組みを探す3手（3つとも走らせてから可否を言う）:
 

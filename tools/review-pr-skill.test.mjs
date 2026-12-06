@@ -26,6 +26,27 @@ describe('review-pr skill の公開レビュー条件', () => {
     expect(mergeRule).toContain('GitHub check の `status: COMPLETED` は実行が止まった意味')
   })
 
+  it('公開の判定・CodeRabbit の解決・取得できない間のマージ停止を条件に持つ', () => {
+    const rule = section('- **公開リポジトリの Devin Review**:', '- 位置づけ:')
+    expect(rule).toContain('`PUBLIC` かで決める')
+    expect(rule).toContain('CodeRabbit が出ている PR は、その指摘も Devin Review と同じく今の head で解決済みであることをマージ条件にする')
+    expect(rule).toContain('job が無い、別の head のものだけがある、`completed` でない、最終 version が unfinished、または結果を取れない間は未実施・実行中としてマージしない')
+  })
+
+  it('Devin Review が残高切れで走らない間は、監督の must 0件で代える出口が全箇所にある', () => {
+    const rule = section('- マージの条件:', '- 位置づけ:')
+    expect(rule).toContain('`trial_expired_no_balance`')
+    expect(rule).toContain('今の head の監督の「判定: must 0件」')
+    expect(rule).toContain('「マージ前の確かめ」に1行書く')
+    expect(rule).toContain('元の条件に戻す')
+    const gate = section('#### Phase 3e', '**UI unseen')
+    expect(gate).toContain('残高切れで走らない間は')
+    const readiness = section('**Merge-readiness per PR is mandatory', '`いいえ` is for reasons')
+    expect(readiness).toContain('残高切れで走らない間は、今の head の監督の must 0件で代えられる')
+    const probes = section('公開リポジトリの運用条件', '止める仕組みを探す3手')
+    expect(probes).toContain('今の head の監督の must 0件')
+  })
+
   it('bug は配列の件数ではなく現 head で成り立つかで仕分ける', () => {
     const mergeRule = section('- マージの条件:', '- 位置づけ:')
     expect(mergeRule).toContain('今の head で成り立つ bug 指摘が0件')

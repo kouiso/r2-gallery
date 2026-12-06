@@ -1,75 +1,511 @@
-# Ionic React + Capacitor への置き換え設計（再構築版）
+# Ionic React + Capacitor への置き換え設計（SSOT・境界固定版）
 
-作成日: 2026-12-05。対象: #230。子 SBI: #231（D1）〜#236（D6）。
+作成日: 2026-12-07。対象: #230。子 SBI: #231（D1）〜#236（D6）。
 
-この文書は 2026-11-27 に作られて失われた設計書の作り直し。現行 Flutter 版を壊さず、置き換えるかどうかの判断材料をそろえる。置き換える・やめるの決定は持ち主が行う。ここでの「確定」は端末なしで確かめられる範囲。「未確定」は実機確認が要る。
+この文書は、Flutter 版を Ionic React + Capacitor へ完全に置き換える時の設計の正とする。実装より先に、画面・機能のコードへ端末ごとの分岐が入らない作りを固定する。置き換える・やめるの決定はオーナーが行う。ここでの「確定」は端末なしで確かめられる範囲で、「見込み」「未確定」は実機確認が要る。
 
-## 方針
+## 1. 決まった方針
 
-- UI と画面遷移は TypeScript（Ionic React）へ寄せる。
-- Android OS 依存・暗号・長時間転送・再生は Kotlin の Capacitor plugin へ寄せる。
-- Web 版は Ionic React のまま使い、Android だけ Kotlin plugin を足す。iOS は今回の配布対象外。
-- Worker / R2 / 署名 URL / 既存の `.bin` 形式は変えない。互換性は Kotlin と JVM 試験で固定する。
-- Flutter 版の利用者機能は `doc/feature-parity.md` に全件残し、置き換え後の作り方と確かめ方を1行ずつ決める。落とす機能は作らない。
+1. 見た目は「r2-gallery デザイン」に合わせる。唯一の正は現行12画面の `doc/design/project/`（11/12 の写しと同じ内容）である。`doc/design/project/review/` と `doc/design/project/redesign/` は見た目の正にしない。
+2. Flutter 版の今の利用者機能は全部そのまま作り、完全に置き換える。新機能はその上に足す。機能の対応は `doc/feature-parity.md` を正とし、置き換えが決まるまでの Flutter 版への追加は1行ずつここへ足す。
+3. ソースは1つ。Web 用の別 UI・別画面は作らない。画面と機能のコードに iOS・Android・Web の分岐を書かない。端末の差は Capacitor plugin とアダプタ（Web の実装も持つ形）へ閉じ込める。D1 の道Bも画面からは同じ呼び方にする。
+4. 保存した動画は、平文をディスクに置かず `/_vault` で復号しながら流すことを目標にする。実機で WebView のキャッシュへ平文が残るなら、オーナーの判断へ戻す。
+5. 見た目は色・余白・文字の大きさ・動きを揃える。ピクセル単位の一致までは求めない。
+6. 流行りの形をなぞらない。App Router の形やファイルベースルーティングを設計の前提にも決め手にもしない。どの機能も同じ手順で同じ層へ置く、地に足の着いた作りにする。
 
-## D1〜D6 の結論
+## 2. 合否の基準（設計レビュー）
+
+一番の狙いは、端末ごとの分岐をあちこちへ書くのをやめること。
+
+**合格条件: 画面と機能のコードに、端末ごとの分岐が1つも出てこないこと。**
+
+禁止する例:
+
+- `Capacitor.getPlatform()`
+- `Capacitor.isNativePlatform()` / `isNativePlatform()`
+- `isPlatform()`
+- `navigator.userAgent` / `navigator.platform` を見た分岐
+- `ios`・`android`・`web` などのプラットフォーム名を条件にした `if`・`switch`・三項演算
+- `Device.getInfo()` の結果で画面・機能の動きを変えること
+
+分岐を書いてよいのは、外側の層だけである。具体的には `src/platform/adapters/**` と、依存実装を1か所で選ぶ `src/app/platform-runtime.ts` だけ。ただしここでも、プラットフォーム名ではなく「その機能が使えるか」「どの実装を差し込む設定か」で選ぶことを優先する。
+
+## 3. 層の分け方と責務
+
+```mermaid
+flowchart TB
+  subgraph inner[内側: 端末を知らない唯一の正]
+    Design[design system\ntokens / components / motion]
+    Screens[screens\n画面の配置と操作の受け口]
+    Copy[content\n画面の文言・トンマナ]
+    Features[features\n利用者の操作単位のuse case]
+    Domain[domain\nmedia / album / transfer / lock の規則]
+    Ports[platform/ports\n必要な能力のinterface]
+  end
+
+  subgraph outer[外側: 端末差を吸収する]
+    AppShell[app shell\nrouting / composition root]
+    Adapters[platform/adapters\nCapacitor plugin / Web implementation]
+    Native[capacitor/android / ios\nKotlin / Swift]
+    Browser[browser APIs\nService Worker / IndexedDB / media]
+  end
+
+  Screens --> Features
+  Screens --> Design
+  Screens --> Copy
+  Features --> Domain
+  Features --> Ports
+  AppShell --> Screens
+  AppShell --> Adapters
+  Adapters --> Native
+  Adapters --> Browser
+  Adapters -. implements .-> Ports
+```
+
+### 3.1 domain
+
+持つもの:
+
+- メディア、アルバム、転送、オフライン保存、ロックの型と不変条件
+- 日付表示、サイズ、状態遷移、重複判定などの純粋な規則
+
+持たないもの:
+
+- React、DOM、Capacitor、Worker API、ファイルシステム、OS 名
+- 画面文言や見た目
+
+### 3.2 features（use case）
+
+持つもの:
+
+- 「選択した項目をアルバムへ入れる」「オフライン保存へ送る」「ロックを解除する」「動画を再生する」といった利用者の操作単位
+- 状態遷移、エラーの意味づけ、複数 port の順序付け
+- port へ要求する能力の単位
+
+持たないもの:
+
+- React component、CSS、DOM
+- Capacitor plugin 名、Kotlin/Swift のクラス名、OS 名
+- HTTP の細かい実装（転送 port の内側へ隠す）
+
+### 3.3 screens
+
+持つもの:
+
+- 画面の構造、配置、操作の受け口、画面内の一時状態
+- feature が返した状態の表示
+
+持たないもの:
+
+- 端末・OS・ブラウザの判定
+- Capacitor / plugin / adapter の import
+- 色・余白・文字サイズのリテラル
+- 業務規則そのもの
+
+### 3.4 design system / content
+
+`design system` は次を1か所に持つ。
+
+- 色、余白、角丸、文字サイズ、行間、影、アイコン寸法、動きの時間と easing
+- 12画面で共通の部品（グリッドのセル、選択バー、シート、タブ、操作ボタン）
+
+`content` は次を1か所に持つ。
+
+- 画面タイトル、ボタン名、空状態、エラー、確認文言
+- 敬語・常体、句点、助詞の揺れを決める文言の型
+
+これにより、画面ごとに色や文言が散らばらない。基本機能は features に1つだけ置き、Android/iOS/Web ごとの複製は作らない。
+
+### 3.5 platform/ports
+
+持つもの:
+
+- TypeScript の interface、入力型、結果型、能力フラグ、正規化したエラー型
+
+持たないもの:
+
+- 実装
+- プラットフォーム名を返して呼び出し側へ判断させる値
+
+port は「端末は何か」ではなく「アプリが必要とする能力は何か」を表す。例えば `platform: 'android'` は返さず、`supportsPersistentUris`、`supportsBackgroundTransfer`、`supportsVaultRange` のような能力を返す。
+
+### 3.6 platform/adapters と app shell
+
+持つもの:
+
+- Capacitor plugin への接続、Web fallback、Kotlin/Swift 実装への橋渡し
+- 型や単位の正規化、プラットフォーム固有エラーの正規化
+- plugin が使えない時の `unavailable` / capability の返し方
+
+持たないもの:
+
+- 画面文言、画面レイアウト、業務規則
+- 利用者操作の順序付け
+
+`app shell` は route と composition root だけを持つ。`main.tsx` に画面や plugin を直接書かない。
+
+## 4. 依存の向き
+
+依存は外側から内側へだけ進む。
+
+```mermaid
+flowchart LR
+  Adapters[platform/adapters] --> Ports[platform/ports]
+  AppShell[app shell/composition root] --> Adapters
+  AppShell --> Screens
+  Screens --> Features
+  Features --> Domain
+  Features --> Ports
+  Design[design system] --> Screens
+  Content[content/copy] --> Screens
+```
+
+禁止:
+
+- domain / features / screens / design / content から `platform/adapters` への import
+- domain / features / screens / design / content から `@capacitor/*` への import
+- adapters から screens / features への import（呼び出し方向を逆にしない）
+- feature 同士の循環 import
+
+port の所有は内側にある。adapter が port を実装する形なので、内側は外側を知らない。
+
+## 5. 境界と D1〜D6 の載せ方
+
+### 5.1 D1: 再生（#231）
+
+port: `VideoPlayerPort`
+
+```ts
+type VideoPlayerPort = {
+  open(input: { mediaId: string; url: string; title: string; startPositionMs?: number }): Promise<void>;
+  play(): Promise<void>;
+  pause(): Promise<void>;
+  seekTo(positionMs: number): Promise<void>;
+  close(): Promise<void>;
+  observeState(listener: (state: VideoPlayerState) => void): Promise<RemoveListener>;
+  capabilities(): Promise<{ backgroundAudio: boolean; pip: boolean; secureSurface: boolean }>;
+};
+```
+
+画面は `<video>` か ExoPlayer かを知らない。道Aと道Bの選択は adapter / composition root の問題で、画面コードに残さない。実機で勝者を決めるまでは両方の adapter を外側に持ってよいが、features/screens からは同じ `VideoPlayerPort` で呼ぶ。
+
+### 5.2 D2: 秘密の置き場と移行（#232）
+
+ports: `SecretStorePort`, `LegacySecretMigrationPort`
+
+```ts
+type SecretStorePort = {
+  get(key: SecretKey): Promise<string | null>;
+  set(key: SecretKey, value: string): Promise<void>;
+  remove(key: SecretKey): Promise<void>;
+};
+
+type LegacySecretMigrationPort = {
+  inspect(): Promise<{ pendingKeys: SecretKey[]; completedKeys: SecretKey[] }>;
+  migratePending(): Promise<{ migratedKeys: SecretKey[]; failedKeys: SecretKey[] }>;
+};
+```
+
+`flutter_secure_storage` の形式変換、AndroidKeyStore、再試行台帳は adapter と Kotlin 側へ置く。feature は「移行が残っているか」「失敗したか」だけを見る。
+
+### 5.3 D3: 取り込みブラウザ（#233）
+
+port: `ImportBrowserPort`
+
+```ts
+type ImportBrowserPort = {
+  open(input: { url: string; presentation: ImportBrowserPresentation }): Promise<ImportBrowserSession>;
+  close(sessionId: string): Promise<void>;
+  goBack(sessionId: string): Promise<boolean>;
+  setProtected(sessionId: string, enabled: boolean): Promise<void>;
+  observeEvents(listener: (event: ImportBrowserEvent) => void): Promise<RemoveListener>;
+};
+```
+
+D3 は写真選択ではなく、取り込み元ページを開くブラウザである。検出した動画・画像の一覧、URL 欄、戻る、ロック中の画面保護、キーボード表示中の座標を port のイベントと入力に閉じ込める。Custom Tabs / WebView / browser fallback の差は adapter に置く。
+
+### 5.4 D4: 転送（#234）
+
+port: `TransferEnginePort`
+
+```ts
+type TransferEnginePort = {
+  enqueue(input: TransferJobInput): Promise<TransferJobId>;
+  cancel(jobId: TransferJobId): Promise<void>;
+  resume(jobId: TransferJobId): Promise<void>;
+  list(): Promise<TransferJobSummary[]>;
+  observeProgress(listener: (event: TransferProgress) => void): Promise<RemoveListener>;
+  capabilities(): Promise<{ backgroundTransfer: boolean; persistentContentUris: boolean; foregroundService: boolean }>;
+};
+```
+
+multipart、part 台帳、暗号化しながらの書き込み、HLS 連結、サムネ作成、SHA-256、強制停止後の再開は port の内側。UIDT ではなく `dataSync` foreground service が本筋というのは現時点では **見込み** で、#234 の実機で決める。WorkManager だけでは大容量の連続転送を保証できない、という判断は変えない。
+
+### 5.5 D5: `/_vault`（#235）
+
+port: `VaultMediaPort`
+
+```ts
+type VaultMediaPort = {
+  createUrl(input: { mediaId: string }): Promise<{ url: string; expiresAt?: string }>;
+  release(input: { mediaId: string }): Promise<void>;
+  inspectProtection(): Promise<{ plaintextCacheRisk: 'unknown' | 'none' | 'found' }>;
+};
+```
+
+画面は返された URL を普通に描画するだけで、暗号・Range・Service Worker・native interceptor を知らない。`/_vault/<token>` は adapter 側で token から `.bin` と DEK を解決し、Range ごとに復号して返す。平文ファイルは作らない。Web fallback は Service Worker + WebCrypto、Android は Capacitor の WebView 横取りまたは localhost 経路を候補にするが、どちらも adapter の内部。
+
+### 5.6 D6: 細かいネイティブ機能（#236）
+
+D6 は1つの大きな interface にまとめず、必要な能力ごとに小さい port へ分ける（Interface Segregation）。
+
+- `ScreenProtectionPort`: FLAG_SECURE 相当の保護と最近使ったアプリの対策
+- `BiometricAuthPort`: 生体認証または端末資格情報
+- `FilePickerPort`: content://、持続する読み取り権利、大量選択
+- `DeepLinkPort`: アプリ内で受けた URL の正規化と再開
+- `NetworkStatusPort`: VALIDATED を含む回線状態
+- `BrightnessVolumePort`: 明るさ・音量の読み書き
+- `WakeLockPort`: 再生中だけ画面を保持
+- `DeviceLifecyclePort`: 単調時計、終了理由、起動後の復帰情報
+
+既存 plugin を使うか、Flutter 版の Kotlin を移すかは adapter ごとに決める。画面と feature は plugin 名を知らない。
+
+## 6. 見た目と文言の SSOT
+
+見た目の正は `doc/design/project/` の現行12画面:
+
+- `Main.dc.html`（写真）
+- `Albums.dc.html`（アルバム）
+- `Import.dc.html`（取り込み）
+- `Settings.dc.html`（設定）
+- `Lock.dc.html`（ロック）
+- `Connect.dc.html`（接続）
+- `Viewer.dc.html`（動画ビューア）
+- `Logo.dc.html`（ロゴ）
+- `PipBlocked.dc.html` / `PipPlayer.dc.html` / `PipWindow.dc.html`（小窓）
+- `Background.dc.html`（バックグラウンド再生）
+
+実装では、これらを次の形で1か所へ落とす。
+
+```text
+capacitor/src/design/tokens.css       # :root の色・余白・文字・動き。生成物として扱う
+capacitor/src/design/motion.ts        # duration/easing の型付き参照
+capacitor/src/design/components/      # 12画面に共通する部品
+capacitor/src/content/screens/        # 画面ごとの文言。文言の意味・トーンをここで揃える
+```
+
+`doc/design/project/*.dc.html` が人間にとっての唯一の正で、`tokens.css` はその実行用の投影である。画面 component へ hex・px・duration・文言を直接書かない。`review/` と `redesign/` は参照しない。ピクセル完全一致は求めないが、同じ役割の値が複数の場所へ散らばることは認めない。
+
+## 7. フォルダ構成
+
+```text
+capacitor/src/
+  main.tsx
+  app/
+    App.tsx
+    routes.tsx
+    platform-runtime.ts       # adapter の生成・注入だけ。分岐が必要ならここ
+  design/
+    tokens.css
+    motion.ts
+    components/
+  content/
+    screens/
+  domain/
+    media.ts
+    album.ts
+    transfer.ts
+    lock.ts
+  features/
+    photos/
+    albums/
+    viewer/
+    import-browser/
+    offline/
+    transfer/
+    settings/
+    lock/
+  screens/
+    photos/
+    albums/
+    viewer/
+    import-browser/
+    settings/
+    lock/
+    connect/
+  platform/
+    ports/
+      video-player.ts
+      secret-store.ts
+      legacy-secret-migration.ts
+      import-browser.ts
+      transfer-engine.ts
+      vault-media.ts
+      device/               # D6 の小さい port
+    adapters/
+      capacitor/
+      web/
+```
+
+ルーティングは `app/routes.tsx` に集める。Ionic React の `IonRouterOutlet` を使うのは、App Router を真似るためではなく、Ionic 公式の React navigation が route とページ遷移・状態保持をその形で提供するからである。ルーティング方式自体は設計の決め手にしない。
+
+## 8. 分岐を書かせない検査
+
+この節は合否基準として明記する。CI に足すかは設計が通った後にオーナーへ確認する。今は設計だけ。
+
+### 8.1 検査対象
+
+| 領域 | 禁止物 | 許される物 |
+|---|---|---|
+| `src/screens/**` | Capacitor/plugin/adapter import、OS 判定、UA 判定、色/文言/寸法リテラル | design tokens、design components、content、feature hook |
+| `src/features/**` | Capacitor/plugin/adapter import、OS 判定、DOM | domain、platform/ports、純粋な状態処理 |
+| `src/domain/**` | UI、DOM、Capacitor、storage、network | 型と純粋な規則 |
+| `src/design/**` / `src/content/**` | platform API | token/component/copy |
+| `src/platform/ports/**` | 実装、Capacitor import | interface/type のみ |
+| `src/platform/adapters/**` | 画面・業務規則 | Capacitor/plugin/Web/native API |
+| `src/app/platform-runtime.ts` | 画面・業務規則 | adapter の選択と注入。分岐が必要ならここだけ |
+
+### 8.2 具体的な検査方法
+
+1. ESLint の `no-restricted-imports` を zone ごとに設定する。
+   - inner zone から `@capacitor/core`、`@capacitor/*`、`platform/adapters/*` を禁止する。
+   - `platform/ports/**` では `@capacitor/*` を禁止し、type import だけにする。
+2. ESLint の `no-restricted-syntax` か自作 rule で、inner zone の次を検出する。
+   - `MemberExpression`: `navigator.userAgent`, `navigator.platform`
+   - `CallExpression`: `Capacitor.getPlatform()`, `Capacitor.isNativePlatform()`, `isNativePlatform()`, `isPlatform()`
+   - `IfStatement` / `SwitchStatement` / `ConditionalExpression` の test/discriminant に `platform`、`os`、`userAgent` を含む式
+3. dependency-cruiser で import の向きを検査する。
+   - `domain` は `features`/`screens`/`platform` へ行かない
+   - `features` は `screens`/`adapters` へ行かない
+   - `screens` は `adapters`/`@capacitor` へ行かない
+   - `adapters` は `screens`/`features` へ行かない
+4. 保険として `tools/check-platform-branching.mjs` を作り、inner zone をテキスト走査する。対象パターンは次。
+
+```text
+Capacitor\.getPlatform
+Capacitor\.isNativePlatform
+\bisNativePlatform\s*\(
+\bisPlatform\s*\(
+navigator\.userAgent
+navigator\.platform
+\b(if|switch)\s*\([^\n]*(platform|operatingSystem|userAgent)
+\?\s*[^\n]*(platform|operatingSystem|userAgent)
+```
+
+テキスト走査は ESLint の代替ではなく、生成物や例外的な書き方を見る保険である。ESLint/dependency-cruiser を主、テキスト走査を従とする。
+
+### 8.3 判定
+
+- inner zone で1件でも hit したら不合格。
+- adapter zone での `registerPlugin` や Web fallback は合格。ここは端末差を吸収する場所だからである。
+- adapter zone でも、能力ではなく OS 名だけで機能の意味を変える場合は不合格。例: 「Android では進捗を10件ごとに丸める」「iOS だけゴミ箱を隠す」。
+- capability による非対応表示は合格。例: `supportsOfflineVault=false` の時に「この環境ではオフライン保存を使えません」と出す。ここには OS 名が無い。
+
+## 9. 試作 #255〜#258 への検査結果
+
+検査は mental/manual で行い、CI には足していない。対象は 2026-12-07 時点の draft head。
+
+| PR | 対象 | 端末分岐の検査 | 設計への適合 | 直し方 |
+|---|---|---|---|---|
+| #255 D2秘密情報移行 | `03174c0d` | `capacitor/src/**` に `Capacitor.getPlatform`・`isNativePlatform`・`isPlatform()`・`navigator.userAgent`・platform 名分岐は見つからない | Kotlin/JVM PoC は外側の材料として使えるが、TS 側に `SecretStorePort` / `LegacySecretMigrationPort` が無く、画面/機能へどう注入するかが未設計。`pocHome.tsx` に inline style がある | Kotlin/JVM は `platform/adapters` 配下の実装材料へ移す。TS 側は port を先に作り、feature からだけ呼ぶ。`pocHome` は最終画面の正にしない |
+| #256 D4転送エンジン | `740c41e6` | 同上の端末分岐パターンは見つからない | Kotlin の multipart/ledger/暗号化は `TransferEnginePort` の内側に入る。TS 側に job model と port が無い。PoC home は設計対象外 | `TransferJobInput/Progress/Summary` を domain/features 側へ定義し、Kotlin implementation を adapter へ置く。UI は capability と progress event だけを使う |
+| #257 D5範囲復号 | `5edc8a92` | 同上の端末分岐パターンは見つからない | 範囲復号アルゴリズムは `VaultMediaPort` の adapter に入る。URL 生成・token 寿命・平文キャッシュ検査の責務が未分離 | `VaultMediaPort` を先に作り、Range/GHASH/Service Worker/native interceptor の差を adapter 内に閉じ込める。画面は `createUrl` の結果だけを使う |
+| #258 D1動画再生経路 | `77d1b6af` | 端末分岐パターン自体は見つからないが、`capacitor/src/poc/videoPaths.tsx` が `@capacitor/core` の `registerPlugin` を直接 import している | 端末分岐0件の字面は満たしても、依存の向きに反する。`VideoPathB` が native plugin を直接知り、道A/道Bが画面に出ている。inline style と `#000` も tokens SSOT に反する | `R2PlayerPlugin` 接続を `platform/adapters/capacitor/video-player.ts` へ移し、画面は `VideoPlayerPort` だけを使う。道A/道Bの選択は composition root か adapter 内へ移す。色と寸法は tokens へ移す |
+
+結論: 4件とも「端末分岐の字面」はほぼクリアだが、設計合格には足りない。特に #258 は port 経由へ直す必要がある。#255〜#257 はアルゴリズム資産として残し、adapter の内側へ組み込む。
+
+## 10. 新しい画面・端末機能を足す手順の型
+
+### 10.1 新しい画面を足す時
+
+1. `doc/design/project/` に画面の正を足す。`review/`・`redesign/` は正にしない。
+2. 必要な文言を `src/content/screens/<screen>.ts` へ足す。文言を component へ直接書かない。
+3. 必要な token が既存に無ければ、設計の正へ反映してから `design/tokens.css` の生成物を更新する。component へ hex/px を書かない。
+4. 利用者操作を `features/<feature>/` の use case へ足す。必要な外部能力は既存 port で足りるか先に見る。
+5. port が足りない時だけ `platform/ports` に小さい interface を足す。
+6. adapter を `platform/adapters/capacitor` と `platform/adapters/web` に足す。Web で未対応なら capability と normalized error を返す。
+7. `src/app/platform-runtime.ts` で adapter を feature へ注入する。
+8. `src/screens/<screen>/` に component を作り、`app/routes.tsx` へ route を足す。
+9. feature test は adapter を fake にして書く。画面 test は tokens/copy の有無ではなく利用者操作で書く。
+10. 分岐検査と import 方向検査を通す。
+
+### 10.2 新しい端末機能を足す時
+
+1. まず「アプリが必要とする能力」を日本語で1行に書く。例:「バックグラウンドでも転送を続ける」。
+2. その能力に必要な最小 port を作る。plugin の API をそのまま写さない。
+3. 既存 plugin で capability が満たせるか、公式 docs と実装を確認する。
+4. 満たせない部分は小さい自作 Capacitor plugin にする。plugin は1責務に限定する。
+5. Web fallback を同じ interface で作る。できない場合は `unavailable` と capability を返す。
+6. adapter 内でエラー・単位・権限状態を正規化する。
+7. feature には capability の意味だけを渡し、OS 名は渡さない。
+8. 実機でしか決まらない項目は issue の「決まること」へ残し、設計上は `確定` と書かない。
+
+## 11. D1〜D6 の現時点の結論
 
 | 番号 | 論点 | 端末なしの結論 | 実機で残る確認 |
 | --- | --- | --- | --- |
-| D1 #231 | 動画再生 | 道A（`<video>`+media-session+可視性）と道B（透過 WebView 下の Media3 ExoPlayer）の両方を試作する。道Aは実装が小さいが Android WebView のバックグラウンド/PiP/FLAG_SECURE 制約に弱い。道Bはネイティブ再生として本筋だが bridge と画面合成が重い | バックグラウンド、画面ロック、PiP、FLAG_SECURE、targetSdk 36、復帰時の再生位置 |
-| D2 #232 | 秘密情報の移行 | flutter_secure_storage 11.2.0 の形式は JVM で再現できる。RSA/ECB/OAEPPadding は SHA-256 + MGF1 SHA-1 で通り、MGF1 SHA-256 では落ちる。値は Base64(iv12・AES-128-GCM ciphertext・tag16)。8キーの往復は `doc/evidence/ionic-feasibility-20261205/results.json` で確認 | AndroidKeyStore の実鍵で unwrap できるか、端末移行・初期化済み端末で落ちた時の復帰 |
-| D3 #233 | 写真選択・メディア権限 | TypeScript 側は UI、Kotlin 側は Photo Picker / MediaStore / 権限とファイル解決。Android 13+ の写真権限と選択済み URI の持ち越しを分ける | 権限の部分許可、再選択、回転、大量選択、SAF/Photo Picker の実機差 |
-| D4 #234 | R2Transfer | multipart・台帳・暗号化の流し書きは Kotlin で実装可能。JVM 試験で固定できる。UIDT より dataSync foreground service が本筋。WorkManager だけでは大容量の連続転送を保証できない | 画面OFF、ネットワーク切替、OS に殺された後の再開、500MB級、バッテリー制限 |
-| D5 #235 | `/_vault/<token>` | 既存 `.bin` は AES-256-GCM で先頭12byte IV・末尾16byte tag。GCM内部のCTR性質を使い、認証前だが範囲復号はできる。1,010範囲一致と300MiB全体SHA一致を確認済み。Service Worker ではなく Kotlin/Capacitor の HTTP 口で返すのが本筋 | WebView へ見せる時のメモリ、Range 要求の実パターン、平文キャッシュが残らないこと |
-| D6 #236 | Web 版との共通化 | Ionic React を単一ソースにし、Android だけ Capacitor plugin を差し込む。Flutter 固有の画面・状態遷移は移植し直す。Worker API は共通 | Android WebView と desktop browser の差、CSP、Service Worker の更新 |
+| D1 #231 | 動画再生 | 道A（`<video>`+media-session+可視性）と道B（透過 WebView 下の Media3 ExoPlayer）の両方を `VideoPlayerPort` の adapter として試作する。画面はどちらかを知らない。道Bが native 再生として本筋の見込みだが、bridge と画面合成が重い | バックグラウンド、画面ロック、PiP、FLAG_SECURE、targetSdk 36、復帰時の再生位置 |
+| D2 #232 | 秘密情報の移行 | flutter_secure_storage 11.2.0 の形式は JVM で再現できる。RSA/ECB/OAEPPadding は SHA-256 + MGF1 SHA-1 で通り、MGF1 SHA-256 では落ちる。値は Base64(iv12・AES-128-GCM ciphertext・tag16)。8キーの往復は `doc/evidence/ionic-feasibility-20261205/results.json` で確認済み | AndroidKeyStore の実鍵で unwrap できるか、端末移行・初期化済み端末で落ちた時の復帰 |
+| D3 #233 | 取り込みブラウザ | Custom Tabs/WebView/browser fallback の差を `ImportBrowserPort` に隠す。枠の矩形、URL 欄、戻る、ロック中の保護を port の入力/イベントとして固定する | 枠の矩形とブラウザ実位置、キーボード表示中、戻る、ロック中のスクショ/画面録画/最近使ったアプリ |
+| D4 #234 | 裏の転送 | multipart・台帳・暗号化の流し書きは Kotlin で実装可能。UIDT より `dataSync` foreground service が本筋というのは **見込み**。WorkManager だけでは大容量の連続転送を保証できない | 画面OFF、ネットワーク切替、OS に殺された後の再開、500MB級、バッテリー制限、FGS 6時間制限 |
+| D5 #235 | `/_vault` | 既存 `.bin` は AES-256-GCM で先頭12byte IV・末尾16byte tag。GCM内部のCTR性質で範囲復号できる。1,010範囲一致と全体SHA一致を確認済み。Service Worker ではなく Kotlin/Capacitor の HTTP 口が本筋の見込みだが、両方を adapter の内側で比べる | WebView へ見せる時のメモリ、Range 要求の実パターン、平文キャッシュが残らないこと、500MB再生・シーク・PiP |
+| D6 #236 | 細かいネイティブ機能 | FLAG_SECURE・生体認証・ファイル選択・ディープリンク・回線・明るさ/音量・画面保持・単調時計/終了理由を、小さい port ごとに分ける。既存 plugin が欠ける所は自作 plugin へ寄せる | Pixel/別メーカーでの recents thumbnail、生体認証の pause/resume、数千件選択、権利の持続、メーカー差 |
 
-## 画面・機能ごとの割り当て
-
-| 画面/機能 | TypeScript | Kotlin | 根拠 |
-| --- | --- | --- | --- |
-| 接続・ライブラリ選択・設定 | UI、入力検証、状態表示 | AndroidKeyStore/移行処理 | 画面は React、秘密情報だけ OS 依存 |
-| 写真タブ・アルバム・ゴミ箱 | 一覧、仮想スクロール、操作 | MediaStore/ファイル解決が要る場合だけ | Worker API は共通 |
-| ビューワー画像 | 表示、ズーム、スワイプ | `/_vault` の復号口 | 画像表示は Web で足りる |
-| 動画再生 | 道Aの `<video>` UI | 道Bの ExoPlayer/R2Player | D1 の勝者を実機で決める |
-| アップロード・ダウンロード | 進捗表示、台帳画面 | R2Transfer、multipart、FGS | 長時間・OS制約は TypeScript へ置けない |
-| オフライン保存 | 目録画面、操作 | `.bin` 暗号化/復号、DEK、範囲復号 | 暗号とファイルは Kotlin で固定 |
-| PIN/端末ロック | ロック画面 | Keystore・BiometricPrompt | 生体認証と鍵はネイティブ |
-| 終了理由・診断 | 表示/送信導線 | ApplicationExitInfo | Android API 依存 |
-| Web 取り込み履歴 | 一覧・再試行UI | 転送実行 | 既存機能を落とさない |
-
-## 移行設計（D2）
-
-現行 Flutter の秘密情報は Android では `shared_prefs/FlutterSecureStorage.xml` にあり、キー名は `VGhpcyBpcyB0aGUgcHJlZml4IGZvciBhIHNlY3VyZSBzdG9yYWdlCg_` + 元キー。値は Base64 文字列で、復号すると `iv12 | ciphertext | tag16`。AES-128-GCM 鍵は `FlutterSecureKeyStorage.xml` に Base64 で入り、RSA alias `<package>.FlutterSecureStoragePluginKeyOAEP` で wrap されている。
-
-移行処理は Kotlin で次を行う。
-
-1. RSA alias を `RSA/ECB/OAEPPadding`・SHA-256/MGF1 SHA-1 で unwrap する。
-2. AES 鍵を使い、対象キーを読み出して復号する。
-3. Capacitor 側の新しい置き場へ平文を一度だけ書く。
-4. 完了したキーだけ移行済み台帳へ記録する。
-5. 途中で落ちた場合は台帳を見て未完了キーだけやり直す。
-
-対象は少なくとも `r2g.endpoint`、`r2g.token`、`r2g.pin.hash`、`r2g.pin.salt`、`r2g.pin.len`、`r2g.deviceLock`、`r2g.offline.dek`、`r2g.offline.manifest`。必要に応じて `r2g.transferQueue` など全 `r2g.*` を列挙する。
-
-## `.bin` と転送（D4/D5）
+## 12. `.bin` と転送の互換
 
 - `.bin`: AES-256-GCM。先頭12byte IV、続いて ciphertext、末尾16byte tag。DEK は `r2g.offline.dek`。
 - 書き込みは平文をメモリへ載せず、小さい buffer で GCM streaming する。JVM 証拠では heap 24MB・300MiBで成功。
-- 範囲復号は GCM 認証を通す前の CTR カウンタ操作。96bit nonce の内部カウンタは `nonce || be32(2 + blockIndex)`。読み出しは UI 用だが、完全性は全体を通常復号する時の GCM tag で別に担保する。
-- `/_vault/<token>` は Kotlin 側で token から対象 `.bin` と DEK を解決し、Range ごとに復号して返す。平文ファイルは作らない。
+- 範囲復号は GCM 認証を通す前の CTR カウンタ操作。96bit nonce の内部カウンタは `nonce || be32(2 + blockIndex)`。完全性は全体を通常復号する時の GCM tag で別に担保する。
+- `/_vault/<token>` は adapter が token から対象 `.bin` と DEK を解決し、Range ごとに復号して返す。平文ファイルは作らない。
 - R2Transfer は multipart part 台帳を端末に持ち、part ごと再開する。暗号化アップロードは stream で part を作る。アプリ内台帳と Worker/R2 の UploadId を両方残す。
 
-## 未確定
+これらは domain/features へ露出しない。domain が知るのは「オフライン保存済み」「再生できる」「転送中」といった意味だけである。
+
+## 13. 根拠
+
+一次出典を優先し、採った形と採らなかった形を分ける。
+
+### 13.1 採った形
+
+| 根拠 | URL | 採った形 | 決め手3つと分岐0件への効き方 |
+| --- | --- | --- | --- |
+| Capacitor Plugins 公式 docs。plugin が platform ごとに違う native API を包み、JavaScript へ consistent な API を出すと明記 | https://capacitorjs.com/docs/plugins | port + adapter。D1〜D6 の OS 差を外側へ寄せる | 画面/機能が共通1ソースになり、端末差は adapter に集まる |
+| Creating Capacitor Plugins 公式 docs。plugin は小さい scope にし、unified experience across platforms を目指すと明記 | https://capacitorjs.com/docs/plugins/creating-plugins | 大きな万能 plugin ではなく、D1/D4/D5/D6 ごとの小さい plugin/port | SRP/ISP に合い、責務が分かれる。分岐が画面へ漏れない |
+| Web/PWA Plugin Guide。`EchoPlugin` interface を `EchoWeb extends WebPlugin implements EchoPlugin` が実装する形 | https://capacitorjs.com/docs/plugins/web | TypeScript interface を先に作り、Web fallback も同じ interface で実装する | port の所有が内側にあり、依存逆転ができる。Web 用の別 UI を作らない |
+| 公式 plugin repo `network/src/index.ts`。`registerPlugin<NetworkPlugin>('Network', { web: () => import('./web')... })` | https://github.com/ionic-team/capacitor-plugins/blob/main/network/src/index.ts | adapter ファイルで plugin registration と web fallback を1か所へ閉じ込める | 呼び出し側は実装差を知らない。分岐が inner zone に出ない |
+| 公式 plugin repo `network/src/definitions.ts` / `web.ts`。interface と Web 実装が分かれている | https://github.com/ionic-team/capacitor-plugins/blob/main/network/src/definitions.ts / https://github.com/ionic-team/capacitor-plugins/blob/main/network/src/web.ts | `platform/ports` と `platform/adapters/web` の分離 | interface が安定し、adapter だけ交換できる |
+| 公式 plugin repo `preferences/src/web.ts`。Web 側は localStorage 実装だが interface は native と同じ | https://github.com/ionic-team/capacitor-plugins/blob/main/preferences/src/web.ts | Web fallback を「別アプリ」ではなく同じ契約の実装にする | 共通1か所が正になり、platform 分岐が減る |
+| 公式 plugin repo `device/src/web.ts`。UA 解析は adapter の内部にあり、利用側へ分岐を要求しない | https://github.com/ionic-team/capacitor-plugins/blob/main/device/src/web.ts | UA/OS 依存は adapter の内側だけに許す | 合否基準の「inner zone では UA 分岐なし」を保てる |
+| Ionic React Navigation 公式 docs。`IonRouterOutlet` が route の container、transition、ページ状態保持を担う | https://ionicframework.com/docs/react/navigation | `app/routes.tsx` + `IonRouterOutlet` の中央 route table | 画面遷移の基盤を app shell に閉じ込め、各画面へ分散させない。App Router の真似ではない |
+| Ionic Theming / CSS Variables 公式 docs。Ionic component は CSS variables で customize できる | https://ionicframework.com/docs/theming/basics / https://ionicframework.com/docs/theming/css-variables | `design/tokens.css` を runtime token の1か所にする | 色・余白・文字・動きの SSOT を作れる |
+| Josh Morony「Creating a Local Capacitor Plugin...」。third-party plugin に依存しすぎると更新/保守で詰まるため、必要な native capability は自分で小さく書けることが重要という実務経験 | https://www.joshmorony.com/creating-a-local-capacitor-plugin-to-access-native-functionality-ios-swift/ | D1/D4/D5 のように既存 plugin では要件を満たさない所は自作の小さい plugin にする | 既存 plugin の API へ画面を引きずられず、必要な能力の port を保てる |
+| Devdactic「How to Build Your Own Capacitor Plugin for Ionic」。iOS/Android/web fallback を持つ自作 plugin の作り方を実務手順で説明 | https://devdactic.com/build-capacitor-plugin | custom plugin に web fallback を付ける前提を確認 | Web 用の別画面ではなく、同じ interface の別実装にできる |
+
+### 13.2 採らなかった形
+
+| 形 | 採らない理由 |
+| --- | --- |
+| Next.js App Router のフォルダ形やファイルベースルーティングを前提にする | 磯貝さんの方針どおり、例えにすぎない。設計の決め手は SSOT・外側の層・責務分離で、ルーティングの見た目ではない |
+| 画面 component から直接 `registerPlugin` する | #258 の PoC がこの形。端末実装が画面へ漏れ、D1 の道A/B差し替えで画面を壊す。adapter へ移す |
+| Web と native で画面を分ける | ソースが2つになり、デザイン・文言・基本機能の SSOT が壊れる |
+| OS 名で capability を推測する | Android でもメーカー・権限・WebView・ブラウザで差が出る。`supportsX` を adapter が返す形にする |
+| 大きな万能ネイティブ plugin に全機能を入れる | 責務が混ざり、D6 の小さい機能まで変更影響が広がる。小さい port/plugin に分ける |
+| `@capgo/capacitor-uploader` / `capacitor-downloader` をそのまま本実装にする | #234 の調査どおり multipart の etag、Range 再開、台帳、暗号化、Worker API 互換が足りない。参考にはするが port の内側の材料に留める |
+| Service Worker だけで `/_vault` を確定にする | #235 の調査どおり有力だが、WebView の Range/ReadableStream/キャッシュ残存は実機確認が要る。adapter の候補に留める |
+
+## 14. まだ実機またはオーナー判断が要る物
 
 - D1 の勝者。実機でしか決まらない。
-- AndroidKeyStore の実鍵での unwrap。JVM は疑似 RSA 鍵での証明で、実機とは別。
-- Photo Picker / MediaStore の実機差。
-- FGS の OS 制限、バッテリー最適化、メーカー差。
-- Capacitor 版を同じ applicationId・同じ署名鍵で上書き配布した時の flutter_secure_storage 移行。
-- Web 版と Android 版で UI 差分をどこまで許すか。
+- D4 の FGS/UIDT 選択。`dataSync` foreground service は見込みで、確定ではない。
+- AndroidKeyStore の実鍵での unwrap。
+- D3 の枠の位置、戻る、ロック中の画面保護。
+- D5 の WebView キャッシュに平文が残らないか。
+- D6 のメーカー差、権限の実挙動。
+- 置き換え後に `doc/feature-parity.md` の全行を新実装で確認する段取り。
 
-## 直近の試作
+## 15. 直近の進め方
 
-- `capacitor/` に Ionic React + Capacitor 8.6 の骨組みを作る。
-- D1/D2/D4/D5 は SBI ごとに別枝・下書き PR。main へ入れない。
-- D2/D4/D5 は JVM 試験を先に作り、D1 は UI/ネイティブ合成を実機前提で作る。
+- `capacitor/` の試作は、この設計がレビューを通るまで止める。
+- Pixel 7 Pro の実機確認も、この設計がレビューを通るまで止める。
+- 次の実装ではまず `platform/ports` と folder/lint の骨格を作り、その後に D1〜D6 の adapter を移す。
+- D3/D6 の試作を始める時も、この文書の手順の型に従う。

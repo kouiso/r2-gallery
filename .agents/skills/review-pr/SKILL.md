@@ -91,7 +91,7 @@ Origin: 2026-08-10 — example-org/example-web#3193 で `MODE: PENDING` と宣�
   - 対象: 公開かどうかは `gh repo view <owner/repo> --json visibility --jq .visibility` が `PUBLIC` かで決める。公開なら全 PR で Devin Review（devin-ai-integration の bot）を使う。
   - 起動: Devin Review は PR 作成時に自動で走るとは限らない。今の head（`headRefOid`）にレビューが無ければ、PR の作成者か監督が、この skill の外で別の操作として `/devin review` とコメントして起動する。コメントが使えない時は `POST https://api.devin.ai/pr-review/maybe-launch` に `{"pr_path":"github.com/<owner>/<repo>/pull/<number>","surface":"webapp"}` を送る。この skill を実行している間は、READ-ONLY でも PENDING でも、起動のコメントも API の呼び出しもしない。
   - 書く1行: 今の head で Devin Review が未実施か実行中なら「Devin Review: 今の head <sha> では未実施（または実行中）」と書いて続ける。READ-ONLY は帳票と報告の1行目、PENDING は帳票・Phase 6 の引き継ぎ・報告の1行目に書く。完了済みなら書かない。
-  - マージの条件: 公開リポジトリの PR は、マージする head で Devin Review が完了し、bug 指摘が0件であることを、ほかのマージ条件に追加で満たす。完了の判定には GitHub の check ではなく公開 API を使う。`GET https://api.devin.ai/pr-review/jobs?pr_path=github.com/<owner>/<repo>/pull/<number>` で `commit_sha` が今の head（`headRefOid`）と一致し、`status` が `completed`、最終 version の `metadata.is_finished` が true の job だけを完了とする。最終 version の `job-result` を読み、`lifeguard_result.bugs` が0件なら指摘なしとする。`analyses` や `needs_investigation` の memo はマージを止めないが、読んで判断を残す。job が無い、別の head のものだけがある、`completed` でない、最終 version が unfinished、または結果を取れない間は未実施・実行中としてマージしない。GitHub check の `status: COMPLETED` は実行が止まった意味で、キャンセルを成功と区別しないので完了の根拠に使わない。CodeRabbit が出ている PR は、その指摘も同じく解決する。
+  - マージの条件: 公開リポジトリの PR は、マージする head で Devin Review が完了し、bug 指摘が0件であることを、ほかのマージ条件に追加で満たす。完了の判定には GitHub の check ではなく公開 API を使う。`GET https://api.devin.ai/pr-review/jobs?pr_path=github.com/<owner>/<repo>/pull/<number>` で `commit_sha` が今の head（`headRefOid`）と一致し、`status` が `completed`、最終 version の `metadata.is_finished` が true の job だけを完了とする。最終 version の `job-result` を読み、`lifeguard_result.bugs` が0件なら指摘なしとする。`analyses` や `needs_investigation` の memo はマージを止めないが、読んで判断を残す。job が無い、別の head のものだけがある、`completed` でない、最終 version が unfinished、または結果を取れない間は未実施・実行中としてマージしない。GitHub check の `status: COMPLETED` は実行が止まった意味で、キャンセルを成功と区別しないので完了の根拠に使わない。CodeRabbit が出ている PR は、その指摘も Devin Review と同じく今の head で解決済みであることをマージ条件にする。
   - 位置づけ: レビュー担当は2つの bot の指摘を入力として読み、判断は自分で書く。2つは補助であって、マージ条件のレビューには数えない（kouiso 2026-11-30「公開リポジトリはDevinReviewをガンガン使ってください」「PublicPRはDevinレビューに全て合格するのを必須要件とします。（無料なので）Coderabbitが出ている場合はcoderabbitの指摘も解決が必要です」）。
 
 Origin: 2026-07-30 kouiso 「review-pr なら投稿しない。pending という引数がつくと draft 投稿する
@@ -1887,6 +1887,8 @@ line — `head が <old>→<new> に動いたので作り直した`. Ask kouiso 
 contains the file the finding points at.
 
 If SHA matches → proceed.
+
+Before posting or handing off, re-run the same `reviewThreads` query used in 2d. If a Devin Review or CodeRabbit thread arrived after the last cross-review refresh, do not post or hand it off yet: send that finding back through 2d and Phase 3a, then rebuild the affected comments. Run this check again immediately before the Phase 6 handoff.
 
 **Step 0.5 — Approval preconditions (run BEFORE the first Present; all three, in order)**:
 

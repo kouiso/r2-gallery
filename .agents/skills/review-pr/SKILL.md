@@ -1113,6 +1113,7 @@ Compare each finding against all existing review comments fetched in Phase 1.
 #### Phase 3c — Existing posted comments (自分が過去に投稿した物との照合)
 
 下書き（pending review）は作らんので、書換・削除の対象は無い。投稿済みの comment は直さん（「投稿後は直さん」の規則）。
+例外は Phase 5 だけ。head が動いて行が消えた時は、消えた物だけを消して同じ文を貼り直す。
 自分が過去に投稿した comment と今の指摘を照合して、重複を出さん。
 
 | State | Action |
@@ -1495,12 +1496,14 @@ If SHA matches → proceed.
    verified, no follow-up request, no emoji line, no blank-line-separated sentence.
    Anything the reviewee must act on belongs in an inline comment or a separate issue,
    never in an Approve body.
-3. **Post**: 先に 4a の Step 0（head の再確認）を行う。head が動いていたら、Step 0 のとおり Phase 2・Phase 3・Phase 3e・4a-build を新しい diff でやり直す。新しい Phase 3e が Approve ならこの手順へ戻り、Approve 以外ならその枝へ進む。`POST /repos/<O>/<R>/pulls/<N>/reviews` with `commit_id`（Step 0 で確かめたレビュー対象 head）, `event: APPROVE` and `body: <approve_body>`. SUGGEST 以下の指摘が残っていれば、同じ呼び出しの `comments[]` に載せる。`APPROVE` が使えない時（自分の PR など）は `COMMENT`。
+3. **Post**: 先に 4a の Step 0（head の再確認）を行う。head が動いていたら、Step 0 のとおり Phase 2・Phase 3・Phase 3e・4a-build を新しい diff でやり直す。新しい Phase 3e が Approve ならこの手順へ戻り、Approve 以外ならその枝へ進む。`POST /repos/<O>/<R>/pulls/<N>/reviews` with `commit_id`（Step 0 で確かめたレビュー対象 head）, Phase 3e の表で決めた `event`（この枝では `APPROVE`） and `body: <approve_body>`. SUGGEST 以下の指摘が残っていれば、同じ呼び出しの `comments[]` に載せる。`APPROVE` が使えない時（自分の PR など）は `COMMENT`。この時だけ、画像の下に「自分の PR のため承認は出さない」と1行足す。
 4. **Confirm**: report the PR URL and re-display the body verbatim.
 
 **Prohibited in 4b**:
 - ANY non-image text in the Approve body — kudos, verification summary, follow-up
-  request, `LGTM 🙏`. The body is the image markdown line and nothing else.
+  request, `LGTM 🙏`. The Approve body is the image markdown line and nothing else.
+  例外は `APPROVE` が使えず `COMMENT` で出す時だけで、その時は画像の下へ
+  「自分の PR のため承認は出さない」と1行だけ足す。
   Check it yourself before posting (the hook was removed 2026-11-17).
 
 ### Phase 4c: Merge-readiness by evidence, never by flags
@@ -1573,7 +1576,7 @@ After all comments / Approve body are posted:
    longer contains the file at all.
 2. **Posted-count check**: re-fetch the posted review via `gh api repos/<O>/<R>/pulls/<N>/reviews/<REVIEW_ID>/comments` and confirm the count matches the built list, and that no thread duplicates an earlier posted comment (Phase 3c).
 
-Fix any issues immediately (投稿済みの comment は直さず、必要なら新しい review で訂正を1件出す).
+Fix any issues immediately (投稿済みの comment は直さず、必要なら新しい review で訂正を1件出す。例外は head のずれで行が消えた時だけで、その物だけを消して同じ文を貼り直す).
 
 ---
 

@@ -1,6 +1,6 @@
 # Ionic React + Capacitor 8.6 PoC
 
-#230/D1〜D6 を確かめる試作。main へ入れない。applicationId は Flutter 版と同じ `app.r2gallery` で、移行時に上書き更新できる形を確かめる。
+#230/D1〜D6 を確かめる試作。main へ入れず、PoC 統合枝 `devin/230-capacitor-base` へ入れる。applicationId は Flutter 版と同じ `app.r2gallery` で、移行時に上書き更新できる形を確かめる。
 
 ## 手元検査
 
@@ -10,4 +10,16 @@ npm ci
 npm run build
 ```
 
-Kotlin/JVM の根拠試験は SBI ごとの枝にある `poc/` を使う。
+Kotlin/JVM の根拠試験はこの枝にある `poc/d5` を使う。kotlinc 2.1.21 と JDK が要る。
+
+```sh
+cd capacitor/poc/d5
+sh run-jvm-tests.sh
+```
+
+Android のビルドは JDK 21 と Android SDK が要る。
+
+```sh
+cd capacitor/android
+./gradlew --no-daemon :app:assembleDebug
+```

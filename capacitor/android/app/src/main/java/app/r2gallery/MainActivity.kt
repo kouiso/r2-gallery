@@ -1,5 +1,12 @@
 package app.r2gallery
 
+import android.os.Bundle
+import app.r2gallery.plugins.VaultRangePlugin
 import com.getcapacitor.BridgeActivity
 
-class MainActivity : BridgeActivity()
+class MainActivity : BridgeActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    registerPlugin(VaultRangePlugin::class.java)
+    super.onCreate(savedInstanceState)
+  }
+}

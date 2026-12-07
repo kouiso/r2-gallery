@@ -15,6 +15,9 @@ android {
 }
 dependencies {
   implementation project(':capacitor-android')
+  implementation project(':capacitor-cordova-android-plugins')
   implementation 'androidx.core:core-ktx:1.17.0'
   implementation 'androidx.appcompat:appcompat:1.7.1'
 }
+
+apply from: 'capacitor.build.gradle'

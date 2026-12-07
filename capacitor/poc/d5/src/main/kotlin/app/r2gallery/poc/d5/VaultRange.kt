@@ -10,7 +10,7 @@ import javax.crypto.spec.SecretKeySpec
 object VaultRange {
   fun decryptAll(file: File, dek: ByteArray): ByteArray {
     val bin = file.readBytes()
-    require(bin.size >= 29) { ".bin が短すぎる" }
+    require(bin.size >= 28) { ".bin が短すぎる" }
     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
     cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(dek, "AES"), GCMParameterSpec(128, bin.copyOfRange(0, 12)))
     return cipher.doFinal(bin.copyOfRange(12, bin.size))
@@ -21,8 +21,11 @@ object VaultRange {
    * GCM の中の CTR にだけ触れる。tag は全体認証用なので、配信前の全体検証か署名付きメタデータと組み合わせる前提。
    */
   fun readPlainRange(file: File, dek: ByteArray, start: Long, end: Long): ByteArray {
+    require(dek.size == 16 || dek.size == 24 || dek.size == 32) { "DEK の長さが不正" }
     require(start >= 0 && end >= start) { "range が不正" }
-    val length = (end - start + 1).toInt()
+    val lengthLong = end - start + 1
+    require(lengthLong <= Int.MAX_VALUE - 31L) { "range が大きすぎる" }
+    val length = lengthLong.toInt()
     val aligned = start - (start % 16)
     val before = (start - aligned).toInt()
     val total = before + length

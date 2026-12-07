@@ -154,10 +154,10 @@ flowchart LR
   AppShell[app shell/composition root] --> Adapters
   AppShell --> Screens
   Screens --> Features
+  Screens --> Design[design system]
+  Screens --> Content[content/copy]
   Features --> Domain
   Features --> Ports
-  Design[design system] --> Screens
-  Content[content/copy] --> Screens
 ```
 
 禁止:

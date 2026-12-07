@@ -353,7 +353,7 @@ export async function handleSimilarTrash(
 /**
  * 残す側と比べ直して種類を決める。合わない物には error を付ける。
  * SHA-256 の記録が両方にあればそれで決め、無ければ sameContent がその場で計算する
- * （sameContent は呼ぶたびに数 MB のハッシュの記録を読み直すので、分かる物は先に済ませる）。
+ * （sameContent でも base と log を確かめるので、分かる物は先に済ませる）。
  */
 async function classify(env: Env, lib: string, bucket: R2Bucket, list: TrashItem[]) {
   if (!list.length) return;

@@ -274,6 +274,7 @@ describe("重複の走査が記録ファイルを読み書きする回数", () =
       expect(items[gone]).toBeUndefined();
       expect(Object.keys(items).filter((k) => k.startsWith(`${id}/dup/`))).toHaveLength(400);
       expect(Object.keys(items).filter((k) => k.startsWith(`${id}/rec/`))).toHaveLength(3000);
+      expect((await env.META.list({ prefix: hashLogPrefix(id) })).objects).toHaveLength(0);
     },
   );
 

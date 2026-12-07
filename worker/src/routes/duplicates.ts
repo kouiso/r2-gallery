@@ -8,7 +8,7 @@ import {
   ensureHashes,
   hashBudget,
   isSha256Hex,
-  loadHashes,
+  loadHashesCached,
   mutateHashes,
   needsHash,
   recordHashBestEffort,
@@ -70,7 +70,7 @@ export async function handleDuplicates(
   const { bucket } = readable(env, lib);
   const [catalog, hashes] = await Promise.all([
     loadCatalog(env, lib, bucket, { ctx }),
-    loadHashes(env, lib),
+    loadHashesCached(env, lib).then((h) => h.data),
   ]);
   const state = duplicateState(catalog, hashes, hashBudget(env).maxObjectBytes);
   const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") ?? "50") || 50));
@@ -172,7 +172,7 @@ export async function sameContent(
 ): Promise<boolean> {
   if (a.size !== b.size) return false;
   if (a.size > hashBudget(env).maxObjectBytes) return false;
-  const hashes = await loadHashes(env, lib);
+  const hashes = (await loadHashesCached(env, lib)).data;
   const shaOf = async (o: R2Object): Promise<string | null> => {
     const have = validHash(hashes, rowOf(o));
     if (have) return have;

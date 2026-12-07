@@ -3,7 +3,8 @@ import { SYSTEM_PREFIX } from "./const";
 import type { Env } from "./env";
 
 /**
- * 中身のハッシュ(SHA-256)の置き場。META の `.system/hashes-<lib>.json`。
+ * 中身のハッシュ(SHA-256)の置き場。META の `.system/hashes-<lib>.json`（base）と、
+ * `.system/hashes-<lib>/log/` の小さな追記。
  *
  * オブジェクトのメタデータには置かない: 既にある物へ後から足すには書き直しが要り、
  * 書き直すと uploaded が変わって一覧の並びが崩れる。
@@ -21,7 +22,106 @@ export interface HashesFile {
 }
 
 const hashesPath = (lib: string) => `${SYSTEM_PREFIX}hashes-${lib}.json`;
+const hashLogPrefix = (lib: string) => `${SYSTEM_PREFIX}hashes-${lib}/log/`;
+const HASH_LOG_COMPACT_THRESHOLD = 32;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+interface HashStoreSnapshot {
+  data: HashesFile;
+  baseEtag: string | null;
+  logEtags: Map<string, string>;
+  fingerprint: string;
+}
+
+interface HashCacheEntry extends HashStoreSnapshot {
+  etag: string;
+}
+
+const hashesMem = new Map<string, HashCacheEntry>();
+
+/** テスト用: isolate が持つ写しを捨てる */
+export function resetHashesMemory(): void {
+  hashesMem.clear();
+}
+
+/** 別のライブラリの写しを捨て、1 つの大きなライブラリ分だけに抑える */
+export function focusHashesMemory(lib: string): void {
+  for (const id of hashesMem.keys()) if (id !== lib) hashesMem.delete(id);
+}
+
+const hashLogFingerprint = (logs: readonly R2Object[]): string =>
+  JSON.stringify(
+    logs
+      .map((o): [string, string] => [o.key, o.etag])
+      .sort((a, b) =>
+        a[0] === b[0] ? (a[1] === b[1] ? 0 : a[1] < b[1] ? -1 : 1) : a[0] < b[0] ? -1 : 1,
+      ),
+  );
+
+async function listHashLogs(env: Env, lib: string): Promise<R2Object[]> {
+  const prefix = hashLogPrefix(lib);
+  const out: R2Object[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await env.META.list({ prefix, cursor, limit: 1000 });
+    out.push(...page.objects);
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return out;
+}
+
+const parseHashesFile = async (obj: R2ObjectBody | null): Promise<HashesFile> => {
+  const data: HashesFile = obj ? await obj.json<HashesFile>() : { version: 1, items: {} };
+  data.items ??= {};
+  return data;
+};
+
+async function mergeHashLogs(
+  base: HashesFile,
+  logs: readonly R2Object[],
+  env: Env,
+): Promise<HashesFile> {
+  const ordered = [...logs].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  // 同時に数十件を開くと R2 の接続を使い切ることがあるので、小さく区切って読む
+  for (let i = 0; i < ordered.length; i += 16) {
+    const bodies = await Promise.all(
+      ordered.slice(i, i + 16).map(async (o) => {
+        const got = await env.META.get(o.key);
+        return got ? parseHashesFile(got) : null;
+      }),
+    );
+    for (const log of bodies) {
+      if (!log) throw new Error("hash_log_missing");
+      Object.assign(base.items, log.items);
+    }
+  }
+  return base;
+}
+
+async function readHashStore(env: Env, lib: string): Promise<HashStoreSnapshot> {
+  // log は消えずに残るのが普通だが、畳み込みと同時に走ると一覧にあった物を読む前に消える。
+  // 欠けたまま写しを貯えると無かったことになるので、その時だけ読み直す
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const [baseObj, logs] = await Promise.all([
+      env.META.get(hashesPath(lib)),
+      listHashLogs(env, lib),
+    ]);
+    try {
+      const data = await mergeHashLogs(await parseHashesFile(baseObj), logs, env);
+      const logEtags = new Map(logs.map((o) => [o.key, o.etag]));
+      const baseEtag = baseObj?.etag ?? null;
+      return {
+        data,
+        baseEtag,
+        logEtags,
+        fingerprint: `${baseEtag ?? "-"}\n${hashLogFingerprint(logs)}`,
+      };
+    } catch (e) {
+      if (!(e instanceof Error) || e.message !== "hash_log_missing") throw e;
+    }
+  }
+  throw new Error("hashes_store_contended");
+}
 
 export const isSha256Hex = (v: unknown): v is string => typeof v === "string" && SHA256_HEX.test(v);
 
@@ -44,16 +144,79 @@ export async function sha256OfObject(
   return { sha256: hex(await digest.digest), size: obj.size, etag: obj.etag };
 }
 
-// アルバムと違い、この一覧は利用者の操作ではなく計算結果。isolate に持つと別の isolate が
-// 足した記録を潰すので、毎回読む
+// アルバムと違い、この一覧は利用者の操作ではなく計算結果。新しい記録は小さな log に足し、
+// 大きな base はまとめ直す時だけ書き直す。走査のたびに全件分の JSON を読み書きすると、
+// 記録が増えたライブラリほど計算そのものより保存の方が長くなる。
 export async function loadHashes(env: Env, lib: string): Promise<HashesFile> {
-  const obj = await env.META.get(hashesPath(lib));
-  const data: HashesFile = obj ? await obj.json<HashesFile>() : { version: 1, items: {} };
-  data.items ??= {};
-  return data;
+  return (await readHashStore(env, lib)).data;
 }
 
-/** etag の条件付きで書く。負けたら読み直してやり直す（アルバムの保存と同じ型）。 */
+/**
+ * SHA-256 の記録を fingerprint 付きで読む。base と log の etag が同じなら手元の写しを使う。
+ * 返す中身は共有なので書き換えないこと（書くのはこのファイルの mutateHashes だけ）。
+ */
+export async function loadHashesCached(
+  env: Env,
+  lib: string,
+): Promise<{ etag: string; data: HashesFile }> {
+  const have = hashesMem.get(lib);
+  if (!have) {
+    const snapshot = await readHashStore(env, lib);
+    const entry: HashCacheEntry = { ...snapshot, etag: snapshot.fingerprint };
+    hashesMem.set(lib, entry);
+    return { etag: entry.etag, data: entry.data };
+  }
+  const path = hashesPath(lib);
+  const [baseObj, logs] = await Promise.all([
+    env.META.get(path, have.baseEtag ? { onlyIf: { etagDoesNotMatch: have.baseEtag } } : undefined),
+    listHashLogs(env, lib),
+  ]);
+  const baseUnchanged = Boolean(
+    have.baseEtag ? baseObj && (!("body" in baseObj) || !baseObj.body) : baseObj === null,
+  );
+  const baseEtag = baseUnchanged ? have.baseEtag : (baseObj?.etag ?? null);
+  const fingerprint = `${baseEtag ?? "-"}\n${hashLogFingerprint(logs)}`;
+  if (have.fingerprint === fingerprint) return { etag: have.etag, data: have.data };
+
+  // base が同じまま log だけ増えた時は、手元の写しに新しい log だけ足す。走査の2回目以降で
+  // 変わっていない全件分の base を取り直さない。base が変わる畳み込みの時だけ全部を読み直す
+  if (baseUnchanged) {
+    const current = new Map(logs.map((o) => [o.key, o.etag]));
+    const missingOldLog = [...have.logEtags.keys()].some((key) => !current.has(key));
+    const changedOldLog = [...have.logEtags.entries()].some(
+      ([key, etag]) => current.get(key) !== undefined && current.get(key) !== etag,
+    );
+    if (!missingOldLog && !changedOldLog) {
+      const freshLogs = logs.filter((o) => !have.logEtags.has(o.key));
+      let data: HashesFile | null = null;
+      try {
+        data = await mergeHashLogs({ version: 1, items: { ...have.data.items } }, freshLogs, env);
+      } catch (e) {
+        if (!(e instanceof Error) || e.message !== "hash_log_missing") throw e;
+      }
+      if (data) {
+        const entry: HashCacheEntry = {
+          data,
+          baseEtag,
+          logEtags: new Map(logs.map((o) => [o.key, o.etag])),
+          fingerprint,
+          etag: fingerprint,
+        };
+        hashesMem.set(lib, entry);
+        return { etag: entry.etag, data: entry.data };
+      }
+    }
+  }
+
+  // 変わった時だけ base と log を読み直す。変わらない呼び出しでは、base の条件付き GET と
+  // log の一覧だけで手元の写しを使う
+  const snapshot = await readHashStore(env, lib);
+  const entry: HashCacheEntry = { ...snapshot, etag: snapshot.fingerprint };
+  hashesMem.set(lib, entry);
+  return { etag: entry.etag, data: entry.data };
+}
+
+/** base を etag の条件付きで書き、読み込んだ log を消す。負けたら読み直してやり直す。 */
 export async function mutateHashes(
   env: Env,
   lib: string,
@@ -61,18 +224,55 @@ export async function mutateHashes(
 ): Promise<HashesFile> {
   const path = hashesPath(lib);
   for (let attempt = 0; attempt < 8; attempt++) {
-    const obj = await env.META.get(path);
-    const data: HashesFile = obj ? await obj.json<HashesFile>() : { version: 1, items: {} };
-    data.items ??= {};
-    // 変える物が無ければ書かない（ゴミ箱へ送るたびにファイルを書き直さない）
-    if (mutate(data) === false) return data;
+    const snapshot = await readHashStore(env, lib);
+    const { data } = snapshot;
+    const changed = mutate(data) !== false;
+    // 変える物が無くても log を抱えている時は、この機会に base へ畳む。畳まないと
+    // 読むたびに小さな log の一覧と中身を取り続ける
+    if (!changed && snapshot.logEtags.size === 0) return data;
     const put = await env.META.put(path, JSON.stringify(data), {
       httpMetadata: { contentType: "application/json" },
-      onlyIf: new Headers(obj ? { "if-match": `"${obj.etag}"` } : { "if-none-match": "*" }),
+      onlyIf: new Headers(
+        snapshot.baseEtag ? { "if-match": `"${snapshot.baseEtag}"` } : { "if-none-match": "*" },
+      ),
     });
-    if (put) return data;
+    if (!put) continue;
+    hashesMem.delete(lib);
+    const keys = [...snapshot.logEtags.keys()];
+    try {
+      for (let i = 0; i < keys.length; i += 1000) {
+        await env.META.delete(keys.slice(i, i + 1000));
+      }
+    } catch (e) {
+      // base にはもう入っている。消えなかった log は次の畳み込みで消す
+      console.error("hash_log_cleanup_failed", lib, keys.length, e);
+    }
+    return data;
   }
   throw new Error("hashes_store_contended");
+}
+
+async function appendHashes(
+  env: Env,
+  lib: string,
+  items: Record<string, HashRecord>,
+): Promise<void> {
+  if (!Object.keys(items).length) return;
+  const key = `${hashLogPrefix(lib)}${Date.now()}-${crypto.randomUUID()}.json`;
+  const put = await env.META.put(key, JSON.stringify({ version: 1, items }), {
+    httpMetadata: { contentType: "application/json" },
+  });
+  if (!put) throw new Error("hash_log_write_failed");
+
+  // log が増えたままだと読み込みの外部呼び出しが増える。閾値ごとに 1 回だけ base へ畳めば、
+  // 1 件ずつ全件を書き直さずに済む
+  if ((await listHashLogs(env, lib)).length >= HASH_LOG_COMPACT_THRESHOLD) {
+    try {
+      await mutateHashes(env, lib, () => false);
+    } catch (e) {
+      console.error("hash_compact_failed", lib, e);
+    }
+  }
 }
 
 /**
@@ -86,9 +286,7 @@ export async function recordHashBestEffort(
   rec: HashRecord,
 ): Promise<void> {
   try {
-    await mutateHashes(env, lib, (d) => {
-      d.items[key] = rec;
-    });
+    await appendHashes(env, lib, { [key]: rec });
   } catch (e) {
     console.error("hash_record_failed", lib, key, e);
   }
@@ -204,7 +402,7 @@ export async function ensureHashes(
   rows: CatalogRow[],
   budget: HashBudget,
 ): Promise<EnsureResult> {
-  const hashes = await loadHashes(env, lib);
+  const hashes = (await loadHashesCached(env, lib)).data;
   const known = new Map<string, string>();
   const todo: CatalogRow[] = [];
   let skipped = 0;
@@ -243,9 +441,7 @@ export async function ensureHashes(
     if (!fresh.size) continue;
     hashed += fresh.size;
     try {
-      await mutateHashes(env, lib, (d) => {
-        for (const [k, rec] of fresh) d.items[k] = rec;
-      });
+      await appendHashes(env, lib, Object.fromEntries(fresh));
     } catch (e) {
       // 記録できなくても今回の答えは出せる。次回また計算するだけ
       console.error("hash_record_failed", lib, e);

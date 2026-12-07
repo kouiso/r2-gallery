@@ -25,7 +25,7 @@ describe('review-pr skill の投稿契約', () => {
     const gate = section('#### Phase 3e', '**UI unseen = Approve しない。**')
     expect(gate).toContain('`[MUST] >= 1` | Phase 4a、`event: REQUEST_CHANGES`')
     expect(gate).toContain('`[MUST] = 0` AND `[SHOULD] >= 1` | Phase 4a、`event: COMMENT`')
-    expect(gate).toContain('cross-review unresolved W = 0 | Phase 4b、`event: APPROVE`')
+    expect(gate).toContain('前回の指摘が未対応」の開示が無い | Phase 4b、`event: APPROVE`')
     expect(gate).toContain('cross-review unresolved W ≥ 1 | Phase 4a、`event: COMMENT`')
     expect(gate).toContain('自分が作った PR など、GitHub の仕様で `REQUEST_CHANGES` / `APPROVE` が使えない時')
 

@@ -84,7 +84,7 @@ User provides a PR number or URL and requests a review. The review is posted as-
   cycle, so the count of rounds is the metric, not the count of findings. Enforcement is the
   round-2 audit in Phase 2e — run it before any post on a PR the posting account has already reviewed.
 - Suggestion blocks are verified against actual file content BEFORE posting.
-- The review text returned in chat is exactly what is posted. Zero re-interpretation.
+- The review text returned in chat is exactly the content that gets posted, just not merged into one string: chat gets the full Step build-v code block, and that same block's disclosure part becomes `body` while its per-finding part becomes `comments[]` (Phase 4a-post Step 1/2). Zero re-interpretation, zero extra or missing content between chat and the two posted pieces.
 - Catalog tag assignment is AI-mechanical — kouiso does not arbitrate `[MUST]` vs `[SHOULD]` vs `[SUGGEST]` classification.
 - PR comment body MUST follow `ja-anti-ai-tone` (no `## [TAG]:` heading, no Kansai dialect in body, no AI-formal phrases).
 
@@ -1101,7 +1101,7 @@ Compare each finding against all existing review comments fetched in Phase 1.
 
 | Existing comment source | Action |
 | --- | --- |
-| CodeRabbit / other bot, thread NOT resolved | Reserve as `reply` to existing thread. Reply body mentions PR author + adds the reviewer's perspective + reminds author to reply to the original bot comment |
+| CodeRabbit / other bot, thread NOT resolved | Reserve as `reply` to existing thread. Reply body mentions PR author + adds the reviewer's perspective + reminds author to reply to the original bot comment。**元の指摘の重さのまま** Phase 3d・3e の `[MUST]`・`[SHOULD]` にも数える（Phase 3c の carry-over と同じ扱い。返信にとどめることと、判定から外すことは別） |
 | CodeRabbit / other bot, thread resolved | Treat as new finding (resolved = the conversation is closed; raise fresh thread if still relevant) |
 | Human reviewer (not kouiso) | Drop the finding. Record `重複により drop: <reviewer> #thread <topic>` in summary |
 | PR author's self-comment (reasoning explanation) | If parent needs to challenge → re-tag as `[Q]`. Otherwise drop |
@@ -1158,14 +1158,15 @@ Cross-review @<headRefOid-short> (<codex|claude-subagent>): R<n> / agree X / ref
 
 #### Phase 3e — Gate ② (posting / Approve decision)
 
-Mechanical branch on counts (no AI judgment). 件数は、今回投稿する指摘に、Phase 3c で再投稿しないことにした「前回の指摘が未対応」を元の重さのまま足した数:
+Mechanical branch on counts (no AI judgment). 件数は、今回投稿する指摘に、Phase 3c で再投稿しないことにした「前回の指摘が未対応」と Phase 3b.5 で bot スレッドへの返信に予約した指摘を、どちらも元の重さのまま足した数:
 
 | Condition | Branch |
 | --- | --- |
 | `[MUST] >= 1` | Phase 4a、`event: REQUEST_CHANGES` |
 | `[MUST] = 0` AND `[SHOULD] >= 1` | Phase 4a、`event: COMMENT`（SHOULD 以下を投稿。**Approve しない**） |
-| `[MUST] = 0` AND `[SHOULD] = 0` AND cross-review unresolved W = 0 | Phase 4b、`event: APPROVE`。SUGGEST 以下が残っていれば、同じ review の `comments[]` に載せる。UI が未確認なら下の規則で Approve しない |
+| `[MUST] = 0` AND `[SHOULD] = 0` AND cross-review unresolved W = 0 AND Phase 3c の「前回の指摘が未対応」の開示が無い | Phase 4b、`event: APPROVE`。SUGGEST 以下が残っていれば、同じ review の `comments[]` に載せる。UI が未確認なら下の規則で Approve しない |
 | `[MUST] = 0` AND `[SHOULD] = 0` AND cross-review unresolved W ≥ 1 | Phase 4a、`event: COMMENT`。Approve しない。未解決の異議はレビュー本文に書く（2d step 9） |
+| `[MUST] = 0` AND `[SHOULD] = 0` AND cross-review unresolved W = 0 AND Phase 3c の「前回の指摘が未対応」の開示が有る（画像だけの Approve body には書けない） | Phase 4a、`event: COMMENT`。Approve しない。「前回の指摘が未対応」の1行をレビュー本文に書く |
 
 **`event` の決め方はこの表が唯一の正本。** 次の2つだけがこの表を上書きして `COMMENT` に落とす:
 - 自分が作った PR など、GitHub の仕様で `REQUEST_CHANGES` / `APPROVE` が使えない時。
@@ -1438,13 +1439,15 @@ Detection: a report/summary mentions a PR by number without its title on first m
 
 ###### Step build-v: Review text (before posting)
 
-返すのはコードブロック1つのレビュー本文だけ。4a ではこの本文を review の `body` へ入れ、4b では返事の報告に使う（4b の Approve body は画像だけのまま）。ファイルや別ページは作らん。1つのレビューを複数の返事に割らん。
+返すのはコードブロック1つのレビュー本文だけ。チャットにはこのコードブロックをそのまま返す。4a では、この中身を2つに割って投稿する: 開示部分（結論1行・head SHA・cross-review の未解決の異議・「前回の指摘が未対応」の1行・自分の PR のため承認は出さない旨）だけを review の `body` に入れ、アンカー付きの指摘（丸番号ごとの本文）は `comments[]` だけに載せて `body` には重ねない（二重に見える物を無くす）。4b では報告にコードブロック全体を使う（4b の Approve body は画像だけのまま）。ファイルや別ページは作らん。1つのレビューを複数の返事に割らん。
 
-差分の行に結び付かず投稿しない指摘（Step build-h）は、コードブロックの外のチャットにだけ1行ずつ書く。コードブロックにも `body` にも入れない。`body` に要る開示（結論1行・head SHA・cross-review の未解決の異議・「前回の指摘が未対応」の1行・自分の PR のため承認は出さない旨）はコードブロックに残す。
+差分の行に結び付かず投稿しない指摘（Step build-h）は、コードブロックの外のチャットにだけ1行ずつ書く。コードブロックにも `body` にも入れない。
 
 1. 結論1行（Approve するか、コメントを投稿するか）。続けて `owner/repo#N` + PR タイトル + 照合した head SHA。複数 PR の時は PBI ごとに並べ、推奨するマージ順を1行で書く。
 2. 指摘ごとに、丸番号 + 題、`どうなる`、`どうする`、確信度（コードを読んで言える NN% / 実機込み NN%）、`投稿する文面`。専門語は初めて出た所に括弧で訳す。丸番号は改版でも詰め直さない。
 3. PR ごとのマージ可否: `はい` / `いいえ`（何が残るか）/ `はい（ただし<PR>のマージが先）`。赤い `reviewDecision`・失敗チェック・古い Approve だけを理由に `いいえ` と書かない（Phase 4c の3手で確かめる）。
+
+`body` に入るのは 1 と 3、および前段の開示（結論1行・head SHA・cross-review の未解決の異議・「前回の指摘が未対応」の1行・自分の PR のため承認は出さない旨）だけ。2（丸番号ごとの指摘本文）は `comments[]` 専用で、`body` には重ねて入れない。
 
 **投稿規則の確認（各コメント）.** 投稿する各コメントに4つの規則を当てる: (1) inline-only — a finding with no diff-line anchor is not posted,
 (2) a single-location fix of ≤10 lines carries a `suggestion` block and the `修正案つき` tag
@@ -1471,10 +1474,10 @@ if none remain, the new Phase 3e table decides (no findings → the Approve bran
 
 If SHA matches → proceed.
 
-**Step 1 — Return the review text.** Step build-v のコードブロックを返事に書く。投稿する文面と同じ物を書く。
+**Step 1 — Return the review text.** Step build-v のコードブロックをそのまま返事に書く（開示部分も丸番号ごとの指摘もまとめて）。
 
 **Step 2 — Post.**
-- New threads: one `POST /repos/<O>/<R>/pulls/<N>/reviews` with `commit_id`（Step 0 で確かめたレビュー対象 head）, `body`（Step 1 のコードブロックの中身そのまま）, `comments[]` (path / line / side / body。複数行の指摘と suggestion は `start_line` と `start_side` も付ける。`line`・`side` は終了行、`start_line`・`start_side` は開始行で、Step build-ii で読み直した範囲から作る。`line` だけを送ると、複数行の suggestion が終了行1行だけを置き換える). `comments[]` には新規スレッドだけを載せる。`event` は Phase 3e の表で決めた値をそのまま使う（ここで選び直さん）。`REQUEST_CHANGES` が使えない時は `COMMENT`。pending にしない。
+- New threads: one `POST /repos/<O>/<R>/pulls/<N>/reviews` with `commit_id`（Step 0 で確かめたレビュー対象 head）, `body`（Step 1 のコードブロックのうち開示部分だけ — 丸番号ごとの指摘本文は入れない）, `comments[]` (path / line / side / body。body は Step 1 のコードブロックの該当する丸番号の指摘本文。複数行の指摘と suggestion は `start_line` と `start_side` も付ける。`line`・`side` は終了行、`start_line`・`start_side` は開始行で、Step build-ii で読み直した範囲から作る。`line` だけを送ると、複数行の suggestion が終了行1行だけを置き換える). `comments[]` には新規スレッドだけを載せる。`event` は Phase 3e の表で決めた値をそのまま使う（ここで選び直さん）。`REQUEST_CHANGES` が使えない時は `COMMENT`。pending にしない。
 - Reply to an existing bot thread (from Phase 3b.5): REST `POST /repos/<O>/<R>/pulls/<N>/comments/<COMMENT_ID>/replies` with `@<author>` mention.
 
 **Step 3 — Report.** `投稿済み: [<TAG>] <1 行 title> — <thread URL>` を1件ずつ。最後に件数と `投稿済み一覧:` の番号付き本文。
@@ -1574,10 +1577,10 @@ After all comments / Approve body are posted:
 
 1. **Head SHA drift check**: re-fetch `headRefOid` and compare to the reviewed head SHA used in `commit_id`. If different, the
    PR head moved AFTER posting: re-fetch the diff, rebuild the affected comments, re-evaluate each finding against the new head (the author may have fixed it), delete the posted
-   ones that no longer land on an existing line and re-post only the ones whose defect still applies, and report in one line
+   ones that no longer land on an existing line and re-post only the ones whose defect still applies (new `REVIEW_ID`, so step 2 below tracks both `REVIEW_ID`s), and report in one line
    `head が <old>→<new> に動いたので <N> 件を貼り直した（直っていた <M> 件は貼らなかった）`. Stop and report only when the new diff no
-   longer contains the file at all.
-2. **Posted-count check**: re-fetch the posted review via `gh api repos/<O>/<R>/pulls/<N>/reviews/<REVIEW_ID>/comments` and confirm the count matches the built list, and that no thread duplicates an earlier posted comment (Phase 3c).
+   longer contains the file at all. この手は inline comment の貼り直しだけで、Phase 4 で投稿した `event`（submitted review の状態）は選び直さん — Phase 4 の「ここで選び直さん」規則どおり。その head での `event` 自体を直す経路は無く、次にこの PR をレビューする回が新しい head で Phase 3e を回してその回の `event` を出す。それまでは直前の `event`（例: `REQUEST_CHANGES`）の表示が、MUST が無くなった後も残る——これは仕様で、放置ではない。
+2. **Posted-count check**: re-fetch the posted review via `gh api repos/<O>/<R>/pulls/<N>/reviews/<REVIEW_ID>/comments` and confirm the count matches the built list, and that no thread duplicates an earlier posted comment (Phase 3c). 1 で貼り直して新しい review が増えた時は、元の `REVIEW_ID` と新しい `REVIEW_ID` の両方を fetch し、両方に生き残っている comment を合わせた数を、作り直した一覧の件数と比べる（片方だけでは件数が合わない）。
 
 Fix any issues immediately (投稿済みの comment は直さず、必要なら新しい review で訂正を1件出す。例外は head のずれで行が消えた時だけで、その物だけを消し、新しい head で指摘を見直して、まだ当てはまる時だけ貼り直す).
 

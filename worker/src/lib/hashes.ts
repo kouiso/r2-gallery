@@ -478,6 +478,26 @@ const FLUSH_BYTES = 32 * 1024 * 1024;
  */
 const FLUSH_MS = 10_000;
 
+// 読み出しは待ち時間が大部分で、本体をメモリへ溜めずに流せる。4 件ずつの束だと遅い 1 件が
+// 終わるまで空いた回線を使えないので、空いた worker から次へ進む数だけに絞る
+export const HASH_READ_PARALLEL = 16;
+
+/** 決まった本数だけ平行して走らせ、早く終わった所から次の物を読む */
+export async function runReadPool<T>(
+  items: readonly T[],
+  parallel: number,
+  fn: (item: T) => Promise<void>,
+): Promise<void> {
+  let next = 0;
+  const workers = Array.from({ length: Math.min(parallel, items.length) }, async () => {
+    while (next < items.length) {
+      const item = items[next++]!;
+      await fn(item);
+    }
+  });
+  await Promise.all(workers);
+}
+
 /**
  * 渡された物のうち、有効な記録が無い物を計算して記録する。小さい物から進める
  * （大きい動画 1 本で予算を使い切って、写真が 1 枚も進まないのを避ける）。
@@ -528,21 +548,17 @@ export async function ensureHashes(
       console.error("hash_record_failed", lib, e);
     }
   };
-  // 同時に開ける接続に上限があるので 4 本ずつ読み、溜まった量か経った時間ごとに記録する。最後にまとめて
-  // 書くと、途中で落ちた時に 1 件も残らず、次の呼び出しも同じ所で落ち続ける
-  for (let j = 0; j < picked.length; j += 4) {
-    await Promise.all(
-      picked.slice(j, j + 4).map(async (row) => {
-        const got = await sha256OfObject(bucket, row[0]);
-        // 一覧の後に消えた・入れ替わった物は記録しない（次の一覧で改めて見る）
-        if (!got || got.etag !== row[3]) return;
-        fresh.set(row[0], { size: got.size, etag: got.etag, sha256: got.sha256 });
-        freshBytes += got.size;
-        known.set(row[0], got.sha256);
-      }),
-    );
+  // 溜まった量か経った時間ごとに記録する。最後にまとめて書くと、途中で落ちた時に 1 件も残らず、
+  // 次の呼び出しも同じ所で落ち続ける
+  await runReadPool(picked, HASH_READ_PARALLEL, async (row) => {
+    const got = await sha256OfObject(bucket, row[0]);
+    // 一覧の後に消えた・入れ替わった物は記録しない（次の一覧で改めて見る）
+    if (!got || got.etag !== row[3]) return;
+    fresh.set(row[0], { size: got.size, etag: got.etag, sha256: got.sha256 });
+    freshBytes += got.size;
+    known.set(row[0], got.sha256);
     if (freshBytes >= FLUSH_BYTES || Date.now() - flushedAt >= FLUSH_MS) await flush();
-  }
+  });
   await flush();
   return { known, hashed, pending: todo.length - picked.length + unsaved, skipped };
 }

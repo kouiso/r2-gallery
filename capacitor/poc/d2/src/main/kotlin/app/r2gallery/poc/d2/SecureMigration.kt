@@ -1,6 +1,8 @@
 package app.r2gallery.poc.d2
 
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.PrivateKey
 import java.security.SecureRandom
 import java.util.Base64
@@ -11,6 +13,8 @@ import javax.crypto.spec.PSource
 import javax.crypto.spec.SecretKeySpec
 import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Element
+import org.xml.sax.ErrorHandler
+import org.xml.sax.SAXParseException
 
 class SecureMigration(
   private val rsaPrivateKey: PrivateKey,
@@ -20,14 +24,14 @@ class SecureMigration(
   private val ledgerFile: File,
   private val afterWrite: (String) -> Unit = {},
 ) {
-  data class Result(val keys: List<String>, val values: Map<String, String>, val dek: ByteArray)
+  data class Result(val keys: List<String>, val values: Map<String, String>, val dek: ByteArray?)
 
   fun migrate(): Result {
     val aesKey = unwrapStorageKey()
     val prefix = "VGhpcyBpcyB0aGUgcHJlZml4IGZvciBhIHNlY3VyZSBzdG9yYWdlCg_"
     val source = readPrefs(securePrefsFile)
     val done = readLedger().toMutableSet()
-    val migrated = if (migratedPrefsFile.exists()) readPrefs(migratedPrefsFile).toMutableMap() else mutableMapOf()
+    val migrated = if (migratedPrefsFile.exists()) readPrefsOrEmpty(migratedPrefsFile).toMutableMap() else mutableMapOf()
     val plainValues = linkedMapOf<String, String>()
 
     for ((storedName, storedValue) in source) {
@@ -36,7 +40,7 @@ class SecureMigration(
       if (!key.startsWith("r2g.")) continue
       val plain = decryptValue(aesKey, storedValue)
       plainValues[key] = plain
-      if (key !in done) {
+      if (key !in done || migrated[key] != plain) {
         migrated[key] = plain
         writePrefs(migratedPrefsFile, migrated)
         afterWrite(key)
@@ -45,8 +49,8 @@ class SecureMigration(
       }
     }
 
-    val dekText = plainValues["r2g.offline.dek"] ?: migrated["r2g.offline.dek"] ?: error("r2g.offline.dek が無い")
-    return Result(plainValues.keys.toList(), plainValues, Base64.getDecoder().decode(dekText))
+    val dekText = plainValues["r2g.offline.dek"] ?: migrated["r2g.offline.dek"]
+    return Result(plainValues.keys.toList(), plainValues, dekText?.let(Base64.getDecoder()::decode))
   }
 
   private fun unwrapStorageKey(): SecretKeySpec {
@@ -61,7 +65,7 @@ class SecureMigration(
 
   private fun decryptValue(key: SecretKeySpec, encoded: String): String {
     val bytes = Base64.getDecoder().decode(encoded)
-    require(bytes.size >= 29) { "secure storage value が短すぎる" }
+    require(bytes.size >= 28) { "secure storage value が短すぎる" }
     val iv = bytes.copyOfRange(0, 12)
     val payload = bytes.copyOfRange(12, bytes.size)
     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -74,14 +78,28 @@ class SecureMigration(
 
   private fun writeLedger(keys: Set<String>) {
     ledgerFile.parentFile?.mkdirs()
-    ledgerFile.writeText(keys.sorted().joinToString("\n") + "\n")
+    writeTextAtomic(ledgerFile, keys.sorted().joinToString("\n") + "\n")
   }
 
   companion object {
     const val WRAPPED_KEY_PREF = "AESVGhpcyBpcyB0aGUga2V5IGZvciBhIHNlY3VyZSBzdG9yYWdlIEFFUyBLZXkK"
 
     fun readPrefs(file: File): Map<String, String> {
-      val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file)
+      val factory = DocumentBuilderFactory.newInstance().apply {
+        // アプリ領域の XML でも外部実体は読まない。移行で扱う値に DTD は要らない。
+        setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        isXIncludeAware = false
+        isExpandEntityReferences = false
+      }
+      val builder = factory.newDocumentBuilder().apply {
+        // 壊れた移行先を読み直す時、既定の error handler だと catch しても stderr へ Fatal Error を出す。
+        setErrorHandler(object : ErrorHandler {
+          override fun warning(exception: SAXParseException) = throw exception
+          override fun error(exception: SAXParseException) = throw exception
+          override fun fatalError(exception: SAXParseException) = throw exception
+        })
+      }
+      val doc = builder.parse(file)
       val out = linkedMapOf<String, String>()
       val nodes = doc.documentElement.getElementsByTagName("string")
       for (i in 0 until nodes.length) {
@@ -96,7 +114,26 @@ class SecureMigration(
       val body = values.entries.joinToString("\n") { (k, v) ->
         "  <string name=\"${xml(k)}\">${xml(v)}</string>"
       }
-      file.writeText("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<map>\n$body\n</map>\n")
+      writeTextAtomic(file, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<map>\n$body\n</map>\n")
+    }
+
+    private fun readPrefsOrEmpty(file: File): Map<String, String> =
+      try {
+        readPrefs(file)
+      } catch (_: SAXParseException) {
+        // 書込み途中の壊れた移行先は台帳より弱い側なので、空として全件を書き直す。
+        emptyMap()
+      }
+
+    private fun writeTextAtomic(file: File, text: String) {
+      file.parentFile?.mkdirs()
+      val tmp = File(file.parentFile, file.name + ".tmp")
+      tmp.writeText(text)
+      try {
+        Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+      } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+        Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+      }
     }
 
     private fun xml(value: String): String = buildString {
@@ -121,7 +158,7 @@ object OfflineBin {
   }
 
   fun decrypt(bin: ByteArray, dek: ByteArray): ByteArray {
-    require(bin.size >= 29) { ".bin が短すぎる" }
+    require(bin.size >= 28) { ".bin が短すぎる" }
     val iv = bin.copyOfRange(0, 12)
     val payload = bin.copyOfRange(12, bin.size)
     val cipher = Cipher.getInstance("AES/GCM/NoPadding")

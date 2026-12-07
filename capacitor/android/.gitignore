@@ -1,0 +1,13 @@
+# build 時にできる生成物と端末固有の SDK 設定を誤って入れないようにする
+.gradle/
+build/
+local.properties
+*.apk
+*.aab
+
+# cap sync が作る生成物は再生成できるため入れない
+capacitor-cordova-android-plugins/
+app/src/main/assets/public/
+app/src/main/assets/capacitor.config.json
+app/src/main/assets/capacitor.plugins.json
+app/src/main/res/xml/config.xml

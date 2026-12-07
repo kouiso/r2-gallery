@@ -8,6 +8,7 @@ import {
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { rebuildCatalog, resetCatalogMemory } from "./lib/catalog";
+import { loadHashes } from "./lib/hashes";
 import { purgeTrash } from "./lib/objects";
 import worker, { forbiddenHost, type Env } from "./index";
 import { ALLOWED_METHODS } from "./lib/http";
@@ -2580,10 +2581,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-const hashesFile = async () =>
-  ((await (await env.META.get(".system/hashes-a.json"))?.json()) ?? { items: {} }) as {
-    items: Record<string, { size: number; etag: string; sha256: string }>;
-  };
+const hashesFile = () => loadHashes(env, "a");
 
 /** 中身ごとに違うバイト列を作る（先頭は PNG の印）。同じ seed・長さなら同じ中身 */
 const bytesOf = (seed: number, length = 64) =>
@@ -2676,7 +2674,7 @@ describe("中身のハッシュの記録", () => {
     const spy = vi
       .spyOn(env.META, "put")
       .mockImplementation(((k: string, ...rest: unknown[]) =>
-        k === ".system/hashes-a.json"
+        k.startsWith(".system/hashes-a/log/")
           ? Promise.resolve(null)
           : (real as (...a: unknown[]) => unknown)(k, ...rest)) as typeof env.META.put);
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -2684,7 +2682,7 @@ describe("中身のハッシュの記録", () => {
       const body = bytesOf(3);
       const res = await putVia("hash4/up.png", body, { "x-content-sha256": await sha256Hex(body) });
       expect(res.status).toBe(201);
-      // 8 回とも etag の衝突で負けた時と同じ（put が null を返し続ける）
+      // log の書き込みそのものが失敗した時と同じ（put が null を返す）
       expect(log).toHaveBeenCalledWith(
         "hash_record_failed",
         "a",
@@ -2820,6 +2818,85 @@ describe("重複の束", () => {
       "dupN/2.png",
       "dupN/3.png",
     ]);
+  });
+
+  it("走査の記録は小さな log へ書き、base は最後の掃除で 1 回だけ畳む", async () => {
+    const prefix = "dupio-lib/";
+    const ioBucket = new Proxy(env.LIB_B, {
+      get(target, prop) {
+        if (prop === "list") {
+          return async (o: R2ListOptions = {}) => {
+            const p = o.prefix ?? "";
+            const effective = p.startsWith(prefix)
+              ? p
+              : prefix.startsWith(p)
+                ? prefix
+                : `${prefix}\0`;
+            const page = await target.list({ ...o, prefix: effective });
+            return {
+              ...page,
+              objects: page.objects.filter((x) => x.key.startsWith(prefix)),
+              delimitedPrefixes: page.delimitedPrefixes.filter((x) => x.startsWith(prefix)),
+            };
+          };
+        }
+        const v = Reflect.get(target, prop) as unknown;
+        return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+      },
+    });
+    const body = bytesOf(90, 33);
+    const keys = (round: number) => [1, 2, 3].map((n) => `${prefix}${round}-${n}.png`);
+    for (const k of keys(1)) {
+      await ioBucket.put(k, body, { httpMetadata: { contentType: "image/png" } });
+    }
+    const one = cachedEnv({
+      DUP_SCAN_OBJECTS: "1",
+      LIBRARIES: JSON.stringify([{ id: "io", binding: "LIB_IO", title: "io" }]),
+      LIB_IO: ioBucket,
+    });
+    const scan = async () => {
+      const res = await jsonPost("/v1/io/duplicates/scan", {}, one);
+      expect(res.status).toBe(200);
+      return (await res.json()) as { hashed: number; pending: number };
+    };
+    const real = env.META.put.bind(env.META);
+    const writes: string[] = [];
+    const putSpy = vi.spyOn(env.META, "put").mockImplementation(((
+      k: string,
+      ...rest: unknown[]
+    ) => {
+      writes.push(k);
+      return (real as (...a: unknown[]) => unknown)(k, ...rest);
+    }) as typeof env.META.put);
+    try {
+      expect(await scan()).toMatchObject({ hashed: 1, pending: 2 });
+      expect(await scan()).toMatchObject({ hashed: 1, pending: 1 });
+      expect(await scan()).toMatchObject({ hashed: 1, pending: 0 });
+      expect(writes.filter((k) => k.startsWith(".system/hashes-io/log/"))).toHaveLength(3);
+      expect(writes.filter((k) => k === ".system/hashes-io.json")).toHaveLength(1);
+      writes.length = 0;
+
+      // 畳み済みの base がある状態で log だけ増えた時は、2 回目の走査で base を
+      // 無条件に読み直さず、etag の条件付き GET だけに留まる
+      for (const k of keys(2)) {
+        await env.LIB_B.put(k, body, { httpMetadata: { contentType: "image/png" } });
+      }
+      await rebuildCatalog(one, "io", ioBucket);
+      expect(await scan()).toMatchObject({ hashed: 1, pending: 2 });
+      const getSpy = vi.spyOn(env.META, "get");
+      expect(await scan()).toMatchObject({ hashed: 1, pending: 1 });
+      const baseGets = getSpy.mock.calls.filter(([key]) => key === ".system/hashes-io.json");
+      getSpy.mockRestore();
+      expect(baseGets.length).toBeGreaterThan(0);
+      for (const [, options] of baseGets) {
+        expect(options).toHaveProperty("onlyIf");
+      }
+      expect(await scan()).toMatchObject({ hashed: 1, pending: 0 });
+      expect(writes.filter((k) => k.startsWith(".system/hashes-io/log/"))).toHaveLength(3);
+      expect(writes.filter((k) => k === ".system/hashes-io.json")).toHaveLength(1);
+    } finally {
+      putSpy.mockRestore();
+    }
   });
 
   it("読み取り専用のライブラリでも束は見られ、知らないライブラリは 404", async () => {

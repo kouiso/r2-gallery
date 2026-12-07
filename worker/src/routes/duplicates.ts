@@ -8,7 +8,7 @@ import {
   ensureHashes,
   hashBudget,
   isSha256Hex,
-  loadHashes,
+  loadHashesCached,
   mutateHashes,
   needsHash,
   recordHashBestEffort,
@@ -39,23 +39,18 @@ export async function handleDuplicateScan(env: Env, lib: string, ctx: Ctx): Prom
   const r = await ensureHashes(env, lib, bucket, candidates, hashBudget(env));
   if (r.pending === 0) {
     // 走査が終わった所で、もう無い物・入れ替わった物の記録を落とす（ファイルを太らせない）。
-    // 今の呼び出しで読んだ・書いた記録を土台にし、数 MB の記録をもう一度読まない
+    // 落とす書き込みの時に、走査で足した小さな log も base へ畳む
     try {
-      await mutateHashes(
-        env,
-        lib,
-        (d) => {
-          let dropped = false;
-          for (const [key, rec] of Object.entries(d.items)) {
-            const row = catalog.rows.get(key);
-            if (row && row[3] === rec.etag) continue;
-            delete d.items[key];
-            dropped = true;
-          }
-          return dropped;
-        },
-        r.entry,
-      );
+      await mutateHashes(env, lib, (d) => {
+        let dropped = false;
+        for (const [key, rec] of Object.entries(d.items)) {
+          const row = catalog.rows.get(key);
+          if (row && row[3] === rec.etag) continue;
+          delete d.items[key];
+          dropped = true;
+        }
+        return dropped;
+      });
     } catch (e) {
       console.error("hash_prune_failed", lib, e);
     }
@@ -76,7 +71,7 @@ export async function handleDuplicates(
   const { bucket } = readable(env, lib);
   const [catalog, hashes] = await Promise.all([
     loadCatalog(env, lib, bucket, { ctx }),
-    loadHashes(env, lib),
+    loadHashesCached(env, lib).then((h) => h.data),
   ]);
   const state = duplicateState(catalog, hashes, hashBudget(env).maxObjectBytes);
   const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") ?? "50") || 50));
@@ -178,7 +173,7 @@ export async function sameContent(
 ): Promise<boolean> {
   if (a.size !== b.size) return false;
   if (a.size > hashBudget(env).maxObjectBytes) return false;
-  const hashes = await loadHashes(env, lib);
+  const hashes = (await loadHashesCached(env, lib)).data;
   const shaOf = async (o: R2Object): Promise<string | null> => {
     const have = validHash(hashes, rowOf(o));
     if (have) return have;
@@ -271,6 +266,6 @@ export async function trashDuplicate(
   }
   // 消すと決まってから索引から外す（途中で戻した時に、戻した物を外したままにしない）
   await journalBestEffort(env, lib, { del: [key] });
-  await dropHashBestEffort(env, lib, key);
+  await dropHashBestEffort(env, lib, key, target);
   return json({ ok: true, trashKey });
 }

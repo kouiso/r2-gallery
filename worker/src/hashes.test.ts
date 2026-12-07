@@ -58,7 +58,11 @@ describe("ハッシュ記録の畳み込み", () => {
     const started: string[] = [];
     let active = 0;
     let maxActive = 0;
-    const rows = ["slow", ...Array.from({ length: 15 }, (_, i) => `fast-${i}`), "tail"];
+    const rows = [
+      "slow",
+      ...Array.from({ length: HASH_READ_PARALLEL - 1 }, (_, i) => `fast-${i}`),
+      "tail",
+    ];
 
     const running = runReadPool(rows, HASH_READ_PARALLEL, async (row) => {
       started.push(row);
@@ -72,8 +76,8 @@ describe("ハッシュ記録の畳み込み", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
 
-    // 16 本まで同時に読み始め、最初の遅い物を残したまま 17 件目へ進むこと。
-    // 4 件ずつの束なら 17 件目は 1 件目の終わりまで始まらない
+    // 同時に読める本数まで読み始め、最初の遅い物を残したまま次の 1 件目へ進むこと。
+    // 4 件ずつの束なら最後の 1 件は最初の遅い物の終わりまで始まらない
     expect(maxActive).toBe(HASH_READ_PARALLEL);
     expect(started).toContain("tail");
     expect(active).toBe(1);

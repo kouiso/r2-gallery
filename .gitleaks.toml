@@ -15,4 +15,7 @@ regexes = [
     '''test-access-token''',
     # e2e-181 検証 lane のダミートークン（dart-define 焼き込み・本物の鍵ではない）
     '''live-token''',
+    # flutter_secure_storage 11.2.0 が公開している wrapped-key の SharedPreferences 名。
+    # 値ではなく公開ライブラリのキー名なので、この文字列そのものだけを外す。
+    '''^AESVGhpcyBpcyB0aGUga2V5IGZvciBhIHNlY3VyZSBzdG9yYWdlIEFFUyBLZXkK$''',
 ]

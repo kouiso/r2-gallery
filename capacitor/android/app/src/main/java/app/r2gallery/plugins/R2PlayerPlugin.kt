@@ -31,12 +31,23 @@ class R2PlayerPlugin : Plugin() {
   @PluginMethod
   fun stop(call: PluginCall) {
     activity.runOnUiThread {
-      player?.release()
-      player = null
-      playerView?.let { (it.parent as? ViewGroup)?.removeView(it) }
-      playerView = null
-      bridge.webView.setBackgroundColor(Color.WHITE)
+      releasePlayer(resetWebViewBackground = true)
       call.resolve()
+    }
+  }
+
+  override fun handleOnDestroy() {
+    releasePlayer(resetWebViewBackground = false)
+    super.handleOnDestroy()
+  }
+
+  private fun releasePlayer(resetWebViewBackground: Boolean) {
+    player?.release()
+    player = null
+    playerView?.let { (it.parent as? ViewGroup)?.removeView(it) }
+    playerView = null
+    if (resetWebViewBackground) {
+      bridge.webView.setBackgroundColor(Color.WHITE)
     }
   }
 

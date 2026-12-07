@@ -26,6 +26,7 @@ interface HashesIo {
   logGetBytes: number;
   logPuts: number;
   logPutBytes: number;
+  logLists: number;
 }
 
 const hashesPath = (lib: string) => `.system/hashes-${lib}.json`;
@@ -39,6 +40,7 @@ const zeroIo = (): HashesIo => ({
   logGetBytes: 0,
   logPuts: 0,
   logPutBytes: 0,
+  logLists: 0,
 });
 
 interface IoHooks {
@@ -96,6 +98,12 @@ function countedMeta(lib: string, io: HashesIo, hooks: IoHooks = {}): R2Bucket {
             if (got && "body" in got && got.body) io.logGetBytes += got.size;
           }
           return got;
+        };
+      }
+      if (prop === "list") {
+        return async (o: R2ListOptions = {}) => {
+          if ((o.prefix ?? "").startsWith(hashLogPrefix(lib))) io.logLists++;
+          return target.list(o);
         };
       }
       if (prop === "put") {
@@ -235,6 +243,7 @@ async function scanUntilDone(id: string, extra: Partial<Env> = {}) {
       logGetBytes: io.logGetBytes - before.logGetBytes,
       logPuts: io.logPuts - before.logPuts,
       logPutBytes: io.logPutBytes - before.logPutBytes,
+      logLists: io.logLists - before.logLists,
     });
     if (r.pending === 0) break;
   }

@@ -652,7 +652,7 @@ describe("同じ中身の写しは代表だけを照合する", () => {
   const lib = "sx";
   const e = libEnv(lib);
 
-  it("サムネのある写しだけを残りの仕事へ出す", async () => {
+  it("サムネのある写しだけを残りの仕事へ出し、署名を写しへも残す", async () => {
     const bytes = pngBytes(120, 80, 77, 80);
     // 置き場が違う写しでも、代表のいる置き場だけに仕事が残る
     const noThumb = keysInShard("sx/no-thumb-", 1, 0)[0]!;
@@ -683,8 +683,12 @@ describe("同じ中身の写しは代表だけを照合する", () => {
     expect(item?.[1]).toBe(sig);
     expect(item?.[3]).toBe(120);
     expect(item?.[4]).toBe(80);
-    expect((await shardItems(lib, noThumb))[noThumb]).toBeUndefined();
-    expect(await status(e, lib)).toMatchObject({ signed: 1, pending: 0 });
+    // 代表を消しても残りの写しで「ほぼ同じ」を判定できるよう、署名は写しへも転記する
+    const copied = (await shardItems(lib, noThumb))[noThumb];
+    expect(copied?.[1]).toBe(sig);
+    expect(copied?.[3]).toBe(120);
+    expect(copied?.[4]).toBe(80);
+    expect(await status(e, lib)).toMatchObject({ signed: 2, pending: 0 });
 
     // 署名は代表だけでも、同じ中身の束には写しの両方が残る
     const page = await allGroups(e, lib, "dup");
@@ -693,7 +697,7 @@ describe("同じ中身の写しは代表だけを照合する", () => {
     expect(group.items.map((item) => item.key).sort()).toEqual([noThumb, withThumb].sort());
     expect(group.items.filter((item) => item.match === "keeper")).toHaveLength(1);
     expect(group.items.filter((item) => item.match === "identical")).toHaveLength(1);
-    expect(page.summary.coverage).toMatchObject({ images: 2, signed: 1, pending: 0 });
+    expect(page.summary.coverage).toMatchObject({ images: 2, signed: 2, pending: 0 });
   });
 });
 

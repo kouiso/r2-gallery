@@ -375,7 +375,10 @@ export async function handleSimilarSignatures(
   // 1 件でも壊れていれば何も置かない（半端に置くと、送った側がどれが入ったか分からない）
   const uploads = raw.map((v) => parseUpload(v, seen));
 
-  const catalog = await loadCatalog(env, lib, bucket, { ctx });
+  const [catalog, hashes] = await Promise.all([
+    loadCatalog(env, lib, bucket, { ctx }),
+    loadHashesCached(env, lib),
+  ]);
   let stale = 0;
   const fresh = uploads.filter((u) => {
     const row = catalog.rows.get(u.key);
@@ -407,7 +410,16 @@ export async function handleSimilarSignatures(
       dims.set(u.key, probeDims(new Uint8Array(await obj.arrayBuffer())));
     },
   );
-  const byShard = new Map<number, [string, ShardItem][]>();
+  // 3 つ目が true の物は同じ中身の写しへの転記なので、既に有効な署名がある所は潰さない。
+  // 返す stored は送られた件数だけにし、転記の件数は足さない
+  type ShardWrite = [key: string, item: ShardItem, onlyIfMissing?: boolean];
+  const byShard = new Map<number, ShardWrite[]>();
+  const add = (key: string, item: ShardItem, onlyIfMissing = false) => {
+    const n = shardOf(key);
+    const list = byShard.get(n);
+    if (list) list.push([key, item, onlyIfMissing]);
+    else byShard.set(n, [[key, item, onlyIfMissing]]);
+  };
   for (const u of fresh) {
     if (staleKeys.has(u.key)) {
       stale++;
@@ -415,10 +427,15 @@ export async function handleSimilarSignatures(
     }
     const d = dims.get(u.key) ?? { w: 0, h: 0 };
     const item: ShardItem = u.sig ? [u.etag, u.sig, u.src!, d.w, d.h] : [u.etag, null, u.fail!];
-    const n = shardOf(u.key);
-    const list = byShard.get(n);
-    if (list) list.push([u.key, item]);
-    else byShard.set(n, [[u.key, item]]);
+    add(u.key, item);
+    if (!u.sig) continue;
+    const row = catalog.rows.get(u.key)!;
+    // 同じ中身の写しにも署名を置く。代表をゴミ箱へ送っても、残った写しの署名で
+    // 「ほぼ同じ」の判定を続けられるようにする
+    for (const replica of exactRows(row, catalog, hashes.data)) {
+      if (replica[0] === u.key || !IMAGE_EXT.test(replica[0])) continue;
+      add(replica[0], [replica[3], u.sig, u.src!, d.w, d.h], true);
+    }
   }
 
   let stored = 0;
@@ -437,13 +454,22 @@ export async function handleSimilarSignatures(
       (items) => {
         s = 0;
         f = 0;
-        for (const [key, item] of list) {
+        for (const [key, item, onlyIfMissing] of list) {
           const have = items[key];
           // 同じ中身に有効な署名があるなら、別の端末の「読めなかった」で潰さない
-          if (item[1] === null && have && have[0] === item[0] && have[1] !== null) continue;
+          if (
+            have &&
+            have[0] === item[0] &&
+            have[1] !== null &&
+            (item[1] === null || onlyIfMissing)
+          ) {
+            continue;
+          }
           items[key] = item;
-          if (item[1] === null) f++;
-          else s++;
+          if (!onlyIfMissing) {
+            if (item[1] === null) f++;
+            else s++;
+          }
         }
       },
       catalog,

@@ -8,6 +8,8 @@ import {
   mutateHashes,
   recordHashBestEffort,
   resetHashesMemory,
+  runReadPool,
+  HASH_READ_PARALLEL,
   type HashesFile,
 } from "./lib/hashes";
 
@@ -46,6 +48,38 @@ describe("ハッシュ記録の畳み込み", () => {
     const base = (await (await env.META.get(hashesPath(lib)))!.json()) as HashesFile;
     expect(base.items[key]).toBeUndefined();
     expect((await env.META.list({ prefix: hashLogPrefix(lib) })).objects).toHaveLength(0);
+  });
+
+  it("読み込みは遅い物の束を待たず、空いた worker から次へ進む", async () => {
+    let releaseSlow!: () => void;
+    const slow = new Promise<void>((resolve) => {
+      releaseSlow = resolve;
+    });
+    const started: string[] = [];
+    let active = 0;
+    let maxActive = 0;
+    const rows = ["slow", ...Array.from({ length: 15 }, (_, i) => `fast-${i}`), "tail"];
+
+    const running = runReadPool(rows, HASH_READ_PARALLEL, async (row) => {
+      started.push(row);
+      active++;
+      maxActive = Math.max(maxActive, active);
+      if (row === "slow") await slow;
+      else await Promise.resolve();
+      active--;
+    });
+    for (let i = 0; i < 20 && !started.includes("tail"); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    // 16 本まで同時に読み始め、最初の遅い物を残したまま 17 件目へ進むこと。
+    // 4 件ずつの束なら 17 件目は 1 件目の終わりまで始まらない
+    expect(maxActive).toBe(HASH_READ_PARALLEL);
+    expect(started).toContain("tail");
+    expect(active).toBe(1);
+    releaseSlow();
+    await running;
+    expect(active).toBe(0);
   });
 
   it("同名で入れ替わった記録は、ゴミ箱へ送った物の分だけ消す", async () => {

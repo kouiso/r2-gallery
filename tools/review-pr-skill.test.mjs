@@ -72,6 +72,57 @@ describe('review-pr skill の投稿契約', () => {
     expect(body).toContain('削除は Phase 5 で head が動いて行が消えた時だけ')
   })
 
+  it('画面未確認で落とすのは APPROVE だけで、REQUEST_CHANGES は弱めない', () => {
+    const gate = section('#### Phase 3e', '**UI unseen = Approve しない。**')
+    expect(gate).toContain('落とすのは表が `APPROVE` を選んだ時だけ')
+    expect(gate).toContain('`COMMENT` に弱めない')
+  })
+
+  it('前回の未対応の指摘は再投稿しなくても重さ別の件数に入れる', () => {
+    const phase3c = section('#### Phase 3c', '| Existing posted comment matches current finding')
+    const row = body.split('\n').find((entry) => entry.startsWith('| Existing posted comment matches current finding'))
+    expect(phase3c).toContain('例外は Phase 5 だけ')
+    expect(row).toContain('件数には元の重さのまま数え')
+    expect(section('#### Phase 3e', '| Condition')).toContain('元の重さのまま足した数')
+  })
+
+  it('複数行の指摘は start_line と start_side も送る', () => {
+    const line = body.split('\n').find((entry) => entry.startsWith('- New threads:'))
+    expect(line).toContain('`start_line` と `start_side`')
+    expect(line).toContain('side')
+  })
+
+  it('投稿しない指摘はコードブロックにも body にも入れない', () => {
+    const buildV = section('###### Step build-v', '##### 4a-post')
+    expect(buildV).toContain('コードブロックにも `body` にも入れない')
+    expect(body).toContain('It is not part of the review `body` that gets posted.')
+  })
+
+  it('head drift で落とすのは該当の指摘だけで、全体を止めない', () => {
+    expect(body).toContain('Drop only the findings whose file the new diff no longer')
+    expect(body).toContain('Do not stop the whole review for one dropped finding')
+  })
+
+  it('4b は head を確かめてから報告を返し、ボットスレッドへの返信も出す', () => {
+    const approve = section('#### Phase 4b', '### Phase 4c')
+    expect(approve.indexOf('4a の Step 0')).toBeLessThan(approve.indexOf('Step build-v のレビュー本文を作り'))
+    expect(approve).toContain('既存のボットスレッドへの返信')
+    expect(approve).toContain('/comments/<COMMENT_ID>/replies')
+  })
+
+  it('貼り直す前に新しい head で指摘を見直す', () => {
+    const phase5 = section('### Phase 5', '---')
+    expect(phase5).toContain('re-evaluate each finding against the new head')
+    expect(phase5).toContain('新しい head で指摘を見直して')
+    expect(body).toContain('まだ当てはまる物だけを貼り直す')
+  })
+
+  it('再レビュー監査の起動は、実際に投稿する名義で見る', () => {
+    const audit = section('#### 2e', '### Phase 3:')
+    expect(audit).toContain('authored by the posting account')
+    expect(audit).toContain('gh api user --jq .login')
+  })
+
   it('.claude 側の SKILL.md は正本と同じ', () => {
     expect(claudeBody).toBe(body)
   })

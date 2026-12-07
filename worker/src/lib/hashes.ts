@@ -444,12 +444,14 @@ export interface HashBudget {
 }
 
 export function hashBudget(env: Env): HashBudget {
+  // 96 MiB では本番の大きい物が残る帯で error 1102 になり、32 MiB では通った。
+  // 1 回を小さくしても合計の読む量は変わらないので、確実に終わる幅を既定にする
   const num = (raw: string | undefined, fallback: number) => {
     const n = Number(raw);
     return raw !== undefined && raw !== "" && Number.isFinite(n) && n > 0 ? n : fallback;
   };
   return {
-    bytes: num(env.DUP_SCAN_BYTES, 96 * 1024 * 1024),
+    bytes: num(env.DUP_SCAN_BYTES, 32 * 1024 * 1024),
     maxObjectBytes: num(env.DUP_MAX_OBJECT_BYTES, 1024 * 1024 * 1024),
     objects: Math.min(400, num(env.DUP_SCAN_OBJECTS, 200)),
   };

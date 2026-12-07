@@ -2899,6 +2899,82 @@ describe("重複の束", () => {
     }
   });
 
+  it("走査は古い索引の全件作り直しを起こさない", async () => {
+    const body = bytesOf(91, 44);
+    for (const k of ["dupS/1.png", "dupS/2.png"]) {
+      expect((await putVia(k, body)).status).toBe(201);
+    }
+    const still = cachedEnv({ CATALOG_MAX_AGE_SECONDS: "1" });
+    await rebuildCatalog(still, "a", env.LIB_A);
+    const snapshot = await env.META.get(".system/catalog/a.json");
+    expect(snapshot).not.toBeNull();
+    const file = await snapshot!.json<{ version: 1; startedAt: number; items: unknown[] }>();
+    file.startedAt = Date.now() - 60_000;
+    await env.META.put(".system/catalog/a.json", JSON.stringify(file), {
+      httpMetadata: { contentType: "application/json" },
+    });
+    resetCatalogMemory();
+
+    const putSpy = vi.spyOn(env.META, "put");
+    try {
+      const res = await jsonPost("/v1/a/duplicates/scan", {}, still);
+      expect(res.status).toBe(200);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const rebuildWrites = putSpy.mock.calls
+        .map(([key]) => key)
+        .filter((key) => key === ".system/catalog/a.json" || key === ".system/catalog/a.lease");
+      expect(rebuildWrites).toEqual([]);
+    } finally {
+      putSpy.mockRestore();
+    }
+  });
+
+  it("追記が上限を超えた索引では走査せず、記録済みのハッシュも消さない", async () => {
+    const body = bytesOf(92, 44);
+    for (const k of ["dupB/1.png", "dupB/2.png"]) {
+      expect((await putVia(k, body)).status).toBe(201);
+    }
+    expect((await scanAll()).pending).toBe(0);
+    expect((await hashesFile()).items["dupB/1.png"]).toBeDefined();
+    expect((await hashesFile()).items["dupB/2.png"]).toBeDefined();
+
+    // 一括アップロード相当の追記（上限 600 超）を直接 META に書く
+    for (let i = 0; i < 650; i++) {
+      await env.META.put(
+        `.system/catalog/a/j/${String(Date.now() - 20_000 + i).padStart(15, "0")}-scan${String(i).padStart(4, "0")}.json`,
+        JSON.stringify({ put: [[`backlog-scan/new-${i}.png`, 4, Date.now(), `etag${i}`]] }),
+      );
+    }
+    // 追記が索引より新しい状態にする。実際の一括アップロードでは索引が古いまま追記だけ増える
+    const snap = await env.META.get(".system/catalog/a.json");
+    expect(snap).not.toBeNull();
+    const file = await snap!.json<{ version: 1; startedAt: number; items: unknown[] }>();
+    file.startedAt = Date.now() - 60_000;
+    await env.META.put(".system/catalog/a.json", JSON.stringify(file), {
+      httpMetadata: { contentType: "application/json" },
+    });
+    // 前の試験が残した作り直し予約に依存しない。本番でも予約が無ければ今回の409で畳み直す
+    await env.META.delete(".system/catalog/a.lease");
+    resetCatalogMemory();
+    try {
+      const res = await jsonPost("/v1/a/duplicates/scan", {}, cachedEnv());
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { error?: string }).error).toBe("catalog_backlog");
+      expect((await hashesFile()).items["dupB/1.png"]).toBeDefined();
+      expect((await hashesFile()).items["dupB/2.png"]).toBeDefined();
+      // 走査は止めるが畳み直しは裏へ回す。ExecutionContext の完了を待つ direct では、
+      // この時点で今回の追記が索引へ畳まれている
+      const compacted = await env.META.list({ prefix: ".system/catalog/a/j/" });
+      expect(compacted.objects.filter((o) => o.key.includes("-scan"))).toHaveLength(0);
+    } finally {
+      const leftover = await env.META.list({ prefix: ".system/catalog/a/j/" });
+      await env.META.delete(
+        leftover.objects.filter((o) => o.key.includes("-scan")).map((o) => o.key),
+      );
+      resetCatalogMemory();
+    }
+  });
+
   it("読み取り専用のライブラリでも束は見られ、知らないライブラリは 404", async () => {
     expect((await direct("/v1/b/duplicates", {}, cachedEnv())).status).toBe(200);
     expect((await direct("/v1/nope/duplicates", {}, cachedEnv())).status).toBe(404);

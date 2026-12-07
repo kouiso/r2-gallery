@@ -203,7 +203,7 @@ app.get("/v1/:lib/duplicates", (c) => {
   return handleDuplicates(c.env, url.origin, c.req.param("lib"), url, ctxOf(c));
 });
 app.post("/v1/:lib/duplicates/scan", (c) =>
-  handleDuplicateScan(c.env, c.req.param("lib"), ctxOf(c)),
+  handleDuplicateScan(c.env, c.req.param("lib"), c.executionCtx),
 );
 app.post("/v1/:lib/objects/check", (c) =>
   handleObjectsCheck(c.req.raw, c.env, new URL(c.req.url).origin, c.req.param("lib"), ctxOf(c)),

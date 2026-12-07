@@ -385,11 +385,24 @@ export interface EnsureResult {
   /** key → sha256（有効な記録がある物・今計算した物） */
   known: Map<string, string>;
   hashed: number;
-  /** 予算切れで計算できなかった数 */
+  /** 記録が残らず次の呼び出しでも計算が要る数（予算で残した物と、書き込めなかった物） */
   pending: number;
   /** 大きすぎて計算しない数 */
   skipped: number;
 }
+
+/**
+ * 計算した記録をここまで溜めたら書く。小さい写真ばかりの回に 40 件ごとの小さな log を
+ * いくつも作ると、読む時の外部呼び出しが増える。量で区切れば、終わりの 1 個にまとまり、
+ * 大きい動画の回は 1 本ごとに残る
+ */
+const FLUSH_BYTES = 32 * 1024 * 1024;
+/**
+ * 量に届かなくても、前に書いてからこれだけ経ったら書く。小さい物でも読むのが遅い回に途中で
+ * 切られると、終わりの 1 個だけでは 1 回ぶんの計算が全部残らないため。アプリの受け取りの
+ * 待ち時間（5 分）よりずっと短くする
+ */
+const FLUSH_MS = 10_000;
 
 /**
  * 渡された物のうち、有効な記録が無い物を計算して記録する。小さい物から進める
@@ -422,32 +435,42 @@ export async function ensureHashes(
     bytes += row[1];
   }
   let hashed = 0;
-  // 同時に開ける接続に上限があるので 4 本ずつ読み、区切りごとに記録する。最後にまとめて
-  // 書くと、途中で落ちた時に 1 件も残らず、次の呼び出しも同じ所で落ち続ける
-  for (let i = 0; i < picked.length; i += 40) {
-    const fresh = new Map<string, HashRecord>();
-    const chunk = picked.slice(i, i + 40);
-    for (let j = 0; j < chunk.length; j += 4) {
-      await Promise.all(
-        chunk.slice(j, j + 4).map(async (row) => {
-          const got = await sha256OfObject(bucket, row[0]);
-          // 一覧の後に消えた・入れ替わった物は記録しない（次の一覧で改めて見る）
-          if (!got || got.etag !== row[3]) return;
-          fresh.set(row[0], { size: got.size, etag: got.etag, sha256: got.sha256 });
-          known.set(row[0], got.sha256);
-        }),
-      );
-    }
-    if (!fresh.size) continue;
-    hashed += fresh.size;
+  let unsaved = 0;
+  let fresh = new Map<string, HashRecord>();
+  let freshBytes = 0;
+  let flushedAt = Date.now();
+  const flush = async () => {
+    flushedAt = Date.now();
+    if (!fresh.size) return;
+    const batch = fresh;
+    fresh = new Map();
+    freshBytes = 0;
     try {
-      await appendHashes(env, lib, Object.fromEntries(fresh));
+      await appendHashes(env, lib, Object.fromEntries(batch));
+      hashed += batch.size;
     } catch (e) {
       // 記録できなくても今回の答えは出せる。次回また計算するだけ
+      unsaved += batch.size;
       console.error("hash_record_failed", lib, e);
     }
+  };
+  // 同時に開ける接続に上限があるので 4 本ずつ読み、溜まった量か経った時間ごとに記録する。最後にまとめて
+  // 書くと、途中で落ちた時に 1 件も残らず、次の呼び出しも同じ所で落ち続ける
+  for (let j = 0; j < picked.length; j += 4) {
+    await Promise.all(
+      picked.slice(j, j + 4).map(async (row) => {
+        const got = await sha256OfObject(bucket, row[0]);
+        // 一覧の後に消えた・入れ替わった物は記録しない（次の一覧で改めて見る）
+        if (!got || got.etag !== row[3]) return;
+        fresh.set(row[0], { size: got.size, etag: got.etag, sha256: got.sha256 });
+        freshBytes += got.size;
+        known.set(row[0], got.sha256);
+      }),
+    );
+    if (freshBytes >= FLUSH_BYTES || Date.now() - flushedAt >= FLUSH_MS) await flush();
   }
-  return { known, hashed, pending: todo.length - picked.length, skipped };
+  await flush();
+  return { known, hashed, pending: todo.length - picked.length + unsaved, skipped };
 }
 
 export interface DuplicateGroup {

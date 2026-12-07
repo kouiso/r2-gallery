@@ -38,7 +38,8 @@ export async function handleDuplicateScan(env: Env, lib: string, ctx: Ctx): Prom
   const candidates = [...catalog.bySize().values()].flatMap(needsHash);
   const r = await ensureHashes(env, lib, bucket, candidates, hashBudget(env));
   if (r.pending === 0) {
-    // 走査が終わった所で、もう無い物・入れ替わった物の記録を落とす（ファイルを太らせない）
+    // 走査が終わった所で、もう無い物・入れ替わった物の記録を落とす（ファイルを太らせない）。
+    // 落とす書き込みの時に、走査で足した小さな log も base へ畳む
     try {
       await mutateHashes(env, lib, (d) => {
         let dropped = false;

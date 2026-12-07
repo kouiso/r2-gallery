@@ -1210,8 +1210,19 @@ class GalleryState extends ChangeNotifier {
 
   // loadMore の重複除けを毎回全件から組み直さないため、一覧の行を覚え続ける（#25 作業2）
   final Set<String> _ids = {};
-  // backfillThumbs は前に調べた所より後ろだけを調べる。items の代入で 0 に戻る
+  // backfillThumbs は前に調べた所より後ろだけを調べる。一覧の置き換えで 0 に戻る
   int _backfillScanned = 0;
+
+  /// 続きページを末尾へ足す。items の setter は置き換え用で、_ids の全件の組み直しと
+  /// 補完の走査位置の初期化をするので、継ぎ足しに使うとページ到着ごとの全件走査へ戻る。
+  void _appendItems(Iterable<MediaItem> rows) {
+    final added = [
+      for (final it in rows)
+        if (_ids.add('${it.lib}:${it.key}')) it,
+    ];
+    if (added.isEmpty) return;
+    _items = [..._items, ...added];
+  }
   List<String> folders = [];
   String? cursor;
   bool loading = false;
@@ -1658,12 +1669,7 @@ class GalleryState extends ChangeNotifier {
         return;
       }
       // 重複除けは一覧が持ち続ける集合で行う。全件から組み直すと届くたびに重くなる（#25 作業2）
-      items = [
-        ...items,
-        ..._withoutTrashing(page.items)
-            .where(kind.matches)
-            .where((it) => _ids.add('${it.lib}:${it.key}')),
-      ];
+      _appendItems(_withoutTrashing(page.items).where(kind.matches));
       if (!recursive) folders = page.folders;
       // 送った cursor をそのまま返す応答（進まない Worker）は続きの終わりとする
       cursor = page.cursor == sent ? null : page.cursor;

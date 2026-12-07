@@ -9,6 +9,7 @@ import {
   recordHashBestEffort,
   resetHashesMemory,
   runReadPool,
+  hashBudget,
   HASH_READ_PARALLEL,
   type HashesFile,
 } from "./lib/hashes";
@@ -17,6 +18,10 @@ const hashesPath = (lib: string) => `.system/hashes-${lib}.json`;
 const hashLogPrefix = (lib: string) => `.system/hashes-${lib}/log/`;
 
 describe("ハッシュ記録の畳み込み", () => {
+  it("走査の既定は本番で通る 32 MiB にする", () => {
+    expect(hashBudget(env as Env).bytes).toBe(32 * 1024 * 1024);
+  });
+
   it("log の片付けが残っても、消した記録を次の書き込みへ復活させない", async () => {
     const lib = `hrace${crypto.randomUUID().slice(0, 8)}`;
     const key = `${lib}/gone.jpg`;

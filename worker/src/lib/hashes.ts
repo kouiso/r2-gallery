@@ -478,9 +478,9 @@ const FLUSH_BYTES = 32 * 1024 * 1024;
  */
 const FLUSH_MS = 10_000;
 
-// 読み出しは待ち時間が大部分で、本体をメモリへ溜めずに流せる。4 件ずつの束だと遅い 1 件が
-// 終わるまで空いた回線を使えないので、空いた worker から次へ進む数だけに絞る
-export const HASH_READ_PARALLEL = 16;
+// 読み出しは待ち時間が大部分で、本体をメモリへ溜めずに流せる。16 本は本番の走査で
+// error 1102 になり、12 本まで速さが頭打ちだったので、余裕を残して 8 本にする
+export const HASH_READ_PARALLEL = 8;
 
 /** 決まった本数だけ平行して走らせ、早く終わった所から次の物を読む */
 export async function runReadPool<T>(

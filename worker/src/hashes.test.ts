@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Env } from "./index";
 import {
+  dropHashBestEffort,
   loadHashes,
   mutateHashes,
   recordHashBestEffort,
@@ -45,5 +46,27 @@ describe("ハッシュ記録の畳み込み", () => {
     const base = (await (await env.META.get(hashesPath(lib)))!.json()) as HashesFile;
     expect(base.items[key]).toBeUndefined();
     expect((await env.META.list({ prefix: hashLogPrefix(lib) })).objects).toHaveLength(0);
+  });
+
+  it("同名で入れ替わった記録は、ゴミ箱へ送った物の分だけ消す", async () => {
+    const lib = `hrace${crypto.randomUUID().slice(0, 8)}`;
+    const key = `${lib}/same.jpg`;
+    const oldRec = { size: 1, etag: "etag-old", sha256: "0".repeat(64) };
+    const newRec = { size: 2, etag: "etag-new", sha256: "1".repeat(64) };
+    const realEnv = env as Env;
+
+    resetHashesMemory();
+    await recordHashBestEffort(realEnv, lib, key, oldRec);
+    await recordHashBestEffort(realEnv, lib, key, newRec);
+
+    await dropHashBestEffort(realEnv, lib, key, oldRec);
+
+    resetHashesMemory();
+    expect((await loadHashes(realEnv, lib)).items[key]).toEqual(newRec);
+
+    await dropHashBestEffort(realEnv, lib, key, newRec);
+
+    resetHashesMemory();
+    expect((await loadHashes(realEnv, lib)).items[key]).toBeUndefined();
   });
 });

@@ -266,6 +266,6 @@ export async function trashDuplicate(
   }
   // 消すと決まってから索引から外す（途中で戻した時に、戻した物を外したままにしない）
   await journalBestEffort(env, lib, { del: [key] });
-  await dropHashBestEffort(env, lib, key);
+  await dropHashBestEffort(env, lib, key, target);
   return json({ ok: true, trashKey });
 }

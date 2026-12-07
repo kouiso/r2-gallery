@@ -24,7 +24,7 @@ export interface HashesFile {
 interface HashLogFile {
   version: 1;
   items: Record<string, HashRecord>;
-  deleted?: string[];
+  deleted?: Record<string, HashRecord>;
 }
 
 const hashesPath = (lib: string) => `${SYSTEM_PREFIX}hashes-${lib}.json`;
@@ -104,7 +104,16 @@ async function mergeHashLogs(
     );
     for (const log of bodies) {
       if (!log) throw new Error("hash_log_missing");
-      for (const key of log.deleted ?? []) delete base.items[key];
+      for (const [key, rec] of Object.entries(log.deleted ?? {})) {
+        const current = base.items[key];
+        if (
+          current?.size === rec.size &&
+          current.etag === rec.etag &&
+          current.sha256 === rec.sha256
+        ) {
+          delete base.items[key];
+        }
+      }
       Object.assign(base.items, log.items);
     }
   }
@@ -241,9 +250,7 @@ export async function mutateHashes(
   for (let attempt = 0; attempt < 8; attempt++) {
     const snapshot = await readHashStore(env, lib);
     const { data } = snapshot;
-    const before = new Map(
-      Object.entries(data.items).map(([key, rec]): [string, string] => [key, JSON.stringify(rec)]),
-    );
+    const before = new Map(Object.entries(data.items));
     const changed = mutate(data) !== false;
     // 変える物が無くても log を抱えている時は、この機会に base へ畳む。畳まないと
     // 読むたびに小さな log の一覧と中身を取り続ける
@@ -253,11 +260,13 @@ export async function mutateHashes(
     if (changed) {
       const upserts: Record<string, HashRecord> = {};
       for (const [key, rec] of Object.entries(data.items)) {
-        if (before.get(key) !== JSON.stringify(rec)) upserts[key] = rec;
+        if (JSON.stringify(before.get(key)) !== JSON.stringify(rec)) upserts[key] = rec;
       }
-      const deleted = [...before.keys()].filter((key) => !(key in data.items));
+      const deleted = Object.fromEntries(
+        [...before.entries()].filter(([key]) => !(key in data.items)),
+      );
       // 削除を base へ畳む書き込みと log の片付けは分かれている。片付け前に読まれた
-      // 追加 log だけで削除が無かったことにならないよう、変更そのものも log へ残す
+      // 追加 log だけで削除が無かったことにならないよう、消した記録の中身ごと log へ残す
       mutationLogKey = await appendHashLog(env, lib, upserts, deleted, snapshot.logEtags.keys());
     }
 
@@ -298,13 +307,13 @@ async function appendHashLog(
   env: Env,
   lib: string,
   items: Record<string, HashRecord>,
-  deleted: readonly string[] = [],
+  deleted: Record<string, HashRecord> = {},
   afterKeys: Iterable<string> = [],
 ): Promise<string | null> {
-  if (!Object.keys(items).length && !deleted.length) return null;
+  if (!Object.keys(items).length && !Object.keys(deleted).length) return null;
   const key = hashLogKey(lib, afterKeys);
   const body: HashLogFile = { version: 1, items };
-  if (deleted.length) body.deleted = [...deleted];
+  if (Object.keys(deleted).length) body.deleted = { ...deleted };
   const put = await env.META.put(key, JSON.stringify(body), {
     httpMetadata: { contentType: "application/json" },
   });
@@ -349,10 +358,16 @@ export async function recordHashBestEffort(
   }
 }
 
-export async function dropHashBestEffort(env: Env, lib: string, key: string): Promise<void> {
+export async function dropHashBestEffort(
+  env: Env,
+  lib: string,
+  key: string,
+  expected: Pick<R2Object, "size" | "etag">,
+): Promise<void> {
   try {
     await mutateHashes(env, lib, (d) => {
-      if (!(key in d.items)) return false;
+      const rec = d.items[key];
+      if (!rec || rec.size !== expected.size || rec.etag !== expected.etag) return false;
       delete d.items[key];
     });
   } catch (e) {
@@ -363,22 +378,24 @@ export async function dropHashBestEffort(env: Env, lib: string, key: string): Pr
 /**
  * まとめてゴミ箱へ送った物の記録を 1 回の書き込みで落とす。1 件ずつ落とすと、40 件で
  * 数 MB のファイルを 40 回読み書きすることになり、外部呼び出しの上限と CPU 時間を食う。
- * 落とす物が無ければ書かない。落とせたら true、変える物が無い・失敗した時は false
+ * 落とす物が無ければ書かない。同名で入れ替わった物を消さないよう、送った物の etag と
+ * 変わった記録は残す。落とせたら true、変える物が無い・失敗した時は false
  * （失敗は握りつぶす: 一覧に無い key の記録は使われず、走査を終えた時の掃除で消える）。
  */
 export async function dropHashesBestEffort(
   env: Env,
   lib: string,
-  keys: readonly string[],
+  keys: readonly (Pick<R2Object, "size" | "etag"> & { key: string })[],
 ): Promise<boolean> {
   if (!keys.length) return false;
   let dropped = false;
   try {
     await mutateHashes(env, lib, (d) => {
       dropped = false;
-      for (const key of keys) {
-        if (!(key in d.items)) continue;
-        delete d.items[key];
+      for (const expected of keys) {
+        const rec = d.items[expected.key];
+        if (!rec || rec.size !== expected.size || rec.etag !== expected.etag) continue;
+        delete d.items[expected.key];
         dropped = true;
       }
       return dropped;

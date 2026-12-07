@@ -147,11 +147,16 @@ Both files are derived data: deleting them only costs one rebuild.
 `META/.system/hashes-<library id>.json` is the compacted base of SHA-256 digests used to find
 byte-identical media. New digests are first appended as small JSON objects under
 `META/.system/hashes-<library id>/log/` in the same shape. A removal may add a small tombstone
-(`deleted: ["path/to/item.jpg"]`) so an uncompacted addition cannot bring the removed record back
-while log cleanup is still in flight:
+naming the exact record it removed (`deleted: { "path/to/item.jpg": { ... } }`), so an uncompacted
+addition cannot bring the removed record back while log cleanup is still in flight, and a digest
+recorded for a same-name replacement is not removed with the trashed object:
 
 ```json
-{ "version": 1, "items": { "path/to/item.jpg": { "size": 12345, "etag": "…", "sha256": "…" } } }
+{
+  "version": 1,
+  "items": { "path/to/item.jpg": { "size": 12345, "etag": "…", "sha256": "…" } },
+  "deleted": { "path/to/old.jpg": { "size": 12345, "etag": "…", "sha256": "…" } }
+}
 ```
 
 Only the Worker writes them — digests it computed itself, or that R2 verified on upload

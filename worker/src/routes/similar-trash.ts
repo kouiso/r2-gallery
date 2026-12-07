@@ -330,9 +330,14 @@ export async function handleSimilarTrash(
   // 8. 消すと決まってから索引とハッシュの記録から外す（途中で戻した物を外したままにしない）。
   //    戻せずにゴミ箱に残った物も、元の key には無いので外す。見た目の署名は消さない:
   //    ゴミ箱から戻せば etag が同じままなので、そのまま使える
-  const trashed = items.filter((i) => i.phase === "moved" || i.phase === "stuck").map((i) => i.key);
+  const trashed = items.flatMap((i) =>
+    (i.phase === "moved" || i.phase === "stuck") && i.target
+      ? [{ key: i.key, size: i.target.size, etag: i.target.etag }]
+      : [],
+  );
+  const trashedKeys = trashed.map((i) => i.key);
   const entry: JournalEntry = {
-    ...(trashed.length ? { del: trashed } : {}),
+    ...(trashedKeys.length ? { del: trashedKeys } : {}),
     ...(backRows.length ? { put: backRows } : {}),
   };
   if (entry.del || entry.put) await journalBestEffort(env, lib, entry, ctx);

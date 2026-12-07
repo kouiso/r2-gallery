@@ -32,9 +32,14 @@ const mediaOf = (env: Env, origin: string, lib: string, row: CatalogRow, thumb: 
  * POST /v1/:lib/duplicates/scan — サイズが同じ物のうち、まだ中身を計算していない物を
  * 1 回ぶんの予算だけ計算して記録する。pending が 0 になるまで繰り返し呼ぶ。
  */
-export async function handleDuplicateScan(env: Env, lib: string): Promise<Response> {
+export async function handleDuplicateScan(env: Env, lib: string, ctx: Ctx): Promise<Response> {
   const { bucket } = readable(env, lib);
-  const catalog = await loadCatalog(env, lib, bucket, { backgroundRebuild: false });
+  const catalog = await loadCatalog(env, lib, bucket, { backgroundRebuild: false, ctx });
+  if (!catalog.complete) {
+    // 追記の上限超えで一部が見えない索引で走ると、実在する物の記録まで掃除対象に見える。
+    // 畳み直しが済んでから呼び直させる
+    throw new HttpError(409, "catalog_backlog");
+  }
   const candidates = [...catalog.bySize().values()].flatMap(needsHash);
   const r = await ensureHashes(env, lib, bucket, candidates, hashBudget(env));
   if (r.pending === 0) {

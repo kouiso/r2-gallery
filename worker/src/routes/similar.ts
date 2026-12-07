@@ -2,7 +2,13 @@ import { loadCatalog, type Catalog, type CatalogRow } from "../lib/catalog";
 import { IMAGE_EXT } from "../lib/const";
 import type { Env } from "../lib/env";
 import { readable, similarLimits } from "../lib/env";
-import { duplicateState, hashBudget, validHash, type HashesFile } from "../lib/hashes";
+import {
+  duplicateState,
+  hashBudget,
+  validHash,
+  type DuplicateGroup,
+  type HashesFile,
+} from "../lib/hashes";
 import { assertUserKey, HttpError, json, readJson } from "../lib/http";
 import {
   compareSigs,
@@ -112,8 +118,36 @@ const emptyCoverage = (): Coverage => ({
   pendingBytesEstimate: 0,
 });
 
-function coverageOf(catalog: Catalog, shards: readonly Shard[]): Coverage {
-  return countCoverage(catalog, catalog.rows.values(), (key) => shards[shardOf(key)]!);
+/**
+ * SHA-256 が同じ画像のうち、署名を作る必要がない写しの key。束はどれか 1 件の署名を使うので、
+ * 同じバイト列を何回もダウンロードしない。サムネのある写しを代表にすると原本を取らずに済む
+ */
+function exactReplicaKeys(catalog: Catalog, groups: readonly DuplicateGroup[]): Set<string> {
+  const replicas = new Set<string>();
+  for (const group of groups) {
+    const images = group.rows.filter((row) => IMAGE_EXT.test(row[0]));
+    if (images.length < 2) continue;
+    const sorted = [...images].sort((a, b) => {
+      const thumb = Number(!catalog.hasThumb(a[0])) - Number(!catalog.hasThumb(b[0]));
+      return thumb || a[2] - b[2] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    });
+    for (const row of sorted.slice(1)) replicas.add(row[0]);
+  }
+  return replicas;
+}
+
+function coverageOf(
+  catalog: Catalog,
+  shards: readonly Shard[],
+  replicas: ReadonlySet<string> = new Set(),
+): Coverage {
+  return countCoverage(
+    catalog,
+    catalog.rows.values(),
+    (key) => shards[shardOf(key)]!,
+    emptyCoverage(),
+    replicas,
+  );
 }
 
 /** rows の分を c に足す。shardFor は行の置き場を返す */
@@ -122,6 +156,7 @@ function countCoverage(
   rows: Iterable<CatalogRow>,
   shardFor: (key: string) => Shard,
   c: Coverage = emptyCoverage(),
+  replicas: ReadonlySet<string> = new Set(),
 ): Coverage {
   for (const row of rows) {
     if (!IMAGE_EXT.test(row[0])) continue;
@@ -129,6 +164,9 @@ function countCoverage(
     const shard = shardFor(row[0]);
     const i = validIndex(shard, row);
     if (i < 0) {
+      // 同じ中身の写しは代表の 1 件だけを数える。残りは署名を作る仕事ではないので、
+      // アプリの「あと N 件」に足さない
+      if (replicas.has(row[0])) continue;
       c.pending++;
       if (catalog.hasThumb(row[0])) {
         c.pendingWithThumb++;
@@ -158,7 +196,12 @@ function imageCount(catalog: Catalog): number {
  * 上限を超えるライブラリの進み具合。32 の置き場を 1 つずつ読んで数え、写しには置かない
  * （全部を同時に持つと、断るはずの大きさで isolate のメモリを使い切る）
  */
-async function coverageStreamed(env: Env, lib: string, catalog: Catalog): Promise<Coverage> {
+async function coverageStreamed(
+  env: Env,
+  lib: string,
+  catalog: Catalog,
+  replicas: ReadonlySet<string>,
+): Promise<Coverage> {
   const byShard: CatalogRow[][] = Array.from({ length: SHARDS }, () => []);
   for (const row of catalog.rows.values()) {
     if (IMAGE_EXT.test(row[0])) byShard[shardOf(row[0])]!.push(row);
@@ -166,7 +209,7 @@ async function coverageStreamed(env: Env, lib: string, catalog: Catalog): Promis
   const c = emptyCoverage();
   for (let n = 0; n < SHARDS; n++) {
     const shard = await peekShard(env, lib, n);
-    countCoverage(catalog, byShard[n]!, () => shard, c);
+    countCoverage(catalog, byShard[n]!, () => shard, c, replicas);
   }
   return c;
 }
@@ -183,9 +226,14 @@ export async function handleSimilarStatus(env: Env, lib: string, ctx: Ctx): Prom
   // 従来の重複の画面へ替える（作り終えてから断ると、数 GB の通信と数十分が無駄になる）。
   // PC ツールは上限なしに手元で束ねるので、進み具合は数えて返す
   const tooMany = imageCount(catalog) > maxNodes;
+  const hashes = await loadHashesCached(env, lib);
+  const replicas = exactReplicaKeys(
+    catalog,
+    duplicateState(catalog, hashes.data, hashBudget(env).maxObjectBytes).groups,
+  );
   const coverage = tooMany
-    ? await coverageStreamed(env, lib, catalog)
-    : coverageOf(catalog, await withBuildTurn(lib, () => loadAllShards(env, lib)));
+    ? await coverageStreamed(env, lib, catalog, replicas)
+    : coverageOf(catalog, await withBuildTurn(lib, () => loadAllShards(env, lib)), replicas);
   return json({
     alg: PARAMS.alg,
     params: PARAMS.version,
@@ -219,14 +267,19 @@ export async function handleSimilarTodo(
     Math.max(1, Number(url.searchParams.get("limit") ?? TODO_MAX) || TODO_MAX),
   );
   const after = url.searchParams.get("after") ?? "";
-  const [catalog, shard] = await Promise.all([
+  const [catalog, shard, hashes] = await Promise.all([
     loadCatalog(env, lib, bucket, { ctx }),
     loadShard(env, lib, shardNo),
+    loadHashesCached(env, lib),
   ]);
+  const replicas = exactReplicaKeys(
+    catalog,
+    duplicateState(catalog, hashes.data, hashBudget(env).maxObjectBytes).groups,
+  );
   const pending: CatalogRow[] = [];
   for (const row of catalog.rows.values()) {
     if (!IMAGE_EXT.test(row[0]) || shardOf(row[0]) !== shardNo) continue;
-    if (validIndex(shard, row) < 0) pending.push(row);
+    if (validIndex(shard, row) < 0 && !replicas.has(row[0])) pending.push(row);
   }
   pending.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   // 署名を送るたびに残りが減って番号がずれるので、続きは「この key より後」で探す
@@ -354,7 +407,6 @@ export async function handleSimilarSignatures(
       dims.set(u.key, probeDims(new Uint8Array(await obj.arrayBuffer())));
     },
   );
-
   const byShard = new Map<number, [string, ShardItem][]>();
   for (const u of fresh) {
     if (staleKeys.has(u.key)) {
@@ -485,8 +537,8 @@ export function buildModel(
   maxObjectBytes: number,
   maxNodes: number,
 ): Model {
-  const coverage = coverageOf(catalog, shards);
   const exact = duplicateState(catalog, hashes, maxObjectBytes);
+  const coverage = coverageOf(catalog, shards, exactReplicaKeys(catalog, exact.groups));
   const inExact = new Set<string>();
   for (const g of exact.groups) for (const r of g.rows) inExact.add(r[0]);
   // 節の数を、節・署名の表を作る前に数える。作ってから断ると、断る前に大きなライブラリで

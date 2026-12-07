@@ -646,6 +646,59 @@ describe("照合の進み具合", () => {
   });
 });
 
+/* ---------------- 同じ中身の写しの署名 ---------------- */
+
+describe("同じ中身の写しは代表だけを照合する", () => {
+  const lib = "sx";
+  const e = libEnv(lib);
+
+  it("サムネのある写しだけを残りの仕事へ出す", async () => {
+    const bytes = pngBytes(120, 80, 77, 80);
+    // 置き場が違う写しでも、代表のいる置き場だけに仕事が残る
+    const noThumb = keysInShard("sx/no-thumb-", 1, 0)[0]!;
+    const withThumb = keysInShard("sx/thumb-", 1, 1)[0]!;
+    await put(noThumb, bytes);
+    await put(withThumb, bytes);
+    await env.META.put(`.system/thumbs/${lib}/${withThumb}.webp`, new Uint8Array([1, 2, 3]));
+    await scanHashes(e, lib);
+
+    // 写しの 2 枚目は残りの件数にも通信量にも入らない。代表は原本ではなくサムネのある写し
+    expect(await status(e, lib)).toMatchObject({
+      images: 2,
+      signed: 0,
+      pending: 1,
+      pendingWithThumb: 1,
+      pendingNoThumb: 0,
+      pendingBytesEstimate: THUMB_BYTES_ESTIMATE_TEST,
+    });
+    const keys: string[] = [];
+    for (let shard = 0; shard < 32; shard++) {
+      keys.push(...(await todo(e, lib, `shard=${shard}`)).items.map((item) => item.key));
+    }
+    expect(keys).toEqual([withThumb]);
+
+    const sig = sigOf(look(300), { w: 120, h: 80 });
+    expect((await sign(e, lib, [[withThumb, sig]])).stored).toBe(1);
+    const item = (await shardItems(lib, withThumb))[withThumb];
+    expect(item?.[1]).toBe(sig);
+    expect(item?.[3]).toBe(120);
+    expect(item?.[4]).toBe(80);
+    expect((await shardItems(lib, noThumb))[noThumb]).toBeUndefined();
+    expect(await status(e, lib)).toMatchObject({ signed: 1, pending: 0 });
+
+    // 署名は代表だけでも、同じ中身の束には写しの両方が残る
+    const page = await allGroups(e, lib, "dup");
+    expect(page.groups).toHaveLength(1);
+    const group = page.groups[0]!;
+    expect(group.items.map((item) => item.key).sort()).toEqual([noThumb, withThumb].sort());
+    expect(group.items.filter((item) => item.match === "keeper")).toHaveLength(1);
+    expect(group.items.filter((item) => item.match === "identical")).toHaveLength(1);
+    expect(page.summary.coverage).toMatchObject({ images: 2, signed: 1, pending: 0 });
+  });
+});
+
+const THUMB_BYTES_ESTIMATE_TEST = 40 * 1024;
+
 /* ---------------- 束の一覧 ---------------- */
 
 describe("重複と似ている写真の束", () => {

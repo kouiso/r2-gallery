@@ -68,6 +68,8 @@ export interface Catalog {
    * 索引から作った重い計算結果（似ている写真の束）を isolate に置いておく時の鍵に使う
    */
   readonly stamp: string;
+  /** 追記の上限超えで一部を当てられない時は false。全件が前提の保守処理だけが見る */
+  readonly complete: boolean;
   rows: ReadonlyMap<string, CatalogRow>;
   hasThumb(key: string): boolean;
   view(prefix: string, recursive: boolean, sort: FolderSort, type?: FolderType): FolderView;
@@ -507,9 +509,10 @@ export function buildView(
   };
 }
 
-function toCatalog(state: CatalogState): Catalog {
+function toCatalog(state: CatalogState, complete = true): Catalog {
   return {
     startedAt: state.startedAt,
+    complete,
     // WHY: 作った時点の値で固定する。後で同じ isolate の別のリクエストが rows に追記を当て足しても、
     //      印が古い側に残るだけなので、次の読み込みで印が変わって計算し直しになる（古い結果が居残らない）。
     //      数だけだと「途中に割り込んだ追記で当て直した」時に同じ数になり得るので、最後の追記も足す
@@ -554,6 +557,13 @@ export interface CatalogOptions {
    * 索引が無くても答えられる呼び出し（R2 に直接聞いた一覧のサムネの有無）で使う。
    */
   optional?: boolean;
+  /**
+   * 古い索引でも、年齢や追記数だけを理由にした裏の作り直しを始めない。
+   * 重い定期走査が全件列挙と重なると、同じ isolate の資源を圧迫して走査自体が
+   * error 1102 になるため。追記が欠けた索引は complete=false で返り、保守処理が
+   * 止まるので例外的に作り直しを始める。
+   */
+  backgroundRebuild?: boolean;
 }
 
 // 「今すぐ最新を」と言われても、直前に作ったばかりなら作り直さない
@@ -582,11 +592,15 @@ export async function loadCatalog(
   opts: CatalogOptions = {},
 ): Promise<Catalog | null> {
   const maxAge = maxAgeMs(env);
-  const background = () => {
+  const startBackground = () => {
     const work = rebuildInBackground(env, lib, bucket).catch((e) =>
       console.error("catalog_rebuild_failed", lib, e),
     );
     if (opts.ctx) opts.ctx.waitUntil(work);
+  };
+  const background = () => {
+    if (opts.backgroundRebuild === false) return;
+    startBackground();
   };
   if (opts.optional) {
     try {
@@ -604,11 +618,13 @@ export async function loadCatalog(
     //      応答を塞いで「一括アップロードの後は何も見れない」状態になる。
     //      裏で畳ませて当て済みの索引を先に返す。追加分は畳みが済むと出る。
     //      一覧に出ない間も本体は消えていない
-    background();
+    // 追記が欠けた索引では全件前提の保守処理を止める。止めたままでは揃わないので、
+    // この時だけ作り直しは始める（走査の重い読み出しは始まらず、重ならない）
+    startBackground();
     const snap = await fetchSnapshot(env, lib, mem.get(lib));
     if (!snap) throw new Error("catalog_unavailable");
     mem.set(lib, snap);
-    return toCatalog(snap);
+    return toCatalog(snap, false);
   }
   const age = composed ? Date.now() - composed.state.startedAt : Infinity;
   if (!composed || maxAge === 0 || (opts.fresh === true && age > FRESH_MIN_INTERVAL_MS)) {

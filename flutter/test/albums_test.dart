@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:r2_gallery/src/albums/album_detail_screen.dart';
 import 'package:r2_gallery/src/albums/album_states.dart';
 import 'package:r2_gallery/src/ui/folder_browse_screen.dart';
+import 'package:r2_gallery/src/ui/gallery_tab.dart';
 import 'package:r2_gallery/src/grid/day_label.dart';
 import 'package:r2_gallery/src/grid/sort_mode.dart';
 import 'package:r2_gallery/src/api/client.dart';
@@ -10,6 +13,8 @@ import 'package:r2_gallery/src/api/models.dart';
 import 'package:r2_gallery/src/state/app_state.dart';
 import 'package:r2_gallery/src/ui/albums_tab.dart';
 import 'package:r2_gallery/src/ui/media_tile.dart';
+import 'package:r2_gallery/src/ui/viewer_screen.dart';
+import 'package:r2_gallery/src/grid/state_views.dart';
 
 MediaItem _img(String key, {String? lib, int? at, int? size}) => MediaItem(
     key: key,
@@ -140,6 +145,15 @@ AppState _app(_FakeApi api, {bool readOnly = false}) {
 
 Widget _host(Widget child) =>
     MaterialApp(home: Scaffold(body: child));
+
+/// 1件の引き直しが失敗する worker（圏外）。
+class _NoObjectApi extends _FakeApi {
+  @override
+  Future<MediaItem?> objectAt(String libId, String key) =>
+      Future.error(const ApiError(503, 'offline'));
+}
+
+const _openFailed = '開けませんでした。消えたか、通信の不調かもしれません。もう一度お試しください';
 
 Finder _tile(String key) =>
     find.byWidgetPredicate((w) => w is MediaTile && w.item.key == key);
@@ -276,6 +290,43 @@ void main() {
         ],
         folders: <String>[],
       );
+
+    testWidgets('切れた署名URLの行を引き直せなかったら、フォルダでも無反応にせず知らせる（#24）', (t) async {
+      final api = _NoObjectApi()
+        ..tree['f/'] = (
+          items: [
+            MediaItem(
+                key: 'f/1.jpg',
+                type: 'image',
+                url: 'https://w.example/m/f/1.jpg?e=1'),
+          ],
+          folders: <String>[],
+        );
+      await t.pumpWidget(_host(FolderBrowseScreen(
+          app: _app(api), lib: 'a', prefix: 'f/')));
+      await t.pumpAndSettle();
+      await t.tap(_tile('f/1.jpg'));
+      await t.pumpAndSettle();
+      expect(find.text(_openFailed), findsOneWidget);
+    });
+
+    testWidgets('切れた署名URLの行を引き直せなかったら、写真タブでも無反応にせず知らせる（#24）', (t) async {
+      final api = _NoObjectApi()
+        ..tree[''] = (
+          items: [
+            MediaItem(
+                key: '1.jpg',
+                type: 'image',
+                url: 'https://w.example/m/1.jpg?e=1'),
+          ],
+          folders: <String>[],
+        );
+      await t.pumpWidget(_host(GalleryTab(app: _app(api), lib: 'a')));
+      await t.pumpAndSettle();
+      await t.tap(_tile('1.jpg'));
+      await t.pumpAndSettle();
+      expect(find.text(_openFailed), findsOneWidget);
+    });
 
     testWidgets('A3: 複数選択して「アルバムへ」→書けるアルバムだけ出て追加できる', (t) async {
       final api = seeded();
@@ -467,6 +518,21 @@ void main() {
       expect(find.text('旅（1）'), findsOneWidget);
     });
 
+    testWidgets('切れた署名URLの行を引き直せなかったら、無反応にせず知らせる（#24）', (t) async {
+      final api = _NoObjectApi()
+        ..albumList = [const Album(id: 'x', title: '旅', readOnly: false)]
+        ..albumTitle['x'] = '旅'
+        ..albumItems['x'] = [
+          MediaItem(key: '1.jpg', type: 'image', url: 'https://w.example/m/1.jpg?e=1'),
+        ];
+      await t.pumpWidget(screen(api));
+      await t.pumpAndSettle();
+      await t.tap(_tile('1.jpg'));
+      await t.pumpAndSettle();
+      expect(find.text(_openFailed),
+          findsOneWidget);
+    });
+
     testWidgets('A7: ゴミ箱へ→元に戻すで復元する', (t) async {
       final api = seeded();
       await t.pumpWidget(screen(api));
@@ -612,6 +678,262 @@ void main() {
       expect(api.calls.where((c) => c.startsWith('POST')), isEmpty);
     });
   });
+
+  // 引き直しの間にロックされたら、下の画面は残っていても開かず、失敗の帯も出さない
+  group('引き直し中のロック', () {
+    testWidgets('アルバムの中: 引き直しの間にロックされたら開かず帯も出さない', (t) async {
+      final gate = Completer<void>();
+      final api = _GatedObjectApi(gate)
+        ..albumList = [const Album(id: 'x', title: '旅', readOnly: false)]
+        ..albumTitle['x'] = '旅'
+        ..albumItems['x'] = [
+          MediaItem(key: '1.jpg', type: 'image', url: 'https://w.example/m/1.jpg?e=1'),
+        ];
+      final app = _app(api);
+      await t.pumpWidget(MaterialApp(
+          home: AlbumDetailScreen(
+              app: app,
+              lib: 'a',
+              album: const Album(id: 'x', title: '旅', readOnly: false))));
+      await t.pumpAndSettle();
+      await t.tap(_tile('1.jpg'));
+      await t.pump();
+      app.locked = true;
+      gate.complete();
+      await t.pumpAndSettle();
+      expect(find.text(_openFailed), findsNothing);
+    });
+
+    testWidgets('フォルダ: 引き直しの間にロックされたら開かず帯も出さない', (t) async {
+      final gate = Completer<void>();
+      final api = _GatedObjectApi(gate)
+        ..tree['f/'] = (
+          items: [
+            MediaItem(key: 'f/1.jpg', type: 'image', url: 'https://w.example/m/f/1.jpg?e=1'),
+          ],
+          folders: <String>[],
+        );
+      final app = _app(api);
+      await t.pumpWidget(
+          _host(FolderBrowseScreen(app: app, lib: 'a', prefix: 'f/')));
+      await t.pumpAndSettle();
+      await t.tap(_tile('f/1.jpg'));
+      await t.pump();
+      app.locked = true;
+      gate.complete();
+      await t.pumpAndSettle();
+      expect(find.text(_openFailed), findsNothing);
+    });
+
+    testWidgets('写真タブ: 引き直しの間にロックされたら開かず帯も出さない', (t) async {
+      final gate = Completer<void>();
+      final api = _GatedObjectApi(gate)
+        ..tree[''] = (
+          items: [
+            MediaItem(key: '1.jpg', type: 'image', url: 'https://w.example/m/1.jpg?e=1'),
+          ],
+          folders: <String>[],
+        );
+      final app = _app(api);
+      await t.pumpWidget(_host(GalleryTab(app: app, lib: 'a')));
+      await t.pumpAndSettle();
+      await t.tap(_tile('1.jpg'));
+      await t.pump();
+      app.locked = true;
+      gate.complete();
+      await t.pumpAndSettle();
+      expect(find.text(_openFailed), findsNothing);
+    });
+  });
+
+  // 引き直しの返事を待つ間の連打で、ビューアを二重に積まない（1回だけ引き直して開く）
+  group('開く途中の連打', () {
+    testWidgets('アルバムの中: 引き直しの間の2回目のタップは無視する', (t) async {
+      final gate = Completer<void>();
+      final api = _GatedObjectApi(gate)
+        ..albumList = [const Album(id: 'x', title: '旅', readOnly: false)]
+        ..albumTitle['x'] = '旅'
+        ..albumItems['x'] = [
+          MediaItem(key: '1.jpg', type: 'image', url: 'https://w.example/m/1.jpg?e=1'),
+        ];
+      final app = _app(api);
+      await t.pumpWidget(MaterialApp(
+          home: AlbumDetailScreen(
+              app: app,
+              lib: 'a',
+              album: const Album(id: 'x', title: '旅', readOnly: false))));
+      await t.pumpAndSettle();
+      await t.tap(_tile('1.jpg'));
+      await t.pump();
+      await t.tap(_tile('1.jpg'));
+      await t.pump();
+      expect(api.objectAtCalls, 1);
+      gate.complete();
+      await t.pumpAndSettle();
+      expect(find.text(_openFailed), findsOneWidget);
+    });
+
+    testWidgets('フォルダ: 引き直しの間の2回目のタップは無視する', (t) async {
+      final gate = Completer<void>();
+      final api = _GatedObjectApi(gate)
+        ..tree['f/'] = (
+          items: [
+            MediaItem(key: 'f/1.jpg', type: 'image', url: 'https://w.example/m/f/1.jpg?e=1'),
+          ],
+          folders: <String>[],
+        );
+      final app = _app(api);
+      await t.pumpWidget(
+          _host(FolderBrowseScreen(app: app, lib: 'a', prefix: 'f/')));
+      await t.pumpAndSettle();
+      await t.tap(_tile('f/1.jpg'));
+      await t.pump();
+      await t.tap(_tile('f/1.jpg'));
+      await t.pump();
+      expect(api.objectAtCalls, 1);
+      gate.complete();
+      await t.pumpAndSettle();
+    });
+
+    testWidgets('写真タブ: 引き直しの間の2回目のタップは無視する', (t) async {
+      final gate = Completer<void>();
+      final api = _GatedObjectApi(gate)
+        ..tree[''] = (
+          items: [
+            MediaItem(key: '1.jpg', type: 'image', url: 'https://w.example/m/1.jpg?e=1'),
+          ],
+          folders: <String>[],
+        );
+      final app = _app(api);
+      await t.pumpWidget(_host(GalleryTab(app: app, lib: 'a')));
+      await t.pumpAndSettle();
+      await t.tap(_tile('1.jpg'));
+      await t.pump();
+      await t.tap(_tile('1.jpg'));
+      await t.pump();
+      expect(api.objectAtCalls, 1);
+      gate.complete();
+      await t.pumpAndSettle();
+    });
+  });
+
+  group('開いたビューアへの URL 差し替えの口', () {
+    testWidgets('アルバムの中から開いたビューアは、一覧の変化を受け取る', (t) async {
+      final api = _FakeApi()
+        ..albumList = [const Album(id: 'x', title: '旅', readOnly: false)]
+        ..albumTitle['x'] = '旅'
+        ..albumItems['x'] = [
+          MediaItem(key: '1.jpg', type: 'image', url: 'https://w.example/m/1.jpg?e=9999999999'),
+        ];
+      final app = _app(api);
+      await t.pumpWidget(MaterialApp(
+          home: AlbumDetailScreen(
+              app: app,
+              lib: 'a',
+              album: const Album(id: 'x', title: '旅', readOnly: false))));
+      await t.pumpAndSettle();
+      await t.tap(_tile('1.jpg'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 600));
+      final v = t.widget<ViewerScreen>(find.byType(ViewerScreen));
+      expect(v.source, isNotNull);
+      expect(v.readItems!().map((i) => i.key), ['1.jpg']);
+    });
+
+    testWidgets('フォルダから開いたビューアは、一覧の変化を受け取る', (t) async {
+      final api = _FakeApi()
+        ..tree['f/'] = (
+          items: [
+            MediaItem(key: 'f/1.jpg', type: 'image', url: 'https://w.example/m/f/1.jpg?e=9999999999'),
+          ],
+          folders: <String>[],
+        );
+      final app = _app(api);
+      await t.pumpWidget(
+          _host(FolderBrowseScreen(app: app, lib: 'a', prefix: 'f/')));
+      await t.pumpAndSettle();
+      await t.tap(_tile('f/1.jpg'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 600));
+      final v = t.widget<ViewerScreen>(find.byType(ViewerScreen));
+      expect(v.source, isNotNull);
+      expect(v.readItems!().map((i) => i.key), ['f/1.jpg']);
+    });
+  });
+
+  testWidgets('アルバム一覧: 一覧が出ている時の取得の断りは、一覧の上に帯で知らせる', (t) async {
+    final api = _RejectingAlbumsApi()
+      ..albumList = [const Album(id: 'x', title: '旅', readOnly: false)];
+    final app = _app(api);
+    await t.pumpWidget(_host(AlbumsTab(app: app, lib: 'a')));
+    await t.pumpAndSettle();
+    expect(find.byType(ErrorBanner), findsNothing);
+    api.reject = true;
+    await t.fling(find.byType(CustomScrollView), const Offset(0, 400), 1000);
+    await t.pumpAndSettle();
+    expect(find.byType(ErrorBanner), findsOneWidget);
+    expect(find.text('旅'), findsOneWidget);
+  });
+
+  test('作成の送信中に期限切れの取り直しが走っても、作成中の行を消さない', () async {
+    final gate = Completer<String>();
+    final api = _CreateGatedApi(gate);
+    final s = AlbumsHomeState(api);
+    await s.load('a');
+    final creating = s.create('a', '新規');
+    await Future<void>.delayed(Duration.zero);
+    expect(s.albums.map((a) => a.title), contains('新規'));
+    // 送信中の復帰では取り直さん（一覧にまだ無い作成中の行を巻き戻すため）
+    await s.refreshIfExpired('a');
+    expect(s.albums.map((a) => a.title), contains('新規'));
+    gate.complete('new-id');
+    expect(await creating, isNull);
+    expect(s.albums.any((a) => a.id == 'new-id' && a.title == '新規'), isTrue);
+    s.dispose();
+  });
+
+  test('期限切れの差し替えが成功したら、前の拒否の帯を消す', () async {
+    final api = _ExpiredCoverApi();
+    final s = AlbumsHomeState(api);
+    await s.load('a');
+    s.error = '401 unauthorized';
+    await s.refreshIfExpired('a');
+    expect(s.error, isNull);
+    s.dispose();
+  });
+}
+
+/// objectAt の返事を外から止めておける worker（引き直しの最中を作る）。
+class _GatedObjectApi extends _FakeApi {
+  _GatedObjectApi(this.gate);
+  int objectAtCalls = 0;
+  final Completer<void> gate;
+  @override
+  Future<MediaItem?> objectAt(String libId, String key) async {
+    objectAtCalls++;
+    await gate.future;
+    return null;
+  }
+}
+
+/// 作成の返事を外から止めておける worker。表紙のURLは期限切れ。
+class _CreateGatedApi extends _ExpiredCoverApi {
+  _CreateGatedApi(this.gate);
+  final Completer<String> gate;
+  @override
+  Future<String> albumCreate(String lib, String title) => gate.future;
+}
+
+/// 一覧の取得は常に成功する（表紙のURLは期限切れ）。
+class _ExpiredCoverApi extends _FakeApi {
+  @override
+  Future<List<Album>> albums(String libId) async => [
+        Album(
+            id: 'x',
+            title: '旅',
+            coverUrl: 'https://w.example/m/c.jpg?e=1',
+            readOnly: false)
+      ];
 }
 
 class _FailMoreApi extends ApiClient {
@@ -633,5 +955,15 @@ class _FailMoreApi extends ApiClient {
         title: 't',
         count: 2,
         readOnly: false);
+  }
+}
+
+/// 取り直しだけが断られる worker（認証切れ）。一覧は最初の取得で出ている
+class _RejectingAlbumsApi extends _FakeApi {
+  bool reject = false;
+  @override
+  Future<List<Album>> albums(String libId) async {
+    if (reject) throw const ApiError(403, 'forbidden');
+    return super.albums(libId);
   }
 }

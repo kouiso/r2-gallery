@@ -278,6 +278,8 @@ export async function handleCopyMove(
   }
   const src = writable(env, from.lib);
   if (src.lib.id === dst.lib.id && srcKey === dstKey) throw new HttpError(400, "same_key");
+  const srcHead = await src.bucket.head(srcKey);
+  if (!srcHead) throw new HttpError(404, "source_not_found");
   const put = await moveObject(env, src.bucket, srcKey, dst.bucket, dstKey);
   await dropThumbBestEffort(env, dst.lib.id, dstKey);
   if (src.lib.id === dst.lib.id) {
@@ -290,7 +292,7 @@ export async function handleCopyMove(
     await journalBestEffort(env, src.lib.id, { del: [srcKey] });
     await journalCreated(env, dst.lib.id, put);
   }
-  await dropHashBestEffort(env, src.lib.id, srcKey);
+  await dropHashBestEffort(env, src.lib.id, srcKey, srcHead);
   await moveTitleBestEffort(env, src.lib.id, srcKey, dst.lib.id, dstKey);
   // 元の key は無くなるので、そのサムネは誰からも参照されない。孤児にしない
   await dropThumbBestEffort(env, src.lib.id, srcKey);
@@ -330,6 +332,8 @@ export async function handleLibOps(
         return item ? [{ albumId: a.id, item }] : [];
       });
     const planned = snapshot(await loadAlbums(env));
+    const source = await bucket.head(key);
+    if (!source) throw new HttpError(404, "source_not_found");
     const putSidecar = (m: TrashAlbumMembership[]) =>
       env.META.put(sidecar, JSON.stringify(m), {
         httpMetadata: { contentType: "application/json" },
@@ -360,7 +364,7 @@ export async function handleLibOps(
     }
     // アルバムの更新より先に索引から外す。後ろで失敗しても、一覧に消した物が残らない
     await journalBestEffort(env, lib, { del: [key] });
-    await dropHashBestEffort(env, lib, key);
+    await dropHashBestEffort(env, lib, key, source);
     // Shared albums must not keep pointing at an object that no longer
     // exists — drop the key from every album that lists it.
     let removed: TrashAlbumMembership[] = [];

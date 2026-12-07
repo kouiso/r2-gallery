@@ -30,7 +30,7 @@ export interface Env {
   CATALOG_MAX_AGE_SECONDS?: string;
   /** 索引への追記が失敗した時に応答の後で書き直す間隔（ミリ秒、カンマ区切り。既定 "1000,5000,30000"）。 */
   JOURNAL_RETRY_AFTER_MS?: string;
-  /** 重複の確認で 1 回の呼び出しが読む量の目安（既定 96 MiB）。 */
+  /** 重複の確認で 1 回の呼び出しが読む量の目安（既定 32 MiB）。 */
   DUP_SCAN_BYTES?: string;
   /** 重複の確認で 1 回の呼び出しが読む件数の上限（既定 200、最大 400）。 */
   DUP_SCAN_OBJECTS?: string;

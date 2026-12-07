@@ -21,6 +21,12 @@ export interface HashesFile {
   items: Record<string, HashRecord>;
 }
 
+interface HashLogFile {
+  version: 1;
+  items: Record<string, HashRecord>;
+  deleted?: string[];
+}
+
 const hashesPath = (lib: string) => `${SYSTEM_PREFIX}hashes-${lib}.json`;
 const hashLogPrefix = (lib: string) => `${SYSTEM_PREFIX}hashes-${lib}/log/`;
 const HASH_LOG_COMPACT_THRESHOLD = 32;
@@ -76,6 +82,12 @@ const parseHashesFile = async (obj: R2ObjectBody | null): Promise<HashesFile> =>
   return data;
 };
 
+const parseHashLogFile = async (obj: R2ObjectBody): Promise<HashLogFile> => {
+  const data = await obj.json<HashLogFile>();
+  data.items ??= {};
+  return data;
+};
+
 async function mergeHashLogs(
   base: HashesFile,
   logs: readonly R2Object[],
@@ -87,11 +99,12 @@ async function mergeHashLogs(
     const bodies = await Promise.all(
       ordered.slice(i, i + 16).map(async (o) => {
         const got = await env.META.get(o.key);
-        return got ? parseHashesFile(got) : null;
+        return got ? parseHashLogFile(got) : null;
       }),
     );
     for (const log of bodies) {
       if (!log) throw new Error("hash_log_missing");
+      for (const key of log.deleted ?? []) delete base.items[key];
       Object.assign(base.items, log.items);
     }
   }
@@ -216,7 +229,9 @@ export async function loadHashesCached(
   return { etag: entry.etag, data: entry.data };
 }
 
-/** base を etag の条件付きで書き、読み込んだ log を消す。負けたら読み直してやり直す。 */
+/** base を etag の条件付きで書き、読み込んだ log を消す。負けたら読み直してやり直す。
+ * 変更は先に小さな log へも残す。base へ畳んでから古い log を消すまでの間に読まれても、
+ * 畳んだ変更が古い追記の再適用で巻き戻らないようにするため。 */
 export async function mutateHashes(
   env: Env,
   lib: string,
@@ -226,10 +241,26 @@ export async function mutateHashes(
   for (let attempt = 0; attempt < 8; attempt++) {
     const snapshot = await readHashStore(env, lib);
     const { data } = snapshot;
+    const before = new Map(
+      Object.entries(data.items).map(([key, rec]): [string, string] => [key, JSON.stringify(rec)]),
+    );
     const changed = mutate(data) !== false;
     // 変える物が無くても log を抱えている時は、この機会に base へ畳む。畳まないと
     // 読むたびに小さな log の一覧と中身を取り続ける
     if (!changed && snapshot.logEtags.size === 0) return data;
+
+    let mutationLogKey: string | null = null;
+    if (changed) {
+      const upserts: Record<string, HashRecord> = {};
+      for (const [key, rec] of Object.entries(data.items)) {
+        if (before.get(key) !== JSON.stringify(rec)) upserts[key] = rec;
+      }
+      const deleted = [...before.keys()].filter((key) => !(key in data.items));
+      // 削除を base へ畳む書き込みと log の片付けは分かれている。片付け前に読まれた
+      // 追加 log だけで削除が無かったことにならないよう、変更そのものも log へ残す
+      mutationLogKey = await appendHashLog(env, lib, upserts, deleted, snapshot.logEtags.keys());
+    }
+
     const put = await env.META.put(path, JSON.stringify(data), {
       httpMetadata: { contentType: "application/json" },
       onlyIf: new Headers(
@@ -238,7 +269,7 @@ export async function mutateHashes(
     });
     if (!put) continue;
     hashesMem.delete(lib);
-    const keys = [...snapshot.logEtags.keys()];
+    const keys = [...snapshot.logEtags.keys(), ...(mutationLogKey ? [mutationLogKey] : [])];
     try {
       for (let i = 0; i < keys.length; i += 1000) {
         await env.META.delete(keys.slice(i, i + 1000));
@@ -252,17 +283,43 @@ export async function mutateHashes(
   throw new Error("hashes_store_contended");
 }
 
+const hashLogKey = (lib: string, afterKeys: Iterable<string> = []): string => {
+  const prefix = hashLogPrefix(lib);
+  let time = Date.now();
+  for (const key of afterKeys) {
+    const match = /^(\d+)-/.exec(key.startsWith(prefix) ? key.slice(prefix.length) : key);
+    const existing = match?.[1] ? Number(match[1]) : Number.NaN;
+    if (Number.isFinite(existing)) time = Math.max(time, existing + 1);
+  }
+  return `${prefix}${time}-${crypto.randomUUID()}.json`;
+};
+
+async function appendHashLog(
+  env: Env,
+  lib: string,
+  items: Record<string, HashRecord>,
+  deleted: readonly string[] = [],
+  afterKeys: Iterable<string> = [],
+): Promise<string | null> {
+  if (!Object.keys(items).length && !deleted.length) return null;
+  const key = hashLogKey(lib, afterKeys);
+  const body: HashLogFile = { version: 1, items };
+  if (deleted.length) body.deleted = [...deleted];
+  const put = await env.META.put(key, JSON.stringify(body), {
+    httpMetadata: { contentType: "application/json" },
+  });
+  if (!put) throw new Error("hash_log_write_failed");
+  return key;
+}
+
 async function appendHashes(
   env: Env,
   lib: string,
   items: Record<string, HashRecord>,
 ): Promise<void> {
   if (!Object.keys(items).length) return;
-  const key = `${hashLogPrefix(lib)}${Date.now()}-${crypto.randomUUID()}.json`;
-  const put = await env.META.put(key, JSON.stringify({ version: 1, items }), {
-    httpMetadata: { contentType: "application/json" },
-  });
-  if (!put) throw new Error("hash_log_write_failed");
+  const key = await appendHashLog(env, lib, items);
+  if (!key) throw new Error("hash_log_write_failed");
 
   // log が増えたままだと読み込みの外部呼び出しが増える。閾値ごとに 1 回だけ base へ畳めば、
   // 1 件ずつ全件を書き直さずに済む

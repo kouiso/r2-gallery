@@ -267,13 +267,14 @@ describe("重複の走査が記録ファイルを読み書きする回数", () =
       expect(r.hashed).toBe(400);
       expect(r.perCall).toHaveLength(10);
       // 走査の途中は大きな base を書かず、小さな log を 1 個ずつ足す。2 回目以降は base の
-      // 条件付き GET が中身を返さず、最後の掃除でだけ base を 1 回書き直す
+      // 条件付き GET が中身を返さず、最後の掃除でだけ base を 1 回書き直す。消えた物を落とす
+      // 最後だけ、削除の印の log がもう 1 個増える
       expect(r.perCall.map((c) => [c.gets, c.puts])).toEqual([
         ...Array.from({ length: 9 }, () => [1, 0]),
         [2, 1],
       ]);
       expect(r.perCall.slice(1, 9).every((c) => c.getBytes === 0)).toBe(true);
-      expect(r.perCall.every((c) => c.logPuts === 1)).toBe(true);
+      expect(r.perCall.map((c) => c.logPuts)).toEqual([...Array.from({ length: 9 }, () => 1), 2]);
       // 掃除で消えた物の記録は落ち、計算した記録と元からの記録は残る
       const items = (
         (await (await env.META.get(hashesPath(id)))!.json()) as {

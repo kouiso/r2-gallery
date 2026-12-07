@@ -1894,7 +1894,7 @@ contains the file the finding points at.
 
 If SHA matches → proceed.
 
-Before posting or handing off, run the bot-finding refresh whose canonical procedure is in 2d. If a Devin Review or CodeRabbit thread arrived after the last cross-review refresh, do not post or hand it off yet: send that finding back through 2d and Phase 3a, then rebuild the affected comments. Run this check again immediately before the Phase 6 handoff.
+Before posting or handing off, run the bot-finding refresh whose canonical procedure is in 2d. If a Devin Review or CodeRabbit finding arrived after the last cross-review refresh (a new `reviewThreads` thread, or an item in the current head's Devin `job-result` that no GitHub thread carries yet), do not post or hand it off yet: send that finding back through 2d and Phase 3a, then rebuild the affected comments. Run this check again immediately before the Phase 6 handoff.
 
 **Step 0.5 — Approval preconditions (run BEFORE the first Present; all three, in order)**:
 

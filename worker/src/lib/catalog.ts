@@ -554,6 +554,11 @@ export interface CatalogOptions {
    * 索引が無くても答えられる呼び出し（R2 に直接聞いた一覧のサムネの有無）で使う。
    */
   optional?: boolean;
+  /**
+   * 古い索引でも裏の作り直しを始めない。重い定期走査が全件列挙と重なると、
+   * 同じ isolate の資源を圧迫して走査自体が error 1102 になるため。
+   */
+  backgroundRebuild?: boolean;
 }
 
 // 「今すぐ最新を」と言われても、直前に作ったばかりなら作り直さない
@@ -583,6 +588,7 @@ export async function loadCatalog(
 ): Promise<Catalog | null> {
   const maxAge = maxAgeMs(env);
   const background = () => {
+    if (opts.backgroundRebuild === false) return;
     const work = rebuildInBackground(env, lib, bucket).catch((e) =>
       console.error("catalog_rebuild_failed", lib, e),
     );

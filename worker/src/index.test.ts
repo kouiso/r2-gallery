@@ -2899,6 +2899,36 @@ describe("重複の束", () => {
     }
   });
 
+  it("走査は古い索引の全件作り直しを起こさない", async () => {
+    const body = bytesOf(91, 44);
+    for (const k of ["dupS/1.png", "dupS/2.png"]) {
+      expect((await putVia(k, body)).status).toBe(201);
+    }
+    const still = cachedEnv({ CATALOG_MAX_AGE_SECONDS: "1" });
+    await rebuildCatalog(still, "a", env.LIB_A);
+    const snapshot = await env.META.get(".system/catalog/a.json");
+    expect(snapshot).not.toBeNull();
+    const file = await snapshot!.json<{ version: 1; startedAt: number; items: unknown[] }>();
+    file.startedAt = Date.now() - 60_000;
+    await env.META.put(".system/catalog/a.json", JSON.stringify(file), {
+      httpMetadata: { contentType: "application/json" },
+    });
+    resetCatalogMemory();
+
+    const putSpy = vi.spyOn(env.META, "put");
+    try {
+      const res = await jsonPost("/v1/a/duplicates/scan", {}, still);
+      expect(res.status).toBe(200);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const rebuildWrites = putSpy.mock.calls
+        .map(([key]) => key)
+        .filter((key) => key === ".system/catalog/a.json" || key === ".system/catalog/a.lease");
+      expect(rebuildWrites).toEqual([]);
+    } finally {
+      putSpy.mockRestore();
+    }
+  });
+
   it("読み取り専用のライブラリでも束は見られ、知らないライブラリは 404", async () => {
     expect((await direct("/v1/b/duplicates", {}, cachedEnv())).status).toBe(200);
     expect((await direct("/v1/nope/duplicates", {}, cachedEnv())).status).toBe(404);

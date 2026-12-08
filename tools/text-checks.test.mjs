@@ -410,6 +410,12 @@ describe("upstream format checker regressions", () => {
     expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
   });
 
+  it("counts an indented HTML comment example as visible content", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n- [ ]\n  ### 例\n      <!-- 例 -->\n## 関連 Issue\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
   it("does not fill a required section with only a nested subheading", () => {
     const pr = "## 概要\n書いた\n\n## 変更内容\n- \n    - ## API\n## 関連 Issue\nRefs #247\n";
     const result = caller.runFormatCheck(pr, "pr");

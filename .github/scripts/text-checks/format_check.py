@@ -706,11 +706,10 @@ def heading_matches(title, names):
 
 
 def is_empty(body):
-    body = strip_html_comments(body)
+    # 表示されない HTML コメントは、欄へ分ける前の本文全体ですでに外してある。
+    # ここで抜き出した本文へもう一度 strip_html_comments を掛けると、リストの
+    # 入れ子や字下げの文脈が失われ、字下げコードとして表示される例まで消える。
     # チェックボックスの印（[ ]・[x]）は中身の有無に関係ないので外す。
-    # 外さないとフォーム初期値の「- [ ]」だけの欄が記入済みに見える。
-    # 小見出し行も外す。小見出しは sections で親の欄の中身に入るので、
-    # 見出しだけで本文が無い欄が記入済みに見えるのを防ぐため。
     rest = [
         re.sub(r"^\[\s*[xX]?\]\s*", "", ln.strip().lstrip("-*• ")).strip()
         for ln in body.splitlines()

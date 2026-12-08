@@ -2,9 +2,9 @@ runs-on: macos
 # One-time setup (e.g., install system tools, global CLIs).
 # One-time setup (e.g., install system tools, global CLIs).
 initialize:
+  # brew 版 pnpm は base image の npm-global pnpm と link が衝突するため入れない。
   - name: install JDK 21 and mise (capacitor-file-transfer / Flutter toolchain)
     run: |
-      # brew 版 pnpm は base image の npm-global pnpm と link が衝突するため入れない。
       brew install openjdk@21 mise
       echo "JAVA_HOME=/opt/homebrew/opt/openjdk@21" >> $ENVRC
   - name: install Android SDK + required packages

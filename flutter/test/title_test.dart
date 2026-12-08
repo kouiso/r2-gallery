@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +14,8 @@ class _Api extends ApiClient {
   final List<Object?> bodies = [];
   Object? suggestError;
   Object? saveError;
+  Completer<void>? saveGate;
+  String? savedTitle;
   String suggestion = 'AIの案';
 
   @override
@@ -29,7 +33,8 @@ class _Api extends ApiClient {
     }
     if (path.endsWith('/title')) {
       if (saveError != null) throw saveError!;
-      return {'ok': true};
+      await saveGate?.future;
+      return {'ok': true, 'title': ?savedTitle};
     }
     return null;
   }
@@ -103,6 +108,32 @@ void main() {
     expect(api.calls, ['PUT /v1/l/title']);
     expect(api.bodies.single, {'key': 'trip/a.jpg', 'title': '海辺の朝'});
     expect(find.text('海辺の朝'), findsWidgets);
+    // 情報シートを閉じても、上バーの名前が新しくなっている
+    Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('海辺の朝'), findsOneWidget);
+    expect(find.text('a.jpg'), findsNothing);
+  });
+
+  testWidgets('保存した名前は Worker が畳んだ形で受け取り、保存の最中は閉じられない', (tester) async {
+    final api = _Api()
+      ..saveGate = Completer<void>()
+      ..savedTitle = '海 辺';
+    await _openInfo(tester, _app(api), _photo);
+    await tester.tap(find.byKey(const ValueKey('viewer-edit-title')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('title-field')), '海  辺');
+    await tester.tap(find.byKey(const ValueKey('title-save')));
+    await tester.pump();
+    // 保存の最中は戻る操作で閉じない
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('title-field')), findsOneWidget);
+    api.saveGate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('title-field')), findsNothing);
+    expect(find.text('海 辺'), findsWidgets);
+    expect(find.text('海  辺'), findsNothing);
   });
 
   testWidgets('案は許可を取ってから出し、保存を押すまで保存されない', (tester) async {

@@ -320,7 +320,10 @@ class _ViewerScreenState extends State<ViewerScreen>
           : it.title,
     );
     if (result == null || !mounted) return;
-    _titles.value = {..._titles.value, '$l:${it.key}': result.title};
+    // 上バーは _titles を聞いていないので、setState で描き直す
+    setState(() {
+      _titles.value = {..._titles.value, '$l:${it.key}': result.title};
+    });
   }
   String _libOf(MediaItem it) => it.lib ?? widget.lib;
 

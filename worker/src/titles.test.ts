@@ -3,6 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { Env } from "./lib/env";
 import { cleanSuggestion } from "./lib/deepseek";
+import { imageSize } from "./lib/image-size";
 import worker from "./index";
 
 declare module "cloudflare:test" {
@@ -46,6 +47,20 @@ const AI_ENV = {
   DEEPSEEK_BASE_URL: "https://deepseek.test",
 } as Env;
 
+const WEBP = new Uint8Array([
+  0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50,
+]);
+const JPEG_HEAD = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0]);
+
+/** 幅と高さだけ持つ最小の PNG（画素は無い。先頭の数バイトだけ読む確認用） */
+function pngOf(width: number, height: number): Uint8Array {
+  const b = new Uint8Array(33);
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  new DataView(b.buffer).setUint32(16, width);
+  new DataView(b.buffer).setUint32(20, height);
+  return b;
+}
+
 const thumbPath = (key: string) => `.system/thumbs/a/${key}.webp`;
 
 async function errorOf(res: Response): Promise<string> {
@@ -58,7 +73,7 @@ beforeAll(async () => {
   await env.LIB_A.put(PNG, new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
   await env.LIB_A.put(HEIC, new Uint8Array([0, 0, 0, 24]));
   await env.LIB_B.put(READONLY, new Uint8Array([0xff, 0xd8, 0xff]));
-  await env.META.put(thumbPath(MOVIE), new Uint8Array([0x52, 0x49, 0x46, 0x46]));
+  await env.META.put(thumbPath(MOVIE), WEBP);
 });
 
 describe("表示名の保存 PUT /v1/:lib/title", () => {
@@ -118,6 +133,54 @@ describe("表示名の保存 PUT /v1/:lib/title", () => {
     expect(items.find((i) => i.key === "titles/after.jpg")?.title).toBe("引っ越し");
     expect(items.find((i) => i.key === "titles/before.jpg")).toBeUndefined();
   });
+
+  it("move の後に空いた key へ別の物が上がって名前を付けても、その名前は消えない", async () => {
+    await env.LIB_A.put("titles/m1.jpg", new Uint8Array([0xff, 0xd8, 0xff, 1]));
+    await put("a", { key: "titles/m1.jpg", title: "元の物" });
+    const move = () =>
+      api("/v1/ops/move", {
+        method: "POST",
+        body: JSON.stringify({
+          from: { lib: "a", key: "titles/m1.jpg" },
+          to: { lib: "a", key: "titles/m2.jpg" },
+        }),
+      });
+    expect((await move()).status).toBe(200);
+    // 空いた key へ別の物が上がり、名前が付く。移した物の名前とは混ざらない
+    await env.LIB_A.put("titles/m1.jpg", new Uint8Array([0xff, 0xd8, 0xff, 2]));
+    await put("a", { key: "titles/m1.jpg", title: "新しい物" });
+    const res = await api("/v1/a/folders?prefix=titles/");
+    const items = ((await res.json()) as { items: { key: string; title?: string }[] }).items;
+    expect(items.find((i) => i.key === "titles/m2.jpg")?.title).toBe("元の物");
+    expect(items.find((i) => i.key === "titles/m1.jpg")?.title).toBe("新しい物");
+  });
+
+  it("ゴミ箱の間も名前は持ち主に付き、同じ key の別の物へ引き継がれず、戻すと元の名前が戻る", async () => {
+    const key = "titles/t1.jpg";
+    await env.LIB_A.put(key, new Uint8Array([0xff, 0xd8, 0xff, 3]));
+    await put("a", { key, title: "ゴミ箱の物" });
+    const trashed = await api("/v1/a/ops/trash", { method: "POST", body: JSON.stringify({ key }) });
+    expect(trashed.status).toBe(200);
+    const { trashKey } = (await trashed.json()) as { trashKey: string };
+    // 同じ key へ別の物が上がっても、名前は引き継がれない
+    await env.LIB_A.put(key, new Uint8Array([0xff, 0xd8, 0xff, 4]));
+    let list = await api("/v1/a/folders?prefix=titles/");
+    let items = ((await list.json()) as { items: { key: string; title?: string }[] }).items;
+    expect(items.find((i) => i.key === key)?.title).toBeUndefined();
+    // その物へ付けた名前は、ゴミ箱の物の名前を上書きしない
+    await put("a", { key, title: "上がった別の物" });
+    await env.LIB_A.delete(key);
+    await put("a", { key, title: "x" }).then((r) => expect(r.status).toBe(404));
+    // 戻すと元の名前が付いて戻る
+    const restored = await api("/v1/a/ops/restore", {
+      method: "POST",
+      body: JSON.stringify({ trashKey }),
+    });
+    expect(restored.status).toBe(200);
+    list = await api("/v1/a/folders?prefix=titles/");
+    items = ((await list.json()) as { items: { key: string; title?: string }[] }).items;
+    expect(items.find((i) => i.key === key)?.title).toBe("ゴミ箱の物");
+  });
 });
 
 describe("名前の案 POST /v1/:lib/title/suggest", () => {
@@ -150,6 +213,7 @@ describe("名前の案 POST /v1/:lib/title/suggest", () => {
   it("動画はサムネを送り、案を返すだけで保存しない", async () => {
     let sent: {
       model: string;
+      thinking?: unknown;
       messages: { content: { type: string; image_url?: { url: string } }[] }[];
     } | null = null;
     let auth: string | null = null;
@@ -171,6 +235,8 @@ describe("名前の案 POST /v1/:lib/title/suggest", () => {
     expect(auth).toBe("Bearer test-deepseek-key");
     const part = sent!.messages[0]!.content.find((c) => c.type === "image_url");
     expect(part!.image_url!.url.startsWith("data:image/webp;base64,")).toBe(true);
+    // 思考を切る（切らないと思考が max_tokens を使い切って本文が空になる）
+    expect(sent!.thinking).toEqual({ type: "disabled" });
     // 応答は案だけで、名前は保存されていない
     const list = await api("/v1/a/folders?prefix=titles/");
     const items = ((await list.json()) as { items: { key: string; title?: string }[] }).items;
@@ -181,6 +247,39 @@ describe("名前の案 POST /v1/:lib/title/suggest", () => {
     reply("スクリーンショット");
     const res = await suggest(AI_ENV, { key: PNG, consent: true });
     expect(res.status).toBe(200);
+  });
+
+  it("JPEG のサムネが .webp の置き場にあっても、実際の型で送る", async () => {
+    await env.LIB_A.put("titles/jpegthumb.jpg", new Uint8Array([0xff, 0xd8, 0xff]));
+    await env.META.put(thumbPath("titles/jpegthumb.jpg"), JPEG_HEAD);
+    let url = "";
+    fetchMock
+      .get("https://deepseek.test")
+      .intercept({ path: "/chat/completions", method: "POST" })
+      .reply((opts) => {
+        const body = JSON.parse(opts.body as string) as {
+          messages: { content: { image_url?: { url: string } }[] }[];
+        };
+        url = body.messages[0]!.content.find((c) => c.image_url)!.image_url!.url;
+        return {
+          statusCode: 200,
+          data: JSON.stringify({ choices: [{ message: { content: "海" } }] }),
+        };
+      });
+    const res = await suggest(AI_ENV, { key: "titles/jpegthumb.jpg", consent: true });
+    expect(res.status).toBe(200);
+    expect(url.startsWith("data:image/jpeg;base64,")).toBe(true);
+  });
+
+  it("原本を送る時、1 辺が 8192 画素を超える画像は送らずに断る", async () => {
+    await env.LIB_A.put("titles/wide.png", pngOf(10000, 1000));
+    const res = await suggest(AI_ENV, { key: "titles/wide.png", consent: true });
+    expect(res.status).toBe(422);
+    expect(await errorOf(res)).toBe("image_dimensions_too_large");
+    // 上限ちょうどは送る
+    await env.LIB_A.put("titles/edge.png", pngOf(8192, 100));
+    reply("細長い画像");
+    expect((await suggest(AI_ENV, { key: "titles/edge.png", consent: true })).status).toBe(200);
   });
 
   it("サムネの無い動画は 409、HEIC は変換できなければ 422", async () => {
@@ -214,6 +313,13 @@ describe("名前の案 POST /v1/:lib/title/suggest", () => {
     const res = await suggest(AI_ENV, { key: READONLY, consent: true }, "b");
     expect(res.status).toBe(403);
     expect(await errorOf(res)).toBe("read_only_library");
+  });
+});
+
+describe("imageSize", () => {
+  it("PNG の幅と高さを読み、読めない形は null", () => {
+    expect(imageSize(pngOf(640, 480))).toEqual({ width: 640, height: 480 });
+    expect(imageSize(new Uint8Array([1, 2, 3]))).toBeNull();
   });
 });
 

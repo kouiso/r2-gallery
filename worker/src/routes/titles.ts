@@ -1,14 +1,18 @@
 import { jpegCopy, jpegCopyExt } from "../lib/jpeg-copy";
 import { IMAGE_EXT, SYSTEM_PREFIX } from "../lib/const";
 import { suggestTitle } from "../lib/deepseek";
+import { imageSize } from "../lib/image-size";
 import type { Env } from "../lib/env";
 import { writable } from "../lib/env";
 import { assertUserKey, HttpError, json, readJson } from "../lib/http";
 import { mutateTitles, normalizeTitle } from "../lib/titles";
+import { sniffThumbType } from "./write";
 
 /** 送る画像の上限。DeepSeek への転送量と費用を抑える（サムネ 512px の webp は数十 KB） */
 const SEND_MAX_BYTES = 4 * 1024 * 1024;
 const SEND_EDGE = 1024;
+/** DeepSeek が受ける画像の 1 辺の上限（画素）。原本をそのまま送る時はここで先に断る */
+const SEND_MAX_EDGE = 8192;
 
 const MIME_BY_EXT: Record<string, string> = {
   jpg: "image/jpeg",
@@ -64,7 +68,11 @@ async function imageToSend(
   // 動画は代表のコマ（サムネ）だけを送る。画像もまずサムネ（縮小済みの webp）を使い、転送量を抑える
   const thumb = await env.META.get(`${SYSTEM_PREFIX}thumbs/${lib}/${key}.webp`);
   if (thumb && thumb.size <= SEND_MAX_BYTES) {
-    return { bytes: new Uint8Array(await thumb.arrayBuffer()), mime: "image/webp" };
+    const bytes = new Uint8Array(await thumb.arrayBuffer());
+    // 置き場は .webp だが、JPEG のサムネが入る事がある（handleThumb）。中身で型を決める
+    const mime = sniffThumbType(bytes);
+    if (!mime) throw new HttpError(422, "image_format_unsupported");
+    return { bytes, mime };
   }
   if (!IMAGE_EXT.test(key)) throw new HttpError(409, "thumb_missing");
   const orig = await bucket.get(key);
@@ -79,5 +87,10 @@ async function imageToSend(
   const mime = MIME_BY_EXT[ext];
   if (!mime) throw new HttpError(422, "image_format_unsupported");
   if (orig.size > SEND_MAX_BYTES) throw new HttpError(413, "image_too_large");
-  return { bytes: new Uint8Array(await orig.arrayBuffer()), mime };
+  const bytes = new Uint8Array(await orig.arrayBuffer());
+  const size = imageSize(bytes);
+  if (size && Math.max(size.width, size.height) > SEND_MAX_EDGE) {
+    throw new HttpError(422, "image_dimensions_too_large");
+  }
+  return { bytes, mime };
 }

@@ -48,6 +48,7 @@ String titleErrorText(Object e) {
       case 'image_not_convertible':
       case 'image_format_unsupported':
       case 'image_too_large':
+      case 'image_dimensions_too_large':
         return 'この画像は案を出す形に変換できませんでした。手で入力できます。';
       case 'consent_required':
         return '送信の許可が確認できませんでした。';
@@ -101,7 +102,7 @@ class _TitleEditDialogState extends State<_TitleEditDialog> {
         content: Text(
           widget.item.isVideo
               ? '代表の1コマを縮小して、外部サービス（DeepSeek）へ送り、名前の案を作ります。送ってよいですか？'
-              : '写真を縮小して、外部サービス（DeepSeek）へ送り、名前の案を作ります。送ってよいですか？',
+              : '写真は縮小した画像を、外部サービス（DeepSeek）へ送り、名前の案を作ります。縮小した画像がまだ無い写真は、縮小せず原本を送ります。原本には撮影した場所などの情報（Exif）が入っている場合があります。送ってよいですか？',
         ),
         actions: [
           TextButton(
@@ -162,9 +163,9 @@ class _TitleEditDialogState extends State<_TitleEditDialog> {
       _error = null;
     });
     try {
-      await widget.api.setTitle(widget.lib, widget.item.key, t);
+      final saved = await widget.api.setTitle(widget.lib, widget.item.key, t);
       if (!mounted) return;
-      Navigator.of(context).pop(TitleEditResult(t));
+      Navigator.of(context).pop(TitleEditResult(saved));
     } on Object catch (e) {
       if (!mounted) return;
       setState(() {
@@ -176,6 +177,14 @@ class _TitleEditDialogState extends State<_TitleEditDialog> {
 
   @override
   Widget build(BuildContext context) {
+    // 保存の最中は閉じさせない（閉じると、保存できたのに画面が古い名前のままになる）
+    return PopScope(
+      canPop: !_busy,
+      child: _dialog(context),
+    );
+  }
+
+  Widget _dialog(BuildContext context) {
     return AlertDialog(
       title: const Text('名前を付ける'),
       content: SingleChildScrollView(

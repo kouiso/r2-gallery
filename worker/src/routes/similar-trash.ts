@@ -11,6 +11,7 @@ import { similarLimits, writable } from "../lib/env";
 import { dropHashesBestEffort, hashBudget, validHash } from "../lib/hashes";
 import { assertUserKey, HttpError, json, readJson } from "../lib/http";
 import { moveBackFromTrash, moveObject } from "../lib/objects";
+import { renameTitlesBestEffort } from "../lib/titles";
 import { compareSigs, extOf, type Label, type PairMeta } from "../lib/similar/core";
 import { exactRows, exactSide, loadHashesCached, loadShard, shardOf } from "../lib/similar/store";
 import type { Shard } from "../lib/similar/store";
@@ -342,6 +343,13 @@ export async function handleSimilarTrash(
   };
   if (entry.del || entry.put) await journalBestEffort(env, lib, entry, ctx);
   await dropHashesBestEffort(env, lib, trashed);
+  await renameTitlesBestEffort(
+    env,
+    lib,
+    items.flatMap((i) =>
+      i.phase === "moved" || i.phase === "stuck" ? [{ from: i.key, to: i.trashKey }] : [],
+    ),
+  );
 
   return json({
     results: items.map((it) =>
@@ -764,6 +772,11 @@ export async function handleSimilarUndo(
     items.filter((i) => i.ok && i.memberships),
     HEAD_PARALLEL,
     async (it) => deleteSidecarBestEffort(env, trashAlbumsPath(lib, it.trashKey)),
+  );
+  await renameTitlesBestEffort(
+    env,
+    lib,
+    items.filter((i) => i.ok).map((i) => ({ from: i.trashKey, to: i.key })),
   );
 
   return json({

@@ -280,8 +280,14 @@ class ApiClient {
   }
 
   /// 写真・動画の表示名を保存する。[title] が null なら名前を外す（key は変わらない）。
-  Future<void> setTitle(String libId, String key, String? title) =>
-      sendJson('PUT', '${_lib(libId)}/title', body: {'key': key, 'title': title});
+  /// 返すのは Worker が保存した名前（空白を畳んだ形）。外した時は null。
+  Future<String?> setTitle(String libId, String key, String? title) async {
+    final res = await sendJson('PUT', '${_lib(libId)}/title',
+        body: {'key': key, 'title': title});
+    if (title == null) return null;
+    final saved = res is Map ? res['title'] : null;
+    return saved is String && saved.trim().isNotEmpty ? saved.trim() : title;
+  }
 
   /// DeepSeek の名前の案を1つ受け取る。保存はしない。
   /// [consent] が true の時だけ Worker は画像を送る（利用者の許可を取った後にだけ呼ぶ）。

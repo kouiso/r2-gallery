@@ -46,6 +46,8 @@ export async function suggestTitle(
       body: JSON.stringify({
         model: env.DEEPSEEK_MODEL || DEFAULT_MODEL,
         max_tokens: 60,
+        // 既定の思考モードだと思考が max_tokens を使い切り、本文が空（ai_empty）になる。短い名前だけなので切る
+        thinking: { type: "disabled" },
         messages: [
           {
             role: "user",

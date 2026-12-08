@@ -58,8 +58,9 @@ npx wrangler secret put DEEPSEEK_API_KEY      # DeepSeek の API キー（値は
 ```
 
 - キーが無い Worker では案の口が `503 ai_not_configured` を返す。アプリはエラーを出し、手入力で名前を付けられる。
-- 画像はサムネ（縮小済みの WebP）を送る。動画も代表のコマ（サムネ）だけを送る。サムネが無い画像は原本を送り（JPEG・PNG・GIF・WebP、4 MiB まで）、HEIC は JPEG へ縮小変換してから送る。
-- 送る前にアプリが利用者へ確認し、`consent: true` が無い要求は Worker が 403 で断る。
+- 画像はサムネ（縮小済みの WebP か JPEG）を送る。動画も代表のコマ（サムネ）だけを送る。サムネが無い画像は原本を縮小せずに送る（JPEG・PNG・GIF・WebP、4 MiB まで・1 辺 8192 画素まで。超える物は `413 image_too_large`・`422 image_dimensions_too_large`）。原本には位置情報などの Exif が入っている場合がある。
+- サムネが無い HEIC は JPEG へ縮小変換してから送る。この変換には Cloudflare Images の binding（`IMAGES`）が要る。`wrangler.example.toml` では `[images]` がコメントアウトされており、有効にしないとサムネの無い HEIC は `422 image_not_convertible` になる（サムネがあればそれを送るので変換は要らない）。変換できる原本は 20 MiB まで。Cloudflare Images は課金があるため、使う時だけ有効にする。
+- 送る前にアプリが利用者へ確認し（サムネが無い写真は原本を送る事も文面に書く）、`consent: true` が無い要求は Worker が 403 で断る。
 
 ## 手元で動かす
 

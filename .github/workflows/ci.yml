@@ -66,21 +66,15 @@ jobs:
       - name: Install Capacitor dependencies
         working-directory: capacitor
         run: npm ci
-      - name: Build Capacitor web shell
-        working-directory: capacitor
-        run: npm run build
       - name: Install Kotlin compiler
         run: |
           curl -fsSL https://github.com/JetBrains/kotlin/releases/download/v2.1.21/kotlin-compiler-2.1.21.zip -o "$RUNNER_TEMP/kotlin-compiler.zip"
           echo "1ba08a8b45da99339a0601134cc037b54cf85e9bc0edbe76dcbd27c2d684a977  $RUNNER_TEMP/kotlin-compiler.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/kotlin-compiler.zip" -d "$RUNNER_TEMP/kotlin-compiler"
           echo "$RUNNER_TEMP/kotlin-compiler/kotlinc/bin" >> "$GITHUB_PATH"
-      - name: Run Kotlin JVM PoC tests
-        run: |
-          for script in capacitor/poc/*/run-jvm-tests.sh; do
-            [ -e "$script" ] || continue
-            sh "$script"
-          done
+      - name: Test Capacitor PoC
+        working-directory: capacitor
+        run: npm test
       - name: Sync Capacitor Android project
         working-directory: capacitor
         run: npx cap sync android

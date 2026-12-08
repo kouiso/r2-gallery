@@ -31,10 +31,12 @@
 ### Task 1: multipart 台帳の再開判定を硬くする
 
 **Files:**
+
 - Modify: `capacitor/poc/d4/src/main/kotlin/app/r2gallery/poc/d4/R2Transfer.kt`
 - Test: `capacitor/poc/d4/src/test/kotlin/app/r2gallery/poc/d4/R2TransferTest.kt`
 
 **Interfaces:**
+
 - Produces: `TransferLedger.read()`, `TransferLedger.write(parts)`, `R2Transfer.pending(size, source)`, `R2Transfer.markUploaded(part, digest, etag)`
 
 - [x] **Step 1: failing tests**
@@ -57,10 +59,12 @@ Expected: `D4-JVM-TEST PASS ... failurePaths=true`
 ### Task 2: 認証済み復号だけを最終出力へ置く
 
 **Files:**
+
 - Modify: `capacitor/poc/d4/src/main/kotlin/app/r2gallery/poc/d4/R2Transfer.kt`
 - Test: `capacitor/poc/d4/src/test/kotlin/app/r2gallery/poc/d4/R2TransferTest.kt`
 
 **Interfaces:**
+
 - Produces: `StreamingBin.encryptFile(input, output, dek, iv)`, `StreamingBin.decryptFile(input, output, dek)`
 
 - [x] **Step 1: failing tests**
@@ -83,6 +87,7 @@ Expected: `D4-JVM-TEST PASS ... smallRoundTrip=true ... failurePaths=true`
 ### Task 3: 17MiB強の暗号化と Dart/Kotlin 相互運用を再現可能にする
 
 **Files:**
+
 - Create: `capacitor/poc/d4/fixtures/generate_kotlin_interop.kt`
 - Modify: `capacitor/poc/d4/fixtures/generate_interop.dart`
 - Create: `capacitor/poc/d4/fixtures/pubspec.yaml`
@@ -91,6 +96,7 @@ Expected: `D4-JVM-TEST PASS ... smallRoundTrip=true ... failurePaths=true`
 - Test: `capacitor/poc/d4/src/test/kotlin/app/r2gallery/poc/d4/R2TransferTest.kt`
 
 **Interfaces:**
+
 - Consumes: `StreamingBin.decryptFile`
 - Produces: `fixtures/flutter-cryptography-2.9.0.bin`, `run-fixture-generation.sh`
 
@@ -113,24 +119,33 @@ Expected: `D4-JVM-TEST PASS ... largeCipherVerified=true ... dartFixture=true`
 ### Task 4: Android bridge と CI/文書の整合を取る
 
 **Files:**
+
 - Modify: `capacitor/android/app/src/main/AndroidManifest.xml`
 - Modify: `capacitor/android/app/src/main/java/app/r2gallery/MainActivity.kt`
 - Modify: `capacitor/README.md`
 - Modify: `capacitor/poc/d4/run-jvm-tests.sh`
+- Create: `capacitor/scripts/run-poc-tests.mjs`
+- Modify: `capacitor/package.json`
+- Modify: `.github/workflows/ci.yml`
 
 **Interfaces:**
-- Produces: registered `R2TransferPlugin`, INTERNET permission, reproducible version log in `D4-JVM-ENV`
 
-- [x] **Step 1: implement**
+- Produces: registered `R2TransferPlugin`, INTERNET permission, reproducible version log in `D4-JVM-ENV`, `npm test` からの全 PoC 実行
 
-plugin を MainActivity で登録し、INTERNET permission を足す。README の Kotlin/JVM PoC 一覧へ d4 を足す。JVM test は head・kotlinc・java version を出力する。
+- [x] **Step 1: verify red**
 
-- [x] **Step 2: verify green locally**
+`capacitor/package.json` の `test` を `npm run build && node scripts/run-poc-tests.mjs` へ先に変え、script 未作成の状態で `npm test` が `MODULE_NOT_FOUND` で失敗することを確認する。
 
-Run: `mise exec kotlin@2.1.21 -- sh run-jvm-tests.sh`
-Expected: PASS line with `failurePaths=true`
+- [x] **Step 2: implement**
 
-- [ ] **Step 3: verify green in CI**
+plugin を MainActivity で登録し、INTERNET permission を足す。README の Kotlin/JVM PoC 一覧へ d4 を足す。JVM test は head・kotlinc・java version を出力する。`run-poc-tests.mjs` は `poc/*/run-jvm-tests.sh` を列挙して実行し、CI は `npm test` を呼ぶ。
+
+- [x] **Step 3: verify green locally**
+
+Run: `mise exec kotlin@2.1.21 -- npm test`
+Expected: vite build pass の後に D2/D4 両方の JVM PASS
+
+- [ ] **Step 4: verify green in CI**
 
 Run: push 後の `capacitor-poc` job
 Expected: Kotlin compiler 2.1.21 + Java 21 で `D4-JVM-TEST PASS`

@@ -299,6 +299,37 @@ describe("upstream format checker regressions", () => {
     expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
   });
 
+
+  it("does not count a fence that starts on the list marker line", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n\n- ```md\n  ## 関連 Issue\n  Refs #247\n  ```\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems.join("\n")).toContain("関連Issue");
+  });
+
+  it("keeps a real reference after a list-indented fence", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n\n- item\n  ## 関連 Issue\n    ```md\n    例\n    ```\n    Refs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not count headings or references inside indented code", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n\n    - 例\n    ## 関連 Issue\n    Refs #247\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems.join("\n")).toContain("関連Issue");
+  });
+
+  it("ends the list at an outside HTML comment before indented code", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n\n- item\n<!--\n-->\n    ## 関連 Issue\n    Refs #247\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems.join("\n")).toContain("関連Issue");
+  });
+
   it("detects an email address followed immediately by dashes", () => {
     const r = caller.runPublicCheck("連絡先は user@example.com----");
     expect(r.ok).toBe(false);

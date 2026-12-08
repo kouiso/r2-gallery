@@ -23,6 +23,7 @@ import json
 import os
 import re
 import sys
+import textwrap
 from pathlib import Path
 
 ISSUE_SECTIONS = [
@@ -86,19 +87,21 @@ def valid_fence_opening(parsed):
 
 
 def scan_list_fences(text):
-    """リスト内フェンスの位置と、行ごとの内側のリストの字下げを返す。
+    """リスト内フェンスの位置、行ごとの字下げ、コード行を返す。
 
     逆順に親らしき箇条書きを探すと、直前のコード例の中の箇条書きを親と
-    取り違える。フェンスとリストはどちらも前から終わりが決まるので、
-    ここでは前向きに両方の状態だけを読む。段落の遅延連結以外の容器は
-    扱わず、字下げが足りない行でリストを終える簡易な読み方に留める。
+    取り違える。フェンス・字下げコード・リストの容器はどれも前から終わりが
+    決まるので、前向きに状態だけを読む。段落の遅延連結を考え、段落を
+    継続できる行は字下げコードにしない。
     """
     lines = text.splitlines()
     out = {}
     line_containers = {}
+    code_lines = set()
     containers = []
     fence = None
-    in_scan_comment = False
+    comment_owner = None
+    in_indented_code = False
     can_lazy_continue = False
 
     def current_container(indent=None):
@@ -110,6 +113,8 @@ def scan_list_fences(text):
     for line_no, line in enumerate(lines):
         indent = indent_width(line)
         parsed = parse_fence_line(line)
+        stripped = line.lstrip(" \t")
+        blank = not line.strip()
 
         if fence is not None:
             open_marker, low, high = fence
@@ -122,68 +127,108 @@ def scan_list_fences(text):
             )
             if is_closer:
                 line_containers[line_no] = low
+                code_lines.add(line_no)
                 fence = None
                 can_lazy_continue = False
                 continue
-            if line.strip() and indent < low:
+            if not blank and indent < low:
                 fence = None
                 containers = [content_indent for content_indent in containers if content_indent <= indent]
             else:
                 line_containers[line_no] = low
+                code_lines.add(line_no)
                 continue
 
-        stripped = line.lstrip(" \t")
-        if in_scan_comment:
+        if comment_owner is not None:
             line_containers[line_no] = current_container()
             if "-->" in line:
-                in_scan_comment = False
-            continue
-        comment_parent = current_container(indent)
-        if indent - comment_parent <= 3 and stripped.startswith("<!--"):
-            line_containers[line_no] = current_container()
-            if stripped.find("-->", 4) == -1:
-                in_scan_comment = True
-            can_lazy_continue = False
-            continue
+                comment_owner = None
+                can_lazy_continue = False
+                continue
+            if not blank and indent < comment_owner:
+                comment_owner = None
+                containers = [content_indent for content_indent in containers if content_indent <= indent]
+            else:
+                continue
 
-        if not line.strip():
-            line_containers[line_no] = current_container()
-            can_lazy_continue = False
-            continue
-
+        parent_candidate = current_container(indent)
+        relative_indent = indent - parent_candidate
         item = LIST_ITEM.match(line)
-        structural = bool(parsed or item or HEADING.match(line) or THEMATIC_BREAK.match(line))
+        heading = HEADING.match(line)
+        opening = valid_fence_opening(parsed)
+        block_comment = relative_indent <= 3 and stripped.startswith("<!--")
+        structural = bool(
+            relative_indent <= 3
+            and (item or opening or heading or THEMATIC_BREAK.match(line) or block_comment)
+        )
+
+        if in_indented_code:
+            if blank:
+                line_containers[line_no] = parent_candidate
+                code_lines.add(line_no)
+                continue
+            if relative_indent >= 4:
+                line_containers[line_no] = parent_candidate
+                code_lines.add(line_no)
+                continue
+            in_indented_code = False
+
+        if blank:
+            line_containers[line_no] = parent_candidate
+            can_lazy_continue = False
+            continue
+
         if can_lazy_continue and not structural:
-            line_containers[line_no] = current_container()
+            line_containers[line_no] = parent_candidate
             continue
 
         containers = [content_indent for content_indent in containers if content_indent <= indent]
         parent = current_container(indent)
+        relative_indent = indent - parent
         line_containers[line_no] = parent
 
-        if item:
-            content_indent = list_content_indent(item)
-            if content_indent not in containers:
-                containers.append(content_indent)
-            can_lazy_continue = True
-            continue
-
-        opening = valid_fence_opening(parsed)
-        if opening:
-            low = parent
-            high = low + 3
-            in_list = bool(containers) and low <= indent <= low + 3
-            if in_list:
-                out[line_no] = (low, high)
-            if indent <= 3 or in_list:
-                fence = (opening[1], low, high)
+        if block_comment:
+            if stripped.find("-->", 4) == -1:
+                comment_owner = parent
             can_lazy_continue = False
             continue
 
-        can_lazy_continue = not (HEADING.match(line) or THEMATIC_BREAK.match(line))
+        if item and relative_indent <= 3:
+            content_indent = list_content_indent(item)
+            if content_indent not in containers:
+                containers.append(content_indent)
+            item_content = line[item.end():]
+            item_fence = valid_fence_opening(parse_fence_line(item_content))
+            if item_fence:
+                low = content_indent
+                high = low + 3
+                out[line_no] = (low, high)
+                fence = (item_fence[1], low, high)
+                code_lines.add(line_no)
+                can_lazy_continue = False
+            else:
+                can_lazy_continue = True
+            continue
 
-    return out, line_containers
+        if opening and relative_indent <= 3:
+            low = parent
+            high = low + 3
+            if containers:
+                out[line_no] = (low, high)
+            fence = (opening[1], low, high)
+            code_lines.add(line_no)
+            can_lazy_continue = False
+            continue
 
+        if relative_indent >= 4:
+            in_indented_code = True
+            code_lines.add(line_no)
+            can_lazy_continue = False
+            continue
+
+        can_lazy_continue = not (heading or THEMATIC_BREAK.match(line))
+
+    return out, line_containers, code_lines
 
 def list_indented_fence_lines(text):
     """リストの中で開くフェンスの行ごとに、親リストの字下げ範囲を返す。"""
@@ -213,24 +258,35 @@ def strip_html_comments(text):
     そこから後続の本文まで消さない。Markdown パーサを持ち込まず、コメント・
     バッククートのコードスパン・フェンスだけを状態機械で読む。
     """
-    list_indented, line_containers = scan_list_fences(text)
+    list_indented, line_containers, code_lines = scan_list_fences(text)
     list_indented_starts = {}
     line_container_starts = {}
+    code_line_starts = set()
     position = 0
     for line_no, line in enumerate(text.splitlines(keepends=True)):
         if line_no in list_indented:
             list_indented_starts[position] = list_indented[line_no]
         line_container_starts[position] = line_containers.get(line_no, 0)
+        if line_no in code_lines:
+            code_line_starts.add(position)
         position += len(line)
     out = []
     i = 0
     in_comment = False
+    in_comment_owner = None
     code_ticks = 0
     fence = None
     at_line_start = True
     line_blank = True
     end_of_text = len(text)
     while i < end_of_text:
+        if at_line_start and not in_comment and code_ticks == 0 and i in code_line_starts:
+            line_end = text.find("\n", i)
+            end = end_of_text if line_end == -1 else line_end + 1
+            out.append(text[i:end])
+            i = end
+            at_line_start = True
+            continue
         if at_line_start and not in_comment and code_ticks == 0:
             line_end = text.find("\n", i)
             line_end = end_of_text if line_end == -1 else line_end
@@ -276,9 +332,19 @@ def strip_html_comments(text):
         if in_comment:
             if text.startswith("-->", i):
                 in_comment = False
+                in_comment_owner = None
                 i += 3
                 at_line_start = False
                 continue
+            if at_line_start and in_comment_owner is not None:
+                line_end = text.find("\n", i)
+                line_end = end_of_text if line_end == -1 else line_end
+                if text[i:line_end].strip():
+                    container = line_container_starts.get(i, 0)
+                    if container < in_comment_owner:
+                        in_comment = False
+                        in_comment_owner = None
+                        continue
             if ch == "\n":
                 out.append(ch)
                 at_line_start = True
@@ -325,6 +391,7 @@ def strip_html_comments(text):
             text.find("-->", i + 4) != -1 or block_comment_start
         ):
             in_comment = True
+            in_comment_owner = container if block_comment_start else None
             i += 4
             at_line_start = False
             continue
@@ -431,32 +498,37 @@ def section_maps(text):
 
     def close(level):
         while open_sections and open_sections[-1][1] >= level:
-            title, _, buf, direct_buf = open_sections.pop()
+            title, _, buf, direct_buf, _ = open_sections.pop()
+            merge(title, "\n".join(buf), "\n".join(direct_buf))
+
+    def close_deeper(container):
+        while open_sections and open_sections[-1][4] > container:
+            title, _, buf, direct_buf, _ = open_sections.pop()
             merge(title, "\n".join(buf), "\n".join(direct_buf))
 
     # HTMLコメントの中の見出しは表示されないので、欄の判定へ入れない。
-    # コメントだけで囲んだ本文が通る抜け道を防ぐため、見出しを拾う前に外す。
+    # 行番号を保ったまま外すので、フェンスと字下げコードの判定は除去前の本文で行う。
+    # コメントを空白へ置き換えた後に読み直すと、空行でリストや字下げコードが
+    # 本来より早く終わって見えるため。
+    list_indented, line_containers, code_lines = scan_list_fences(text)
     text = strip_html_comments(text)
     out = {}
     direct_out = {}
     open_sections = []
-    fence = None
-    list_indented, line_containers = scan_list_fences(text)
     for line_no, line in enumerate(text.splitlines()):
-        if fence_closed_by_container(line, fence):
-            fence = None
-        fence = fence_after_line(line, fence, list_indented.get(line_no))
-        m = match_heading(line, line_containers.get(line_no, 0)) if fence is None else None
+        m = match_heading(line, line_containers.get(line_no, 0)) if line_no not in code_lines else None
         if m:
             level = len(m.group(1))
             close(level)
             # 見出しの行自体は親の集約本文に残す。小見出しだけが並んだ欄を、
             # is_empty で「見出しだけ」と判定できるようにするため。
-            for _, _, parent_buf, _ in open_sections:
+            for _, _, parent_buf, _, _ in open_sections:
                 parent_buf.append(line)
-            open_sections.append((m.group(2).strip(), level, [], []))
+            open_sections.append((m.group(2).strip(), level, [], [], line_containers.get(line_no, 0)))
         else:
-            for _, _, buf, _ in open_sections:
+            if line.strip():
+                close_deeper(line_containers.get(line_no, 0))
+            for _, _, buf, _, _ in open_sections:
                 buf.append(line)
             if open_sections:
                 open_sections[-1][3].append(line)
@@ -702,7 +774,7 @@ def check(text, kind, config=None):
         elif kind == "pr" and label == "関連Issue":
             strict = bool(((cfg or {}).get("pr") or {}).get("require_issue_link_keyword"))
             ref_bodies = [
-                strip_fenced_code(direct_body)
+                strip_fenced_code(textwrap.dedent(direct_body))
                 for title in candidate_titles
                 for direct_body in direct_found.get(title, [])
             ]

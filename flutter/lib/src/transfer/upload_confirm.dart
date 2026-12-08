@@ -410,7 +410,6 @@ Future<int> pickAndConfirmUpload(
           size: size is num ? size.toInt() : 0,
           mime: mimeForDeviceName(name),
           uri: m['uri'] as String?,
-          persistedUri: m['persisted'] == true,
         ));
       }
       // 退避先の空き − 512MB を超える一括は途中で尽きるので、積まずに理由を出す（決めた事 10）

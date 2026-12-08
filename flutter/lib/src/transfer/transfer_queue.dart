@@ -35,11 +35,9 @@ class UploadSource {
   final String? path;
 
   /// Android の content:// URI。写しを作らないピッカーの元。
-  /// persistedUri が立たない物の権利は画面が生きている間だけ
+  /// 権利は画面が生きている間だけ。積む時に持続権利を取れた行は台帳へ残せる
   final String? uri;
 
-  /// システム側が起動をまたぐ読む権利を返した URI か。退避前でも台帳へ残せる
-  final bool persistedUri;
   final Uint8List? bytes;
 
   /// パスで渡せない元（content:// など）を読む口。再起動後には読み直せない。
@@ -53,7 +51,6 @@ class UploadSource {
     required this.mime,
     this.path,
     this.uri,
-    this.persistedUri = false,
     this.bytes,
     this.reader,
     this.sha256,
@@ -65,7 +62,6 @@ class UploadSource {
       mime: mime,
       path: path,
       uri: uri,
-      persistedUri: persistedUri,
       bytes: bytes,
       reader: reader,
       sha256: hash);
@@ -146,6 +142,10 @@ class TransferTask {
   /// 一覧から外した行。書く時に記録から消す判断に使う
   bool _gone = false;
 
+  /// 最後に書き込みへ成功した台帳が持っていた退避先。失敗した書き込みは更新しない。
+  /// 持続権利は、退避先が台帳へ残った行だけ手放せる
+  String? _ledgerStagedPath;
+
   int _gen = 0;
   CancelToken? _token;
   Stream<List<int>> Function()? _reader;
@@ -215,6 +215,9 @@ typedef FileThumbMaker = Future<Uint8List?> Function(File file, String mime);
 /// content:// の URI から退避先ファイルへ写す口。テストで差し替える
 typedef UriStager = Future<void> Function(String uri, String dest);
 
+/// content:// の持続権利を取る口。取れた時だけ true。テストで差し替える
+typedef UriTaker = Future<bool> Function(String uri);
+
 /// content:// の持続権利を返す口。返せた時だけ true。テストで差し替える
 typedef UriReleaser = Future<bool> Function(String uri);
 
@@ -233,9 +236,11 @@ class TransferQueue extends ChangeNotifier {
     this.parallel = 2,
     this.stageParallel = 2,
     this.uriStager = _defaultUriStager,
+    this.uriTaker = _defaultUriTaker,
     this.uriReleaser = _defaultUriReleaser,
     this.thumbTimeout = const Duration(seconds: 20),
     this.netRetryDelay = const Duration(seconds: 15),
+    this.ledgerRetryDelay = const Duration(seconds: 5),
     this.stagedDeleteTimeout = const Duration(seconds: 5),
     this.multipartThreshold = ApiClient.multipartThreshold,
     this.partSize = 8 * 1024 * 1024,
@@ -264,12 +269,16 @@ class TransferQueue extends ChangeNotifier {
   /// Android の content:// を退避先へ写す口（upload_picker channel）。テストでは差し替える
   final UriStager uriStager;
 
+  /// Android の content:// の持続権利を取る口。テストでは差し替える
+  final UriTaker uriTaker;
+
   /// Android の content:// の持続権利を返す口。テストでは差し替える
   final UriReleaser uriReleaser;
 
   /// サムネ生成が長引く時に待つ上限。送り自体はサーバーに届いているので進める
   final Duration thumbTimeout;
   final Duration netRetryDelay;
+  final Duration ledgerRetryDelay;
   final Duration stagedDeleteTimeout;
   final int multipartThreshold;
   final int partSize;
@@ -307,6 +316,12 @@ class TransferQueue extends ChangeNotifier {
   final Completer<void> _restored = Completer<void>();
   final Set<TransferTask> _completing = {};
 
+  /// これから積む URI の数。返却がこの間に走ると、取り直した権利まで剥がす
+  final Map<String, int> _uriRetainIntents = {};
+
+  /// URI ごとの返却。取り直しは返し終わるまで待って順序を付ける
+  final Map<String, Future<void>> _uriReleases = {};
+
   /// 接続endpoint→トークン。行の記録には書かず、秘密置き場に1つだけ置く
   final Map<String, String> _conns = {};
   bool _connsDirty = false;
@@ -316,6 +331,7 @@ class TransferQueue extends ChangeNotifier {
   int _written = 0;
   final LinkedHashMap<String, TransferTask> _dirty = LinkedHashMap();
   final List<({int at, Completer<void> done})> _waiters = [];
+  final Map<String, Timer> _ledgerRetries = {};
   Future<void>? _ledgerLoop;
   Directory? _stage;
   int _seq = 0;
@@ -343,6 +359,9 @@ class TransferQueue extends ChangeNotifier {
 
   static Future<void> _defaultUriStager(String uri, String dest) =>
       UploadPickerChannel.instance.copyToFile(uri, dest);
+
+  static Future<bool> _defaultUriTaker(String uri) =>
+      UploadPickerChannel.instance.takeUriPermission(uri);
 
   static Future<bool> _defaultUriReleaser(String uri) =>
       UploadPickerChannel.instance.releaseUriPermission(uri);
@@ -445,13 +464,31 @@ class TransferQueue extends ChangeNotifier {
           t.memory != null ||
           transientUnstaged) {
         await _ledger.deleteRow(t.id);
+        t._ledgerStagedPath = null;
       } else {
-        await _ledger.writeRow(t.id, jsonEncode(t.toLedger()));
+        final row = t.toLedger();
+        await _ledger.writeRow(t.id, jsonEncode(row));
+        t._ledgerStagedPath = row['stagedPath'] as String?;
+      }
+      _ledgerRetries.remove(t.id)?.cancel();
+      // 失敗した書き込みのやり直しがここで初めて成功することがある。
+      // 台帳ループを待たずに返却判定へ回し、権利だけが残る状態を避ける
+      if (t.isUpload && t.persistedUri && t.sourceUri != null) {
+        unawaited(_releaseUriPermissionIfUnused(t));
       }
     } catch (e) {
-      // 書けなくても今の転送は続ける。落とされた時に戻せる範囲が狭くなるだけ
+      // 書けなかった行を落とすと退避済みでも再起動で消える。転送とは別に書き直す
       debugPrint('transfer ledger not saved: $e');
+      _scheduleLedgerRetry(t);
     }
+  }
+
+  void _scheduleLedgerRetry(TransferTask t) {
+    if (!_persistOn || _disposed || _ledgerRetries.containsKey(t.id)) return;
+    _ledgerRetries[t.id] = Timer(ledgerRetryDelay, () {
+      _ledgerRetries.remove(t.id);
+      if (!_disposed) unawaited(_persistRows([t]));
+    });
   }
 
   /// 接続のトークンは行の記録に書かず、接続ごとの表として秘密置き場に1回だけ書く
@@ -670,6 +707,7 @@ class TransferQueue extends ChangeNotifier {
     final suri = e['sourceUri'];
     if (suri is String) t.sourceUri = suri;
     t.persistedUri = e['persistedUri'] == true;
+    if (staged is String) t._ledgerStagedPath = staged;
     final key = e['key'], uploadId = e['uploadId'], parts = e['parts'];
     var stagedOk = false;
     if (staged is String) {
@@ -716,51 +754,84 @@ class TransferQueue extends ChangeNotifier {
   Future<List<TransferTask>> enqueueUploads(
       String lib, List<UploadSource> sources,
       {String? albumId}) async {
-    await _restored.future;
-    final conn = _connOf();
-    await _rememberConn(conn);
-    final added = <TransferTask>[];
-    for (final s in sources) {
-      final t = TransferTask(
-        id: 'u${++_seq}',
-        kind: 'up',
-        lib: lib,
-        name: normalizeDeviceName(s.name, s.mime),
-        size: s.size,
-        mime: s.mime,
-        status: TransferStatus.preparing,
-      )
-        ..sourcePath = s.path
-        ..sourceUri = s.uri
-        ..persistedUri = s.persistedUri
-        ..memory = s.bytes
-        ..sha256 = s.sha256
-        ..connEndpoint = conn?.endpoint
-        ..connToken = conn?.token
-        ..albumId = albumId
-        .._reader = s.reader;
-      if (t.memory != null) {
-        t.size = t.memory!.length;
-        t.status = TransferStatus.queued;
-      } else if (t.sourcePath == null && t.sourceUri == null && t._reader == null) {
-        t.status = TransferStatus.error;
-        t.error = 'ファイルを読み込めませんでした';
-      }
-      _tasks.add(t);
-      added.add(t);
+    // 取り直しと返却の順序を付ける印は最初の await より先に立てる。
+    // ここが無いと、確認中の再選択を知らない返却が新しい権利まで剥がす。
+    final retainUris = [for (final s in sources) if (s.uri != null) s.uri!];
+    for (final uri in retainUris) {
+      _uriRetainIntents[uri] = (_uriRetainIntents[uri] ?? 0) + 1;
     }
-    // 端末のファイルパスか持続権利のある content:// は再起動後も同じ元から退避し直せるので先に残す。
-    // 権利の無い content:// と reader だけの行は _writeOrDrop でも落とすが、ここで無駄な
-    // 書き込み依頼を積まない。退避が済んだ時点で _stageOne が確定する。
-    final durableSources = [
-      for (final t in added)
-        if (t.sourcePath != null || (t.sourceUri != null && t.persistedUri)) t
-    ];
-    if (durableSources.isNotEmpty) await _persistRows(durableSources);
-    _pumpStage();
-    _changed();
-    _pump();
-    return added;
+    try {
+      await _restored.future;
+      final conn = _connOf();
+      await _rememberConn(conn);
+      final added = <TransferTask>[];
+      for (final s in sources) {
+        final uri = s.uri;
+        final persistedUri =
+            uri == null ? false : await _takeUriPermission(uri);
+        final t = TransferTask(
+          id: 'u${++_seq}',
+          kind: 'up',
+          lib: lib,
+          name: normalizeDeviceName(s.name, s.mime),
+          size: s.size,
+          mime: s.mime,
+          status: TransferStatus.preparing,
+        )
+          ..sourcePath = s.path
+          ..sourceUri = uri
+          ..persistedUri = persistedUri
+          ..memory = s.bytes
+          ..sha256 = s.sha256
+          ..connEndpoint = conn?.endpoint
+          ..connToken = conn?.token
+          ..albumId = albumId
+          .._reader = s.reader;
+        if (t.memory != null) {
+          t.size = t.memory!.length;
+          t.status = TransferStatus.queued;
+        } else if (t.sourcePath == null && t.sourceUri == null && t._reader == null) {
+          t.status = TransferStatus.error;
+          t.error = 'ファイルを読み込めませんでした';
+        }
+        _tasks.add(t);
+        added.add(t);
+      }
+      // 端末のファイルパスか持続権利のある content:// は再起動後も同じ元から退避し直せるので先に残す。
+      // 権利の無い content:// と reader だけの行は _writeOrDrop でも落とすが、ここで無駄な
+      // 書き込み依頼を積まない。退避が済んだ時点で _stageOne が確定する。
+      final durableSources = [
+        for (final t in added)
+          if (t.sourcePath != null || (t.sourceUri != null && t.persistedUri)) t
+      ];
+      if (durableSources.isNotEmpty) await _persistRows(durableSources);
+      _pumpStage();
+      _changed();
+      _pump();
+      return added;
+    } finally {
+      for (final uri in retainUris) {
+        final left = (_uriRetainIntents[uri] ?? 1) - 1;
+        if (left <= 0) {
+          _uriRetainIntents.remove(uri);
+        } else {
+          _uriRetainIntents[uri] = left;
+        }
+      }
+    }
+  }
+
+  /// 返却の途中なら終わるまで待ってから取り直す。同じ URI の権利は1つだけなので、
+  /// 返しながら取ると返却が新しい権利まで剥がす。
+  Future<bool> _takeUriPermission(String uri) async {
+    final release = _uriReleases[uri];
+    if (release != null) await release;
+    try {
+      return await uriTaker(uri);
+    } on Exception catch (e) {
+      debugPrint('persisted uri permission not taken: $e');
+      return false;
+    }
   }
 
   /// 選んだ写真・動画をオフライン保存に積む。保存済みのものと積んだばかりのものは積み直さない。
@@ -881,16 +952,44 @@ class TransferQueue extends ChangeNotifier {
   }
 
   /// 退避済み・取り消し済みの行が持っている持続権利を返す。
-  /// 同じ URI をまだ退避していない行があれば、その行の再起動復帰を壊すので返さない。
+  /// 同じ URI を使う行に、退避先が台帳へ残っていない物があれば返さない。
   Future<void> _releaseUriPermissionIfUnused(TransferTask t) async {
     final uri = t.sourceUri;
     if (!t.persistedUri || uri == null) return;
-    final shared = _tasks.any((o) =>
-        !identical(o, t) &&
-        o.sourceUri == uri &&
-        o.persistedUri &&
-        o.stagedPath == null);
-    if (shared) return;
+    if (_uriRetainIntents[uri] != null) return;
+    final needed = _tasks.any((o) => o.sourceUri == uri && _needsUriForRestore(o));
+    if (needed) return;
+    final running = _uriReleases[uri];
+    if (running != null) {
+      await running;
+      return;
+    }
+    final release = Completer<void>();
+    _uriReleases[uri] = release.future;
+    try {
+      await _releaseUriPermissionNow(uri);
+    } finally {
+      // 待っている側が動き出す前に外す。外すより先に終わらせると、
+      // 完了済みの同じ future を見た返しが取り直しと重なる
+      if (_uriReleases[uri] == release.future) _uriReleases.remove(uri);
+      if (!release.isCompleted) release.complete();
+    }
+  }
+
+  /// この行が再起動後にまだ URI へ戻る可能性があるか。
+  /// 退避先が台帳へ残った行・終わった行は、元の権利が無くても復帰できる。
+  bool _needsUriForRestore(TransferTask row) {
+    if (!row.persistedUri || row.sourceUri == null) return false;
+    if (row._gone ||
+        _completing.contains(row) ||
+        row.status == TransferStatus.done ||
+        row.status == TransferStatus.cancelled) {
+      return false;
+    }
+    return row.stagedPath == null || row._ledgerStagedPath != row.stagedPath;
+  }
+
+  Future<void> _releaseUriPermissionNow(String uri) async {
     final bool released;
     try {
       released = await uriReleaser(uri);
@@ -900,8 +999,7 @@ class TransferQueue extends ChangeNotifier {
       return;
     }
     if (!released) return;
-    // 同じ URI の行は退避済みの物だけ残っている。返した権利を復帰の根拠にしたまま
-    // 台帳へ残すと、再起動後に読めない元へ戻りに行くので全部外す
+    // 返した権利を復帰の根拠にしたまま台帳へ残すと、再起動後に読めない元へ戻りに行くので外す
     final rows = _tasks
         .where((o) => o.sourceUri == uri && o.persistedUri)
         .toList();
@@ -1549,6 +1647,10 @@ class TransferQueue extends ChangeNotifier {
       w.cancel();
     }
     _waits.clear();
+    for (final w in _ledgerRetries.values) {
+      w.cancel();
+    }
+    _ledgerRetries.clear();
     _done.close();
     super.dispose();
   }

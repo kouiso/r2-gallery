@@ -290,6 +290,18 @@ class MemLegacyLedger implements LedgerStore {
   Future<void> write(String json) async => value = json;
 }
 
+/// 書き込み失敗を起こせる台帳。失敗しても件数は数える
+class FailingWriteLedger extends MemLedger {
+  bool failWrites = false;
+  int writeCount = 0;
+  @override
+  Future<void> writeRow(String id, String json) async {
+    writeCount++;
+    if (failWrites) throw StateError('write failed');
+    await super.writeRow(id, json);
+  }
+}
+
 /// 指定した条件の書き込みを 1 回だけ止めておける台帳（完了の書き込みが遅い端末を真似る）。
 /// holdWhen には書き込み後の全行を旧形式と同じ配列JSONにした文字列を渡す
 class GateLedger extends MemLedger {
@@ -427,8 +439,10 @@ void main() {
     FileThumbMaker? makeThumb,
     int stageParallel = 2,
     Duration thumbTimeout = const Duration(seconds: 20),
+    Duration ledgerRetryDelay = const Duration(milliseconds: 20),
     Future<bool> Function(Uint8List bytes)? canDecode,
     UriStager? uriStager,
+    UriTaker? uriTaker,
     UriReleaser? uriReleaser,
   }) {
     final q = TransferQueue(
@@ -442,12 +456,14 @@ void main() {
       multipartThreshold: threshold,
       partSize: part,
       netRetryDelay: const Duration(milliseconds: 50),
+      ledgerRetryDelay: ledgerRetryDelay,
       stagedDeleteTimeout: stagedDeleteTimeout,
       makeThumb: makeThumb,
       stageParallel: stageParallel,
       thumbTimeout: thumbTimeout,
       canDecode: canDecode,
       uriStager: uriStager ?? (uri, dest) => throw StateError('no stager'),
+      uriTaker: uriTaker ?? (uri) async => false,
       uriReleaser: uriReleaser ?? (uri) async => false,
       configured: () => api.conn != null,
     );
@@ -539,17 +555,19 @@ void main() {
 
     test('持続権利のある content:// は退避前でも台帳から復帰する', () async {
       final neverCopied = Completer<void>();
-      final first = make(uriStager: (uri, dest) async {
-        await neverCopied.future;
-      });
+      final first = make(
+        uriStager: (uri, dest) async {
+          await neverCopied.future;
+        },
+        uriTaker: (uri) async => true,
+      );
       await first.restore();
       await first.enqueueUploads('lib', [
         UploadSource(
             name: 'a.jpg',
             size: 500,
             mime: 'image/jpeg',
-            uri: 'content://media/1',
-            persistedUri: true),
+            uri: 'content://media/1'),
       ]);
       await until(() => first.stagingCount == 1, what: 'staging');
       expect(ledger.rows['u1'], contains('"persistedUri":true'));
@@ -575,6 +593,7 @@ void main() {
         uriStager: (uri, dest) async {
           await File(dest).writeAsBytes(bytesOf(500));
         },
+        uriTaker: (uri) async => true,
         uriReleaser: (uri) async {
           sawStagedLedgerBeforeRelease =
               ledger.rows['u1']?.contains('"stagedPath"') ?? false;
@@ -588,8 +607,7 @@ void main() {
             name: 'a.jpg',
             size: 500,
             mime: 'image/jpeg',
-            uri: 'content://media/1',
-            persistedUri: true),
+            uri: 'content://media/1'),
       ]);
       await until(() => released.isNotEmpty, what: 'permission release');
       expect(sawStagedLedgerBeforeRelease, isTrue);
@@ -610,6 +628,7 @@ void main() {
         uriStager: (uri, dest) async {
           await File(dest).writeAsBytes(bytesOf(500));
         },
+        uriTaker: (uri) async => true,
         uriReleaser: (uri) async {
           firstReleaseCalls++;
           await releaseGate.future;
@@ -622,8 +641,7 @@ void main() {
             name: 'a.jpg',
             size: 500,
             mime: 'image/jpeg',
-            uri: 'content://media/1',
-            persistedUri: true),
+            uri: 'content://media/1'),
       ]);
       await until(() => firstReleaseCalls == 1, what: 'first release');
       expect(ledger.rows['u1'], contains('"stagedPath"'));
@@ -643,6 +661,159 @@ void main() {
       expect(second.tasks.single.persistedUri, isFalse);
       w.holdPutRelease.complete();
       await until(() => second.tasks.single.status == TransferStatus.done);
+    });
+
+    test('同じ URI の再選択は返却の後に持続権利を取り直す', () async {
+      w.holdPutKey = 'a.jpg';
+      final events = <String>[];
+      final releaseGate = Completer<void>();
+      final neverCopied = Completer<void>();
+      var takeCalls = 0;
+      var stageCalls = 0;
+      final q = make(
+        uriStager: (uri, dest) async {
+          stageCalls++;
+          if (stageCalls == 1) {
+            await File(dest).writeAsBytes(bytesOf(500));
+          } else {
+            await neverCopied.future;
+          }
+        },
+        uriTaker: (uri) async {
+          takeCalls++;
+          events.add('take$takeCalls');
+          return true;
+        },
+        uriReleaser: (uri) async {
+          events.add('releaseStart');
+          await releaseGate.future;
+          events.add('releaseEnd');
+          return true;
+        },
+      );
+      await q.restore();
+      await q.enqueueUploads('lib', [
+        UploadSource(
+            name: 'a.jpg',
+            size: 500,
+            mime: 'image/jpeg',
+            uri: 'content://media/1'),
+      ]);
+      await until(() => events.contains('releaseStart'), what: 'first release');
+
+      final secondFuture = q.enqueueUploads('lib', [
+        UploadSource(
+            name: 'a.jpg',
+            size: 500,
+            mime: 'image/jpeg',
+            uri: 'content://media/1'),
+      ]);
+      for (var i = 0; i < 5; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(events, isNot(contains('take2')));
+      releaseGate.complete();
+      await secondFuture;
+      expect(events.indexOf('take2'), greaterThan(events.indexOf('releaseEnd')));
+      expect(ledger.rows['u2'], contains('"persistedUri":true'));
+
+      q.dispose();
+      queues.remove(q);
+      final restoreGate = Completer<void>();
+      final restored = make(uriStager: (uri, dest) async {
+        await restoreGate.future;
+        await File(dest).writeAsBytes(bytesOf(500));
+      });
+      await restored.restore();
+      final row = restored.tasks.firstWhere((t) => t.id == 'u2');
+      expect(row.sourceUri, 'content://media/1');
+      expect(row.persistedUri, isTrue);
+      restoreGate.complete();
+    });
+
+    test('退避の台帳書き込みが失敗した間は持続権利を返さず、書き直し後に返す', () async {
+      final failing = FailingWriteLedger();
+      ledger = failing;
+      w.holdPutKey = 'a.jpg';
+      final stageGate = Completer<void>();
+      final released = <String>[];
+      var sawStagedLedgerBeforeRelease = false;
+      final q = make(
+        uriStager: (uri, dest) async {
+          await stageGate.future;
+          await File(dest).writeAsBytes(bytesOf(500));
+        },
+        uriTaker: (uri) async => true,
+        uriReleaser: (uri) async {
+          sawStagedLedgerBeforeRelease =
+              ledger.rows['u1']?.contains('"stagedPath"') ?? false;
+          released.add(uri);
+          return true;
+        },
+      );
+      await q.restore();
+      await q.enqueueUploads('lib', [
+        UploadSource(
+            name: 'a.jpg',
+            size: 500,
+            mime: 'image/jpeg',
+            uri: 'content://media/1'),
+      ]);
+      failing.failWrites = true;
+      stageGate.complete();
+      await until(() => failing.writeCount >= 2, what: 'failed staged write');
+      for (var i = 0; i < 5; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(released, isEmpty);
+
+      failing.failWrites = false;
+      await until(() => released.isNotEmpty, what: 'release after ledger retry');
+      expect(sawStagedLedgerBeforeRelease, isTrue);
+      w.holdPutRelease.complete();
+    });
+
+    test('同じ URI の片方の台帳書き込み中は持続権利を返さない', () async {
+      final gate = GateLedger();
+      ledger = gate;
+      w.holdPutKey = 'a.jpg';
+      final released = <String>[];
+      final q = make(
+        stageParallel: 1,
+        uriStager: (uri, dest) async {
+          await File(dest).writeAsBytes(bytesOf(500));
+        },
+        uriTaker: (uri) async => true,
+        uriReleaser: (uri) async {
+          released.add(uri);
+          return true;
+        },
+      );
+      gate.holdWhen = (json) =>
+          json.contains('"id":"u2"') && json.contains('"stagedPath"');
+      await q.restore();
+      await q.enqueueUploads('lib', [
+        UploadSource(
+            name: 'a.jpg',
+            size: 500,
+            mime: 'image/jpeg',
+            uri: 'content://media/1'),
+        UploadSource(
+            name: 'a.jpg',
+            size: 500,
+            mime: 'image/jpeg',
+            uri: 'content://media/1'),
+      ]);
+      await gate.held.future;
+      for (var i = 0; i < 5; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(released, isEmpty);
+
+      gate.release.complete();
+      await until(() => released.isNotEmpty, what: 'permission release');
+      expect(ledger.rows['u2'], contains('"stagedPath"'));
+      w.holdPutRelease.complete();
     });
 
     test('content:// の行は退避が済むまで台帳へ確定しない', () async {

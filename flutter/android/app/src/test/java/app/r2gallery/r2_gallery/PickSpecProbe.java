@@ -77,7 +77,8 @@ public final class PickSpecProbe {
         has("persistable flag", kt, "addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)");
         has("take persistable", kt, "takePersistableUriPermission");
         has("release persistable", kt, "releasePersistableUriPermission");
-        has("persisted result", kt, "\"persisted\" to persisted");
+        has("release is idempotent", kt, "persistedUriPermissions.none");
+        has("take channel", kt, "\"takeUriPermission\" -> takeUriPermission(call, result)");
         lacks("no OPEN_DOCUMENT", kt, "ACTION_OPEN_DOCUMENT");
 
         // Google フォト等の DocumentsProvider 以外の選び先が要るので GET_CONTENT。

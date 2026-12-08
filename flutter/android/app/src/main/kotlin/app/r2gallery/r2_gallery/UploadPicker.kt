@@ -20,8 +20,8 @@ private fun Handler_main() = Handler(Looper.getMainLooper())
 // file_picker は選んだ全件を cacheDir/file_picker へ写し、写せない1件は黙って返さない。
 // 5000件級では写しだけで端末の空きが尽きるので、写真・動画の選択はこの口に替える。
 // こちらは content:// の URI と表示名・大きさ・種類だけを返し、写しを作らない。
-// 権利は通常は画面が生きている間だけ。システムの写真選択が持続権利を返す時だけ
-// 退避前の行も台帳へ残せるよう、取れたかを Dart 側へ返す。
+// 権利は通常は画面が生きている間だけ。持続権利は積む行だけが Dart 側から取り、
+// 返す時も Dart 側の台帳状態に合わせる。
 class UploadPicker(private val activity: MainActivity) {
     private var pending: MethodChannel.Result? = null
 
@@ -38,20 +38,7 @@ class UploadPicker(private val activity: MainActivity) {
                 for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri)
             }
             res.data?.data?.let { uris.add(it) }
-            // システムの写真選択では GET_CONTENT でも持続権利を返すことがある。
-            // 返さない選び先では失敗するので、取れた URI だけを台帳へ残す目印にする。
-            val persisted = mutableSetOf<Uri>()
-            for (uri in uris) {
-                try {
-                    activity.contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                    )
-                    persisted.add(uri)
-                } catch (_: Exception) {
-                }
-            }
-            val items = uris.map { describe(it, persisted.contains(it)) }
+            val items = uris.map { describe(it) }
             Handler_main().post { out.success(items) }
         }
 
@@ -61,6 +48,7 @@ class UploadPicker(private val activity: MainActivity) {
                 when (call.method) {
                     "pick" -> pick(call, result)
                     "copyToFile" -> copyToFile(call, result)
+                    "takeUriPermission" -> takeUriPermission(call, result)
                     "releaseUriPermission" -> releaseUriPermission(call, result)
                     "freeBytes" -> freeBytes(call, result)
                     else -> result.notImplemented()
@@ -127,6 +115,25 @@ class UploadPicker(private val activity: MainActivity) {
         }.start()
     }
 
+    // 積む行になった URI だけ持続権利を取る。確認前に取ると、送らない選択まで枠を食う
+    private fun takeUriPermission(call: MethodCall, result: MethodChannel.Result) {
+        val uriStr = call.argument<String>("uri")
+        if (uriStr == null) {
+            result.error("bad_args", "uri is required", null)
+            return
+        }
+        val taken = try {
+            activity.contentResolver.takePersistableUriPermission(
+                Uri.parse(uriStr),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+            true
+        } catch (_: Exception) {
+            false
+        }
+        result.success(taken)
+    }
+
     // 退避が済んだ URI の持続権利は返す。返さないと選択し続けた端末で 5000 件の上限に当たる
     private fun releaseUriPermission(call: MethodCall, result: MethodChannel.Result) {
         val uriStr = call.argument<String>("uri")
@@ -134,14 +141,19 @@ class UploadPicker(private val activity: MainActivity) {
             result.error("bad_args", "uri is required", null)
             return
         }
+        val uri = Uri.parse(uriStr)
         val released = try {
             activity.contentResolver.releasePersistableUriPermission(
-                Uri.parse(uriStr),
+                uri,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION,
             )
             true
         } catch (_: Exception) {
-            false
+            // 返却直後に落ちた時は、次の起動では既に無い。無い物は返せた扱いにしないと
+            // 台帳の権利表示だけがいつまでも残る
+            activity.contentResolver.persistedUriPermissions.none {
+                it.uri == uri && it.isReadPermission
+            }
         }
         result.success(released)
     }
@@ -174,7 +186,7 @@ class UploadPicker(private val activity: MainActivity) {
         return Pair(null, -1)
     }
 
-    private fun describe(uri: Uri, persisted: Boolean): Map<String, Any?> {
+    private fun describe(uri: Uri): Map<String, Any?> {
         var name: String? = null
         var size: Long = -1
         var mime: String? = activity.contentResolver.getType(uri)
@@ -206,7 +218,6 @@ class UploadPicker(private val activity: MainActivity) {
             "name" to name,
             "size" to size,
             "mime" to (mime ?: "application/octet-stream"),
-            "persisted" to persisted,
         )
     }
 }

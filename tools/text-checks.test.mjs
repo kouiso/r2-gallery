@@ -227,7 +227,14 @@ describe("upstream format checker regressions", () => {
 
   it("does not treat a comment marker inside a list-indented fenced example as a real comment", () => {
     const pr =
-      "## 概要\n書いた\n\n## 変更内容\n- 例\n    ```md\ncode at col0\n\n    <!--\n    ```\n    直した\n## 関連 Issue\nCloses #247\n-->\n";
+      "## 概要\n書いた\n\n## 変更内容\n- 例\n    ```md\n    code\n\n    <!--\n    ```\n    直した\n## 関連 Issue\nCloses #247\n-->\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+
+  it("ends an unclosed list-indented fence when the list ends", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n- 例\n    ```md\n    閉じない例\n## 関連 Issue\nCloses #247\n";
     expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
   });
 

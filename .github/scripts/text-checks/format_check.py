@@ -81,6 +81,11 @@ def list_indented_fence_lines(text):
     return out
 
 
+def fence_closed_by_container(line, fence):
+    """開いているフェンスのリストより浅い行なら、フェンスがそこで終わる。"""
+    return fence is not None and bool(line.strip()) and indent_width(line) < fence[1]
+
+
 def strip_html_comments(text):
     """Markdown で表示されない HTML コメントだけを外す。
 
@@ -107,7 +112,10 @@ def strip_html_comments(text):
         if at_line_start and not in_comment and code_ticks == 0:
             line_end = text.find("\n", i)
             line_end = end_of_text if line_end == -1 else line_end
-            parsed = parse_fence_line(text[i:line_end])
+            line = text[i:line_end]
+            if fence_closed_by_container(line, fence):
+                fence = None
+            parsed = parse_fence_line(line)
             is_fence_line = False
             if parsed:
                 indent, marker, rest = parsed
@@ -249,6 +257,8 @@ def strip_fenced_code(text):
     fence = None
     list_indented = list_indented_fence_lines(text)
     for line_no, line in enumerate(text.splitlines()):
+        if fence_closed_by_container(line, fence):
+            fence = None
         before = fence
         fence = fence_after_line(line, fence, list_indented.get(line_no))
         if before is not None or fence is not None:
@@ -296,6 +306,8 @@ def section_maps(text):
     fence = None
     list_indented = list_indented_fence_lines(text)
     for line_no, line in enumerate(text.splitlines()):
+        if fence_closed_by_container(line, fence):
+            fence = None
         fence = fence_after_line(line, fence, list_indented.get(line_no))
         m = HEADING.match(line) if fence is None else None
         if m:

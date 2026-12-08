@@ -188,6 +188,37 @@ describe("headings config for this repo", () => {
   });
 });
 
+describe("upstream format checker regressions", () => {
+  it("does not lose required issue headings behind a leading title", () => {
+    const issue =
+      "# 題\n\n## 背景\n理由を書いた。\n\n## 今どこまで\n調べた。\n\n## 次にやること\n直す。\n\n## 誰の判断待ち\nなし。\n\n## 完了条件\n- 終わりの形を書いた\n";
+    expect(caller.runFormatCheck(issue, "issue", CORE)).toEqual({ ok: true, problems: [] });
+  });
+
+  it("prefers an exact heading over a lookalike heading that merely contains its name", () => {
+    const pr =
+      "## 概要\n\n直した。\n\n## 変更内容以外のメモ\n\n## 変更内容\n\n- 写しを取り直した\n\n## 関連 Issue\n\nCloses #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not count headings inside a fenced code example", () => {
+    const pr =
+      "## 概要\n\n直した。\n\n```md\n## 変更内容\n- 例の中の見出し\n```\n\n## 関連 Issue\n\nCloses #247\n";
+    const r = caller.runFormatCheck(pr, "pr");
+    expect(r.ok).toBe(false);
+    expect(r.problems).toContain("見出し「変更内容」がありません");
+  });
+
+  it("does not count headings or issue references inside HTML comments", () => {
+    const pr =
+      "## 概要\n\n直した。\n\n<!--\n## 変更内容\n- コメントの中の見出し\n-->\n\n## 関連 Issue\n\n<!-- Closes #247 -->\n";
+    const r = caller.runFormatCheck(pr, "pr");
+    expect(r.ok).toBe(false);
+    expect(r.problems).toContain("見出し「変更内容」がありません");
+    expect(r.problems).toContain("「関連Issue」が未記入です");
+  });
+});
+
 describe("skip rules", () => {
   const skip = (target) => caller.shouldSkipFormat(target, config);
 

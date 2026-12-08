@@ -23,7 +23,7 @@ import sys
 TOKEN_PREFIXES = ["figd_", "ghp_", "gho_", "ghs_", "ghu_", "ghr_", "github_pat_", "sk-ant-", "sk-", "AKIA", "xoxb-", "xoxp-",
                   "cog_", "glpat-", "AIza", "npm_"]
 # npm の標準の環境変数名（npm_config_cache など）は鍵ではないので止めない。
-NPM_ENV_NAME_EXCLUDE = r"(?!npm_(?:config_|package_|lifecycle_|node_|execpath))"
+NPM_ENV_NAME_EXCLUDE = r"(?!npm_(?:config_|package_|lifecycle_|node_|execpath|command(?:[^A-Za-z0-9_-]|$)))"
 TOKEN_PREFIX_PATTERN = (r"(?<![A-Za-z0-9_])" + NPM_ENV_NAME_EXCLUDE + r"(?:"
                         + "|".join(re.escape(x) for x in TOKEN_PREFIXES)
                         + r")(?!(?<=sk-)ant-(?![A-Za-z0-9_\-]))(?:[A-Za-z0-9_\-]{4,}|\.\.\.|…)")
@@ -33,19 +33,57 @@ RULES = [
     ("秘密の名前(サービスアカウント)", r"(?i)op_service_account"),
     ("秘密の値(key=/token=)", r"(?i)\b(key|token|secret|password)\s*="),
     ("秘密の値(ops_)", r"ops_"),
-    ("秘密の値(よくある鍵の形)", r"\b(ghp_|gho_|github_pat_|sk-|xox[abp]-|AKIA)[A-Za-z0-9_\-]{6,}"),
+    # 頭は \b ではなく「前が英数字でない」で見る。\b だと TOKEN_ghp_… のように _ の直後の鍵が素通りする。
+    # 頭だけの語や短い断片は下の規則が見るので、ここは 6 字以上続く値だけを止める。
+    ("秘密の値(よくある鍵の形)", r"(?<![A-Za-z0-9])(gh[pousr]_|github_pat_|sk-|xox[abp]-|AKIA)[A-Za-z0-9_\-]{6,}"),
     # 鍵の種類の頭。頭の後ろに 4 字以上、または「...」「…」が続けば、途中で切った形でも止める（brain #281）。
     # 頭だけの語（「figd_ の PAT」など）は止めない。前に英数字・_ が付く語（task-list の sk- など）も止めない。
     ("秘密の値(鍵の頭＋短い断片/省略)", TOKEN_PREFIX_PATTERN),
     ("秘密の値(秘密の言葉のすぐ後ろの長い並び)",
      r"(?i)\b(token|key|secret|password|passwd|api[_\-]?key)[\"']?(\s*[:=：]\s*|\s+)[\"']?(?=[A-Za-z0-9_\-+/=.]*\d)[A-Za-z0-9_\-+/=.]{16,}"),
-    ("秘密の値(ハッシュの名前)", r"(?i)sha-?256"),
     ("弱点・攻撃の手順", r"(?i)(脆弱性|攻撃手順|攻撃の手順|exploit|payload|bypass|権限昇格|privilege escalation|injection)"),
     ("DBの名前・接続先",
      r"(?i)(postgres(ql)?://|mysql://|mongodb(\+srv)?://|neon\.tech|database_url|database_id|database_name|\bdb_?name\b|\bd1\b.*\bid\b)"),
-    ("金額", r"(?i)(¥\s*\d|\d[\d,]*\s*(円|万円)|\$\s*\d|\d[\d,.]*\s*(usd|jpy|ドル))"),
+    ("金額", r"(?i)([¥￥]\s*\d|\d[\d,]*\s*(円|万円)|\$\s*\d|\d[\d,.]*\s*(usd|jpy|ドル))"),
     ("メールアドレス", r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"),
 ]
+
+def count_money(line):
+    """金額らしい並びを線形に数える。長い数字列で正規表現の逆戻りを起こさないため。"""
+    count = len(re.findall(r"(?i)(?:[¥￥]|\$)\s*\d", line))
+    suffix = re.compile(r"\s*(?:円|万円|usd|jpy|ドル)", re.I)
+    for match in re.finditer(r"\d[\d,]*", line):
+        if suffix.match(line, match.end()):
+            count += 1
+    return count
+
+
+def count_email(line):
+    """メールアドレスらしい並びを @ 起点で数える。長い英数字列で逆戻りしないため。"""
+    local_chars = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._%+-")
+    domain_chars = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-")
+    count = 0
+    for at in (i for i, ch in enumerate(line) if ch == "@"):
+        left = at
+        while left > 0 and line[left - 1] in local_chars:
+            left -= 1
+        right = at + 1
+        while right < len(line) and line[right] in domain_chars:
+            right += 1
+        local = line[left:at]
+        domain = line[at + 1:right].rstrip(".")
+        if local and "." in domain:
+            tld = domain.rsplit(".", 1)[-1]
+            # 国際化ドメインは Punycode（xn--...）に変わるので、英字だけでなく
+            # 数字とハイフンを含む末尾もメールアドレスとして数える。
+            # GitHub が公開用に振る noreply だけは個人の連絡先として数えない。
+            # それ以外の noreply を名乗るドメインまでは外さない。
+            is_tld = tld.isalpha() or (tld.lower().startswith("xn--") and re.fullmatch(r"[A-Za-z0-9-]+", tld) is not None)
+            github_noreply = domain.lower() in {"users.noreply.github.com", "noreply.github.com"}
+            if len(tld) >= 2 and is_tld and not github_noreply:
+                count += 1
+    return count
+
 
 NOTICES = [
     ("注意: パス", r"(?i)(\b[A-Z]:\\|/workspace|/home/|/Users/|/private/tmp|~/|/mnt/|/cursor/stores|/opt/)"),
@@ -77,7 +115,12 @@ def check(text, extra=()):
     for n, line in enumerate(text.splitlines(), 1):
         stripped = ALLOWED_URL.sub(" ", line)
         for name, pat in RULES:
-            c = len(re.findall(pat, stripped if name in URL_SENSITIVE else line))
+            if name == "金額":
+                c = count_money(line)
+            elif name == "メールアドレス":
+                c = count_email(line)
+            else:
+                c = len(re.findall(pat, stripped if name in URL_SENSITIVE else line))
             if c:
                 hits.append((name, n, c))
         for name, pat in NOTICES:

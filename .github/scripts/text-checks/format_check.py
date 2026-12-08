@@ -265,6 +265,11 @@ def scan_list_fences(text):
             can_lazy_continue = False
             continue
 
+        if blockquote and relative_indent <= 3:
+            # 空の引用は段落を始めない。中身のある引用だけ、続き行を段落へ繋げる。
+            can_lazy_continue = bool(stripped[1:].strip())
+            continue
+
         can_lazy_continue = not (heading or THEMATIC_BREAK.match(line))
 
     return out, line_containers, code_lines
@@ -285,6 +290,9 @@ def heading_container(line, container_indent=0):
     if item:
         content = list_item_content(line, item)
         if HEADING.match(content):
+            marker = item.group("marker")
+            if marker[:-1].isdigit() and marker[-1:] in ".)":
+                return visual_width(item.group("indent")) + 3
             return list_content_indent(item)
     return container_indent
 
@@ -307,6 +315,27 @@ def match_heading(line, container_indent=0):
     if visual_width(content[:m.start(1)]) > 3:
         return None
     return m
+
+
+def prefix_has_visible_text(prefix):
+    """行の前側に、箇条書き・引用・コメントの印以外の文字があるか。"""
+    rest = prefix
+    while True:
+        rest = rest.lstrip()
+        if rest.startswith(">"):
+            rest = rest[1:]
+            continue
+        item = re.match(r"(?:[-+*]|\d{1,9}[.)])(?:\s+|$)", rest)
+        if item:
+            rest = rest[item.end():]
+            continue
+        if rest.startswith("<!--"):
+            end = rest.find("-->", 4)
+            if end != -1:
+                rest = rest[end + 3:]
+                continue
+        break
+    return bool(rest.strip())
 
 
 def strip_html_comments(text):
@@ -341,6 +370,7 @@ def strip_html_comments(text):
     i = 0
     in_comment = False
     in_comment_owner = None
+    comment_needs_placeholder = False
     code_ticks = 0
     fence = None
     at_line_start = True
@@ -403,9 +433,16 @@ def strip_html_comments(text):
                 end = i + 3
                 line_end = text.find("\n", end)
                 line_end = end_of_text if line_end == -1 else line_end
-                # コメントの後ろに文字がある行では、コメントを外しても新しいブロックにはならない。
-                if text[end:line_end].strip():
+                # 行頭側に本文の無いコメントの後ろへ文字が続く時だけ、コメントを外しても
+                # 新しいブロックが生えないよう占位文字を残す。連続するコメントでは残さない。
+                trailing = text[end:line_end]
+                if (
+                    comment_needs_placeholder
+                    and trailing.strip()
+                    and not trailing.lstrip().startswith("<!--")
+                ):
                     out.append("x")
+                comment_needs_placeholder = False
                 i = end
                 at_line_start = False
                 continue
@@ -463,6 +500,7 @@ def strip_html_comments(text):
         if text.startswith("<!--", i) and backslashes % 2 == 0 and i in list_comment_starts:
             in_comment = True
             in_comment_owner = list_comment_starts[i]
+            comment_needs_placeholder = not prefix_has_visible_text(comment_prefix)
             i += 4
             at_line_start = False
             continue
@@ -471,6 +509,7 @@ def strip_html_comments(text):
         ):
             in_comment = True
             in_comment_owner = container if block_comment_start else None
+            comment_needs_placeholder = not prefix_has_visible_text(comment_prefix)
             i += 4
             at_line_start = False
             continue
@@ -613,10 +652,6 @@ def section_maps(text):
             level = len(m.group(1))
             container = heading_container(line, line_containers.get(line_no, 0))
             close_for_heading(level, container)
-            # 見出しの行自体は親の集約本文に残す。小見出しだけが並んだ欄を、
-            # is_empty で「見出しだけ」と判定できるようにするため。
-            for _, _, parent_buf, _, _ in open_sections:
-                parent_buf.append(line)
             open_sections.append((m.group(2).strip(), level, [], [], container))
         else:
             if line.strip():
@@ -679,7 +714,6 @@ def is_empty(body):
     rest = [
         re.sub(r"^\[\s*[xX]?\]\s*", "", ln.strip().lstrip("-*• ")).strip()
         for ln in body.splitlines()
-        if not match_heading(ln) or indent_width(ln) >= 4
     ]
     return all(r.lower() in EMPTY_WORDS for r in rest)
 

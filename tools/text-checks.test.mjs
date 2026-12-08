@@ -384,6 +384,39 @@ describe("upstream format checker regressions", () => {
     expect(result.problems).toContain("見出し「関連Issue」がありません");
   });
 
+  it("keeps an issue reference after an inline comment", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n## 関連 Issue\nRefs <!-- 確認済み -->#247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not count consecutive comments as section content", () => {
+    const pr = "## 概要\n書いた\n\n## 変更内容\n直した\n## 関連 Issue\n<!-- a --><!-- b -->\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain("「関連Issue」が未記入です");
+  });
+
+  it("does not continue an empty blockquote into indented code", () => {
+    const pr = "## 概要\n書いた\n\n## 変更内容\n直した\n## 関連 Issue\n>\n    Refs #247\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems.join("\n")).toContain("関連Issue");
+  });
+
+  it("does not nest ordered-list siblings when the marker gains a digit", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n9. ## API\n   変えた\n10. ## 関連 Issue\n    Refs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not fill a required section with only a nested subheading", () => {
+    const pr = "## 概要\n書いた\n\n## 変更内容\n- \n    - ## API\n## 関連 Issue\nRefs #247\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain("「変更内容」が未記入です");
+  });
+
   it("detects an email address followed immediately by dashes", () => {
     const r = caller.runPublicCheck("連絡先は user@example.com----");
     expect(r.ok).toBe(false);

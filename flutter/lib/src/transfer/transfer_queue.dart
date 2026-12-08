@@ -796,18 +796,17 @@ class TransferQueue extends ChangeNotifier {
         }
         _tasks.add(t);
         added.add(t);
+        // 端末のファイルパスか持続権利のある content:// は1件ずつ先に残す。
+        // まとめて後書きだと、一括追加の途中で画面を閉じた時に取得済みの行だけ消える。
+        if (t.sourcePath != null || (t.sourceUri != null && t.persistedUri)) {
+          await _persist(t);
+        }
+        // 1件積むたびに退避と送信を始める。確認直後に画面を閉じても、
+        // 変更通知で転送サービスが既に立つ。
+        _pumpStage();
+        _changed();
+        _pump();
       }
-      // 端末のファイルパスか持続権利のある content:// は再起動後も同じ元から退避し直せるので先に残す。
-      // 権利の無い content:// と reader だけの行は _writeOrDrop でも落とすが、ここで無駄な
-      // 書き込み依頼を積まない。退避が済んだ時点で _stageOne が確定する。
-      final durableSources = [
-        for (final t in added)
-          if (t.sourcePath != null || (t.sourceUri != null && t.persistedUri)) t
-      ];
-      if (durableSources.isNotEmpty) await _persistRows(durableSources);
-      _pumpStage();
-      _changed();
-      _pump();
       return added;
     } finally {
       for (final uri in retainUris) {

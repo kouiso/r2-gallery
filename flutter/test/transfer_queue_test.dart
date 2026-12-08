@@ -731,6 +731,38 @@ void main() {
       restoreGate.complete();
     });
 
+    test('権利取得の途中でも、取得済みの行は台帳へ残る', () async {
+      const firstUri = 'content://media/1';
+      const secondUri = 'content://media/2';
+      final secondTake = Completer<void>();
+      final taken = <String>[];
+      w.holdPutKey = 'a.jpg';
+      final q = make(
+        uriStager: (uri, dest) async {
+          await File(dest).writeAsBytes(bytesOf(500));
+        },
+        uriTaker: (uri) async {
+          taken.add(uri);
+          if (uri == secondUri) await secondTake.future;
+          return true;
+        },
+      );
+      await q.restore();
+      final enqueue = q.enqueueUploads('lib', [
+        UploadSource(
+            name: 'a.jpg', size: 500, mime: 'image/jpeg', uri: firstUri),
+        UploadSource(
+            name: 'b.jpg', size: 500, mime: 'image/jpeg', uri: secondUri),
+      ]);
+      await until(() => taken.length == 2, what: 'second permission take');
+
+      expect(ledger.rows['u1'], contains('"persistedUri":true'));
+
+      secondTake.complete();
+      await enqueue;
+      w.holdPutRelease.complete();
+    });
+
     test('退避の台帳書き込みが失敗した間は持続権利を返さず、書き直し後に返す', () async {
       final failing = FailingWriteLedger();
       ledger = failing;

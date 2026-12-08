@@ -270,6 +270,35 @@ describe("upstream format checker regressions", () => {
     expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
   });
 
+
+  it("ends the list at a thematic break before an indented code example", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n- 例\n---\n    ```md\n   ## 関連 Issue\n   Refs #247\n   ```\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not mistake inline backtick code for an unclosed fence", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n```inline```\n- 例\n    ```md\n   ## 関連 Issue\n   Refs #247\n    ```\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems.join("\n")).toContain("関連Issue");
+  });
+
+  it("does not treat a bullet inside an HTML comment as a list parent", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n<!--\n- inner\n-->\n    ```md\n  <!--\n    ```\n## 関連 Issue\nRefs #247\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems.join("\n")).toContain("関連Issue");
+  });
+
+  it("treats a tab-indented heading inside a list as visible", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n- 例\n\t## 関連 Issue\n\tRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
   it("detects an email address followed immediately by dashes", () => {
     const r = caller.runPublicCheck("連絡先は user@example.com----");
     expect(r.ok).toBe(false);

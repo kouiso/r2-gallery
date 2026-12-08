@@ -115,6 +115,7 @@ def scan_list_fences(text):
     lines = text.splitlines()
     out = {}
     line_containers = {}
+    line_section_containers = {}
     code_lines = set()
     containers = []
     fence = None
@@ -124,9 +125,19 @@ def scan_list_fences(text):
 
     def current_container(indent=None):
         if indent is None:
-            return max(containers) if containers else 0
-        parent_indents = [content_indent for content_indent in containers if content_indent <= indent]
+            return max((content_indent for content_indent, _ in containers), default=0)
+        parent_indents = [content_indent for content_indent, _ in containers if content_indent <= indent]
         return max(parent_indents) if parent_indents else 0
+
+    def current_section_container(indent=None):
+        candidates = [
+            (content_indent, section_indent)
+            for content_indent, section_indent in containers
+            if indent is None or content_indent <= indent
+        ]
+        if not candidates:
+            return 0
+        return max(candidates)[1]
 
     for line_no, line in enumerate(lines):
         indent = indent_width(line)
@@ -151,7 +162,7 @@ def scan_list_fences(text):
                 continue
             if not blank and indent < low:
                 fence = None
-                containers = [content_indent for content_indent in containers if content_indent <= indent]
+                containers = [entry for entry in containers if entry[0] <= indent]
             else:
                 line_containers[line_no] = low
                 code_lines.add(line_no)
@@ -165,7 +176,7 @@ def scan_list_fences(text):
                 continue
             if not blank and indent < comment_owner:
                 comment_owner = None
-                containers = [content_indent for content_indent in containers if content_indent <= indent]
+                containers = [entry for entry in containers if entry[0] <= indent]
             else:
                 continue
 
@@ -203,10 +214,11 @@ def scan_list_fences(text):
             line_containers[line_no] = current_container()
             continue
 
-        containers = [content_indent for content_indent in containers if content_indent <= indent]
+        containers = [entry for entry in containers if entry[0] <= indent]
         parent = current_container(indent)
         relative_indent = indent - parent
         line_containers[line_no] = parent
+        line_section_containers[line_no] = current_section_container(indent)
 
         if block_comment:
             if stripped.find("-->", 4) == -1:
@@ -220,8 +232,11 @@ def scan_list_fences(text):
 
         if item and relative_indent <= 3:
             content_indent = list_content_indent(item)
-            if content_indent not in containers:
-                containers.append(content_indent)
+            marker = item.group("marker")
+            ordered = marker[:-1].isdigit() and marker[-1:] in ".)"
+            section_indent = visual_width(item.group("indent")) + 3 if ordered else content_indent
+            if all(content_indent != existing for existing, _ in containers):
+                containers.append((content_indent, section_indent))
             item_content = list_item_content(line, item)
             item_fence = valid_fence_opening(parse_fence_line(item_content))
             if item_fence and item_fence[0] <= 3:
@@ -272,7 +287,7 @@ def scan_list_fences(text):
 
         can_lazy_continue = not (heading or THEMATIC_BREAK.match(line))
 
-    return out, line_containers, code_lines
+    return out, line_containers, code_lines, line_section_containers
 
 def list_indented_fence_lines(text):
     """リストの中で開くフェンスの行ごとに、親リストの字下げ範囲を返す。"""
@@ -317,8 +332,8 @@ def match_heading(line, container_indent=0):
     return m
 
 
-def prefix_has_visible_text(prefix):
-    """行の前側に、箇条書き・引用・コメントの印以外の文字があるか。"""
+def prefix_visible_remainder(prefix):
+    """行の前側から、箇条書き・引用・コメントの印を外した残りを返す。"""
     rest = prefix
     while True:
         rest = rest.lstrip()
@@ -335,7 +350,17 @@ def prefix_has_visible_text(prefix):
                 rest = rest[end + 3:]
                 continue
         break
-    return bool(rest.strip())
+    return rest
+
+
+def prefix_has_visible_text(prefix):
+    """行の前側に、箇条書き・引用・コメントの印以外の文字があるか。"""
+    return bool(prefix_visible_remainder(prefix).strip())
+
+
+def prefix_ends_with_heading_marker(prefix):
+    """コメントを消すと見出しの印と本文がつながる行頭か。"""
+    return bool(re.fullmatch(r"#{1,6}", prefix_visible_remainder(prefix).strip()))
 
 
 def strip_html_comments(text):
@@ -345,7 +370,7 @@ def strip_html_comments(text):
     そこから後続の本文まで消さない。Markdown パーサを持ち込まず、コメント・
     バッククートのコードスパン・フェンスだけを状態機械で読む。
     """
-    list_indented, line_containers, code_lines = scan_list_fences(text)
+    list_indented, line_containers, code_lines, _ = scan_list_fences(text)
     list_indented_starts = {}
     line_container_starts = {}
     code_line_starts = set()
@@ -366,6 +391,17 @@ def strip_html_comments(text):
                 comment_index = content_index + len(content) - len(stripped)
                 list_comment_starts[position + comment_index] = list_content_indent(item)
         position += len(line)
+    def heading_starts_block(pos):
+        if pos >= end_of_text:
+            return False
+        line_end = text.find("\n", pos)
+        line_end = end_of_text if line_end == -1 else line_end
+        line = text[pos:line_end]
+        if not HEADING.match(line):
+            return False
+        container = line_container_starts.get(pos, 0)
+        return indent_width(line) - container <= 3
+
     out = []
     i = 0
     in_comment = False
@@ -477,7 +513,8 @@ def strip_html_comments(text):
                 out.append(ch)
                 at_line_start = ch == "\n"
                 if ch == "\n":
-                    if line_blank:
+                    # コードスパンは段落をまたがない。見出しは空行がなくても段落を切る。
+                    if line_blank or heading_starts_block(i + 1):
                         code_ticks = 0
                     line_blank = True
                 elif ch not in (" ", "\t"):
@@ -500,7 +537,10 @@ def strip_html_comments(text):
         if text.startswith("<!--", i) and backslashes % 2 == 0 and i in list_comment_starts:
             in_comment = True
             in_comment_owner = list_comment_starts[i]
-            comment_needs_placeholder = not prefix_has_visible_text(comment_prefix)
+            comment_needs_placeholder = (
+                not prefix_has_visible_text(comment_prefix)
+                or prefix_ends_with_heading_marker(comment_prefix)
+            )
             i += 4
             at_line_start = False
             continue
@@ -509,11 +549,14 @@ def strip_html_comments(text):
         ):
             in_comment = True
             in_comment_owner = container if block_comment_start else None
-            comment_needs_placeholder = not prefix_has_visible_text(comment_prefix)
+            comment_needs_placeholder = (
+                not prefix_has_visible_text(comment_prefix)
+                or prefix_ends_with_heading_marker(comment_prefix)
+            )
             i += 4
             at_line_start = False
             continue
-        if ch == "`":
+        if ch == "`" and backslashes % 2 == 0:
             line_start = text.rfind("\n", 0, i) + 1
             leading = text[line_start:i]
             container = line_container_starts.get(line_start, 0)
@@ -640,7 +683,7 @@ def section_maps(text):
     # 行番号を保ったまま外すので、フェンスと字下げコードの判定は除去前の本文で行う。
     # コメントを空白へ置き換えた後に読み直すと、空行でリストや字下げコードが
     # 本来より早く終わって見えるため。
-    list_indented, line_containers, code_lines = scan_list_fences(text)
+    list_indented, line_containers, code_lines, line_section_containers = scan_list_fences(text)
     text = strip_html_comments(text)
     out = {}
     direct_out = {}
@@ -650,12 +693,12 @@ def section_maps(text):
         m = match_heading(line, line_containers.get(line_no, 0)) if line_no not in code_lines else None
         if m:
             level = len(m.group(1))
-            container = heading_container(line, line_containers.get(line_no, 0))
+            container = heading_container(line, line_section_containers.get(line_no, line_containers.get(line_no, 0)))
             close_for_heading(level, container)
             open_sections.append((m.group(2).strip(), level, [], [], container))
         else:
             if line.strip():
-                close_deeper(line_containers.get(line_no, 0))
+                close_deeper(line_section_containers.get(line_no, line_containers.get(line_no, 0)))
             for _, _, buf, _, _ in open_sections:
                 buf.append(line)
             if open_sections:

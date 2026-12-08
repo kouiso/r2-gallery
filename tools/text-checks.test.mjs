@@ -410,6 +410,46 @@ describe("upstream format checker regressions", () => {
     expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
   });
 
+  it("does not create a heading by removing a comment after a heading marker", () => {
+    const pr = "##<!-- メモ --> 概要\n書いた\n## 変更内容\n直した\n## 関連 Issue\nRefs #247\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain("見出し「概要」がありません");
+  });
+
+  it("does not nest a following heading in the same ordered item when the marker gains a digit", () => {
+    for (const [marker, pad] of [
+      ["9.", "   "],
+      ["10.", "    "],
+    ]) {
+      const pr = `## 概要\n書いた\n${marker} ## 変更内容\n${pad}## 関連 Issue\n${pad}Refs #247\n`;
+      const result = caller.runFormatCheck(pr, "pr");
+      expect(result.ok).toBe(false);
+      expect(result.problems).toContain("「変更内容」が未記入です");
+    }
+  });
+
+  it("does not nest a following heading in an ordered item with wide padding", () => {
+    const pr = "## 概要\n書いた\n10.    ## 変更内容\n       ## 関連 Issue\n       Refs #247\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain("「変更内容」が未記入です");
+  });
+
+  it("does not keep a hidden comment visible after an escaped backtick", () => {
+    const pr = "## 概要\n\\` escaped\n## 変更内容\n<!-- `例` -->\n## 関連 Issue\nRefs #247\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain("「変更内容」が未記入です");
+  });
+
+  it("does not let an unclosed backtick cross a heading", () => {
+    const pr = "## 概要\n` code\n## 変更内容\n<!-- `例` -->\n## 関連 Issue\nRefs #247\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain("「変更内容」が未記入です");
+  });
+
   it("counts an indented HTML comment example as visible content", () => {
     const pr =
       "## 概要\n書いた\n\n## 変更内容\n- [ ]\n  ### 例\n      <!-- 例 -->\n## 関連 Issue\nRefs #247\n";

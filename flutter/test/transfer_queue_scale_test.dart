@@ -150,6 +150,10 @@ TransferQueue _make(FakeTransferApi api, MemLedger ledger, MemKv kv,
     uriStager: uriStager ??
         (uri, dest) =>
             throw UnimplementedError('URI stager not expected in this test'),
+    // 持続権利を返さない選び先として進める。MethodChannel ではなく、
+    // 件数が重い時のキュー自体を測る試験にするため
+    uriTaker: (_) async => false,
+    uriReleaser: (_) async => false,
     configured: () => true,
   );
 }

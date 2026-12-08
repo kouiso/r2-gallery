@@ -1440,7 +1440,7 @@ Detection: a report/summary mentions a PR by number without its title on first m
 
 ###### Step build-v: Review text (before posting)
 
-返すのはコードブロック1つのレビュー本文だけ。チャットにはこのコードブロックをそのまま返す。4a では、この中身を2つに割って投稿する: 開示部分（結論1行・head SHA・cross-review の未解決の異議・「前回の指摘が未対応」の1行・自分の PR のため承認は出さない旨）だけを review の `body` に入れ、アンカー付きの指摘は各項目の `投稿する文面` だけを `comments[]` に載せて `body` には重ねない（二重に見える物を無くす）。丸番号・題・`どうなる`・`どうする`・確信度はチャットの報告だけに残し、inline comment へは入れない。4b では報告にコードブロック全体を使う（4b の Approve body は画像だけのまま）。ファイルや別ページは作らん。1つのレビューを複数の返事に割らん。
+返すのはコードブロック1つのレビュー本文だけ。チャットにはこのコードブロックをそのまま返す。4a では、この中身を2つに割って投稿する: 開示部分（結論1行・head SHA・cross-review の未解決の異議・「前回の指摘が未対応」の1行・既存スレッドの未対応指摘の参照・自分の PR のため承認は出さない旨）だけを review の `body` に入れ、アンカー付きの指摘は各項目の `投稿する文面` だけを `comments[]` に載せて `body` には重ねない（二重に見える物を無くす）。丸番号・題・`どうなる`・`どうする`・確信度はチャットの報告だけに残し、inline comment へは入れない。4b では報告にコードブロック全体を使う（4b の Approve body は画像だけのまま）。ファイルや別ページは作らん。1つのレビューを複数の返事に割らん。
 
 差分の行に結び付かず投稿しない指摘（Step build-h）は、コードブロックの外のチャットにだけ1行ずつ書く。コードブロックにも `body` にも入れない。
 
@@ -1448,7 +1448,9 @@ Detection: a report/summary mentions a PR by number without its title on first m
 2. 指摘ごとに、丸番号 + 題、`どうなる`、`どうする`、確信度（コードを読んで言える NN% / 実機込み NN%）、`投稿する文面`。専門語は初めて出た所に括弧で訳す。丸番号は改版でも詰め直さない。
 3. PR ごとのマージ可否: `はい` / `いいえ`（何が残るか）/ `はい（ただし<PR>のマージが先）`。赤い `reviewDecision`・失敗チェック・古い Approve だけを理由に `いいえ` と書かない（Phase 4c の3手で確かめる）。
 
-`body` に入るのは 1 と 3、および前段の開示（結論1行・head SHA・cross-review の未解決の異議・「前回の指摘が未対応」の1行・自分の PR のため承認は出さない旨）だけ。2 のうち `投稿する文面` だけが `comments[]` 専用で、`body` には重ねて入れない。題・`どうなる`・`どうする`・確信度は `comments[]` にも入れない。
+`body` に入るのは 1 と 3、および前段の開示（結論1行・head SHA・cross-review の未解決の異議・「前回の指摘が未対応」の1行・既存スレッドの未対応指摘の参照・自分の PR のため承認は出さない旨）だけ。2 のうち `投稿する文面` だけが `comments[]` 専用で、`body` には重ねて入れない。題・`どうなる`・`どうする`・確信度は `comments[]` にも入れない。既存スレッドにだけある指摘は、開示部分に reviewer・thread URL・題を1行ずつ書き、`comments[]` には載せない。
+
+Detection: `REQUEST_CHANGES` を出した AND 件数に入れた指摘が既存の未解決スレッドにだけある AND `body` にその reviewer・thread URL・題が無い = VIOLATION。
 
 **投稿規則の確認（各コメント）.** 投稿する各コメントに4つの規則を当てる: (1) inline-only — a finding with no diff-line anchor is not posted,
 (2) a single-location fix of ≤10 lines carries a `suggestion` block and the `修正案つき` tag

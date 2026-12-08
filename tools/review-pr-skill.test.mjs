@@ -141,6 +141,15 @@ describe('review-pr skill の投稿契約', () => {
     expect(line).toContain('題・`どうなる`・`どうする`・確信度は入れない')
   })
 
+  it('既存スレッドだけの必須指摘は変更依頼の body で参照できる', () => {
+    const buildV = section('###### Step build-v', '##### 4a-post')
+    expect(buildV).toContain('既存スレッドの未対応指摘の参照')
+    expect(buildV).toContain('reviewer・thread URL・題')
+    expect(buildV).toContain('既存スレッドにだけある指摘は、開示部分に')
+    expect(buildV).toContain('`comments[]` には載せない')
+    expect(buildV).toContain('件数に入れた指摘が既存の未解決スレッドにだけある')
+  })
+
   it('head drift の貼り直し review は COMMENT で、未確認の head を再承認しない', () => {
     const phase5 = section('### Phase 5', '---')
     expect(phase5).toContain('貼り直しの review は必ず `event: COMMENT`')

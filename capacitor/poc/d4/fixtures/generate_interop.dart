@@ -2,10 +2,12 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
+  final workDir = args.isNotEmpty ? args[0] : 'build/interop';
+  final outPath = args.length > 1 ? args[1] : 'flutter-cryptography-2.9.0.bin';
   final key = List<int>.generate(32, (i) => i);
-  final plain = File('/tmp/r2interop/plain.bin').readAsBytesSync();
-  final raw = File('/tmp/r2interop/kotlin.bin').readAsBytesSync();
+  final plain = File('$workDir/plain.bin').readAsBytesSync();
+  final raw = File('$workDir/kotlin.bin').readAsBytesSync();
   final box = SecretBox(
     Uint8List.sublistView(raw, 12, raw.length - 16),
     nonce: Uint8List.sublistView(raw, 0, 12),
@@ -20,7 +22,7 @@ Future<void> main() async {
     ..add(iv)
     ..add(encrypted.cipherText)
     ..add(encrypted.mac.bytes);
-  File('/tmp/r2interop/dart.bin').writeAsBytesSync(out.takeBytes());
+  File(outPath).writeAsBytesSync(out.takeBytes());
   print('DART-INTEROP decryptKotlin=true wroteDartBin=true');
 }
 

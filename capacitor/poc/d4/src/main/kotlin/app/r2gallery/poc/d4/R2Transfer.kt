@@ -7,6 +7,8 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import javax.crypto.Cipher
 import javax.crypto.CipherOutputStream
 import javax.crypto.spec.GCMParameterSpec
@@ -19,15 +21,22 @@ class TransferLedger(private val file: File) {
     if (!file.exists()) return mutableMapOf()
     return file.readLines().filter { it.isNotBlank() }.associateTo(mutableMapOf()) { line ->
       val a = line.split('\t')
-      a[0].toInt() to Part(a[0].toInt(), a[1].toLong(), a[2].toInt(), a[3].ifBlank { null }, a.getOrNull(4)?.ifBlank { null })
+      require(a.size in 4..5) { "台帳の行が壊れている: $line" }
+      val partNumber = a[0].toIntOrNull() ?: throw IllegalArgumentException("台帳の partNumber が壊れている: $line")
+      val offset = a[1].toLongOrNull() ?: throw IllegalArgumentException("台帳の offset が壊れている: $line")
+      val length = a[2].toIntOrNull() ?: throw IllegalArgumentException("台帳の length が壊れている: $line")
+      partNumber to Part(partNumber, offset, length, a[3].ifBlank { null }, a.getOrNull(4)?.ifBlank { null })
     }
   }
 
   fun write(parts: Collection<Part>) {
     file.parentFile?.mkdirs()
-    file.writeText(parts.sortedBy { it.partNumber }.joinToString("\n") {
+    val body = parts.sortedBy { it.partNumber }.joinToString("\n") {
       "${it.partNumber}\t${it.offset}\t${it.length}\t${it.etag ?: ""}\t${it.sha256 ?: ""}"
-    } + "\n")
+    } + "\n"
+    val tmp = File(file.parentFile, file.name + ".tmp")
+    tmp.writeText(body)
+    moveAtomically(tmp, file)
   }
 }
 
@@ -45,16 +54,23 @@ class R2Transfer(private val ledger: TransferLedger, private val partSize: Int =
     return out
   }
 
-  fun pending(size: Long): List<TransferLedger.Part> {
+  fun pending(size: Long, source: File? = null): List<TransferLedger.Part> {
     val planned = plan(size).associateBy { it.partNumber }
     val done = ledger.read().filterValues { it.etag != null && it.sha256 != null }
     return planned.values.filter { p ->
       val d = done[p.partNumber]
-      d == null || d.offset != p.offset || d.length != p.length
+      d == null || d.offset != p.offset || d.length != p.length || !shaMatches(source, p, d.sha256)
     }
   }
 
+  private fun shaMatches(source: File?, part: TransferLedger.Part, recorded: String?): Boolean {
+    if (source == null || recorded == null) return true
+    return StreamingBin.sha256Part(source, part.offset, part.length) == recorded
+  }
+
   fun markUploaded(part: TransferLedger.Part, sha256: String, etag: String) {
+    require(sha256.matches(Regex("[0-9a-f]{64}"))) { "part digest の形が正しくない" }
+    require(etag.isNotBlank()) { "etag が空" }
     val all = ledger.read()
     all[part.partNumber] = part.copy(etag = etag, sha256 = sha256)
     ledger.write(all.values)
@@ -77,15 +93,29 @@ object StreamingBin {
   }
 
   fun decryptFile(input: File, output: File, dek: ByteArray) {
-    BufferedInputStream(FileInputStream(input), BUFFER_SIZE).use { source ->
-      val iv = source.readNBytes(12)
-      require(iv.size == 12) { ".bin の IV が無い" }
-      val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-      cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(dek, "AES"), GCMParameterSpec(128, iv))
-      output.parentFile?.mkdirs()
-      BufferedOutputStream(FileOutputStream(output), BUFFER_SIZE).use { file ->
-        javax.crypto.CipherInputStream(source, cipher).use { encrypted -> encrypted.copyTo(file, BUFFER_SIZE) }
+    output.parentFile?.mkdirs()
+    val tmp = File(output.parentFile, output.name + ".tmp")
+    tmp.delete()
+    try {
+      BufferedInputStream(FileInputStream(input), BUFFER_SIZE).use { source ->
+        val iv = source.readNBytes(12)
+        require(iv.size == 12) { ".bin の IV が無い" }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(dek, "AES"), GCMParameterSpec(128, iv))
+        BufferedOutputStream(FileOutputStream(tmp), BUFFER_SIZE).use { file ->
+          val buf = ByteArray(BUFFER_SIZE)
+          while (true) {
+            val n = source.read(buf)
+            if (n < 0) break
+            if (n > 0) cipher.update(buf, 0, n)?.let { file.write(it) }
+          }
+          cipher.doFinal()?.let { file.write(it) }
+        }
       }
+      moveAtomically(tmp, output)
+    } catch (e: Throwable) {
+      tmp.delete()
+      throw e
     }
   }
 
@@ -99,6 +129,34 @@ object StreamingBin {
         if (n > 0) digest.update(buf, 0, n)
       }
     }
-    return digest.digest().joinToString("") { "%02x".format(it) }
+    return hex(digest.digest())
+  }
+
+  fun sha256Part(file: File, offset: Long, length: Int): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    java.io.RandomAccessFile(file, "r").use { input ->
+      input.seek(offset)
+      val buf = ByteArray(minOf(BUFFER_SIZE, length))
+      var left = length
+      while (left > 0) {
+        val n = input.read(buf, 0, minOf(buf.size, left))
+        if (n < 0) break
+        if (n > 0) {
+          digest.update(buf, 0, n)
+          left -= n
+        }
+      }
+    }
+    return hex(digest.digest())
+  }
+
+  private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
+}
+
+private fun moveAtomically(source: File, target: File) {
+  try {
+    Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+  } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+    Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
   }
 }

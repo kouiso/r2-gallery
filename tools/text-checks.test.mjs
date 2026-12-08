@@ -526,6 +526,58 @@ describe("upstream format checker regressions", () => {
     expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
   });
 
+  it("lets a top-level heading end a list HTML block", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n直した\n- item\n  <div>\n  x\n## 関連 Issue\n` <details> `\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not swallow a following heading behind unclosed tag-like text", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n直した\ncat <input\n## 関連 Issue\nRefs #247\n<!-- > -->\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("keeps an issue reference boundary across a br tag", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n直した\n## 関連 Issue\nRefs #247<br>対応済み\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("counts an HTML anchor href as an issue reference", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n直した\n## 関連 Issue\n<a href=\"https://github.com/kouiso/r2-gallery/issues/247\">link</a>\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not fill the related issue from an HTML anchor inside details", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n直した\n<details>\n## 関連 Issue\n<a href=\"https://github.com/kouiso/r2-gallery/issues/247\">link</a>\n</details>\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain("見出し「関連Issue」がありません");
+  });
+
+  it("hides an inner example behind details attributes containing angle brackets", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n直した\n<details data-x=\"</>\">\n## 関連 Issue\nRefs #247\n</details>\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain("見出し「関連Issue」がありません");
+  });
+
+  it("counts checkbox-shaped indented code as visible content", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n    [x]\n## 関連 Issue\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not let a pre backtick inside details swallow the details close", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n直した\n<details>\n\n<pre>\n`log\n</pre>\n</details>\n後 `code`\n## 関連 Issue\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
   it("does not treat a Unicode line separator after a heading marker as whitespace", () => {
     const pr =
       "## 概要\n書いた\n## 変更内容\n直した\n##\u2028関連 Issue\nRefs #247\n";

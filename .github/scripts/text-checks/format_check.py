@@ -47,8 +47,14 @@ THEMATIC_BREAK = re.compile(r"^[ \t]*(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \
 DETAILS_OPEN_TAG = re.compile(r"<details(?=[\s>/])(?:[^<>]*)?>", re.I)
 DETAILS_CLOSE_TAG = re.compile(r"</details\s*>", re.I)
 HTML_TAG_START = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(?=[\s/>])")
+HTML_TAG = re.compile(
+    r"</?[A-Za-z][A-Za-z0-9-]*"
+    r"(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*"
+    "(?:\\s*=\\s*(?:[^\\s\"'=<>`]+|'[^']*'|\"[^\"]*\"))?)*"
+    r"\s*/?>"
+)
 HTML_BLOCK_START = re.compile(
-    r"</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[\s/>])",
+    r"</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|pre|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[\s/>])",
     re.I,
 )
 EMPTY_WORDS = {"", "-", "ー", "なし", "未記入", "tbd", "todo", "n/a"}
@@ -361,24 +367,20 @@ def match_heading(line, container_indent=0):
 
 
 def html_tag_end(text, start):
-    """HTML タグの終端を返す。引用符の中の > はタグの終端にしない。"""
-    if not HTML_TAG_START.match(text, start):
+    """CommonMark の inline HTML として成立するタグの終端を返す。"""
+    match = HTML_TAG.match(text, start)
+    if not match or re.search(r"\n[ \t]*\n", match.group(0)):
         return None
-    i = start + (2 if text.startswith("</", start) else 1)
-    while i < len(text) and (text[i].isalnum() or text[i] == "-"):
-        i += 1
-    quote = None
-    while i < len(text):
-        ch = text[i]
-        if quote:
-            if ch == quote:
-                quote = None
-        elif ch in "'\"":
-            quote = ch
-        elif ch == ">":
-            return i + 1
-        i += 1
-    return None
+    return match.end()
+
+
+def details_open_end(text, start):
+    """有効な details 開始タグの終端を返す。属性値の < や > をタグの端と取り違えない。"""
+    end = html_tag_end(text, start)
+    if end is None or not re.match(r"<details(?=[\s/>])", text[start:], re.I):
+        return None
+    return end
+
 
 
 def html_block_line_start(text, start):
@@ -457,6 +459,15 @@ def strip_html_comments(text):
             out.append("".join(ch for ch in chunk if ch == "\n"))
         else:
             out.append(chunk)
+
+    def top_level_heading_start(pos):
+        line_start = text.rfind("\n", 0, pos) + 1
+        leading = text[line_start:pos]
+        return (
+            line_container_starts.get(line_start, 0) == 0
+            and visual_width(leading) <= 3
+            and re.match(r"#{1,6}(?:[ \t]|$)", text[pos:]) is not None
+        )
 
     while i < end_of_text:
         if at_line_start and not in_comment and code_ticks == 0 and i in code_line_starts:
@@ -589,6 +600,8 @@ def strip_html_comments(text):
             i += 4
             at_line_start = False
             continue
+        if html_block_active and top_level_heading_start(i):
+            html_block_active = False
         if not html_block_active and html_block_line_start(text, i):
             html_block_active = True
             code_ticks = 0
@@ -601,19 +614,26 @@ def strip_html_comments(text):
             at_line_start = False
             line_blank = False
             continue
-        details_open = DETAILS_OPEN_TAG.match(text, i)
-        if details_open and backslashes % 2 == 0 and not angle_link_destination(text, i):
-            if not details_open.group(0).rstrip().endswith("/>"):
+        details_open_end_pos = details_open_end(text, i)
+        if details_open_end_pos is not None and backslashes % 2 == 0 and not angle_link_destination(text, i):
+            tag_text = text[i:details_open_end_pos]
+            if not tag_text.rstrip().endswith("/>"):
                 details_depth += 1
-            tag_text = details_open.group(0)
             out.append("\n" * tag_text.count("\n"))
-            i = details_open.end()
+            i = details_open_end_pos
             at_line_start = False
             line_blank = False
             continue
         tag_end = html_tag_end(text, i)
         if tag_end is not None and backslashes % 2 == 0 and not angle_link_destination(text, i):
             tag_text = text[i:tag_end]
+            if not details_depth and re.match(r"<br(?=[\s/>])", tag_text, re.I):
+                out.append(" ")
+            href = re.match(r"<a(?=[\s/>])", tag_text, re.I) and re.search(
+                "href\\s*=\\s*([\"'])(.*?)\\1", tag_text, re.I
+            )
+            if href and not details_depth:
+                out.append(" " + href.group(2) + " ")
             out.append("\n" * tag_text.count("\n"))
             i = tag_end
             at_line_start = False
@@ -837,13 +857,10 @@ def is_empty(body):
     # 入れ子や字下げの文脈が失われ、字下げコードとして表示される例まで消える。
     # チェックボックスの印（[ ]・[x]）は中身の有無に関係ないので外す。
     rest = []
-    for ln in markdown_lines(body):
-        checkbox_artifact = re.fullmatch(
-            r"(?:[-+*]|\d{1,9}[.)])?\s*\[\s*[xX]?\]\s*",
-            ln.strip(),
-        )
-        if (ln.startswith("    ") or ln.startswith("\t")) and ln.strip() and not checkbox_artifact:
-            # 字下げコードの出力例は表示される本文なので、中身が N/A だけでも空欄にしない。
+    _, _, code_lines, _ = scan_list_fences(body)
+    for line_no, ln in enumerate(markdown_lines(body)):
+        if line_no in code_lines and ln.strip():
+            # 字下げコードの出力例は表示される本文なので、中身が N/A や [x] だけでも空欄にしない。
             return False
         line = re.sub(r"^\[\s*[xX]?\]\s*", "", ln.strip().lstrip("-*• ")).strip()
         rest.extend(part.strip() for part in re.split(r"\s+", line))

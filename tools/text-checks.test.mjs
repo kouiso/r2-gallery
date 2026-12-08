@@ -464,6 +464,38 @@ describe("upstream format checker regressions", () => {
     expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
   });
 
+  it("does not hide a following heading behind a details tag in inline code", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n直した\n` <details> ` 例\n## 関連 Issue\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not hide a following heading behind a details tag in an HTML comment", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n直した\n<!-- <details> -->\n## 関連 Issue\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("counts text before details on the same line as visible content", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n直した\n## 関連 Issue\nRefs #247 <details>\n例\n</details>\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not fill a required section with a nested empty checkbox", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n- [ ] TODO\n    - [ ]\n## 関連 Issue\nRefs #247\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain("「変更内容」が未記入です");
+  });
+
+  it("does not hide a following heading behind a fake nested details tag in inline code", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n直した\n<details>\n` <details> `\n</details>\n## 関連 Issue\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
   it("counts an indented N/A output example as visible content", () => {
     const pr =
       "## 概要\n書いた\n## 変更内容\n    N/A  N/A\n## 関連 Issue\nRefs #247\n";

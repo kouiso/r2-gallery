@@ -817,6 +817,16 @@ class TransferQueue extends ChangeNotifier {
           _uriRetainIntents[uri] = left;
         }
       }
+      // 追加中に退避と送信まで終わった行は、印が残っていて返却を後回しにした。
+      // 印を外したここで再判定しないと、台帳から外れた後も権利だけが残る。
+      for (final uri in retainUris.toSet()) {
+        final rows = _tasks
+            .where((o) => o.sourceUri == uri && o.persistedUri)
+            .toList();
+        for (final row in rows) {
+          await _releaseUriPermissionIfUnused(row);
+        }
+      }
     }
   }
 

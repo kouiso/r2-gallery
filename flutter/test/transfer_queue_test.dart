@@ -763,6 +763,57 @@ void main() {
       w.holdPutRelease.complete();
     });
 
+    test('追加中に完了した行の持続権利は追加後に返す', () async {
+      const seedUri = 'content://media/seed';
+      const finishedUri = 'content://media/2';
+      const waitingUri = 'content://media/3';
+      final seedStage = Completer<void>();
+      final waitingTake = Completer<void>();
+      final taken = <String>[];
+      final released = <String>[];
+      final q = make(
+        stageParallel: 1,
+        uriStager: (uri, dest) async {
+          if (uri == seedUri) await seedStage.future;
+          await File(dest).writeAsBytes(bytesOf(500));
+        },
+        uriTaker: (uri) async {
+          taken.add(uri);
+          if (uri == waitingUri) await waitingTake.future;
+          return true;
+        },
+        uriReleaser: (uri) async {
+          released.add(uri);
+          return true;
+        },
+      );
+      await q.restore();
+      await q.enqueueUploads('lib', [
+        UploadSource(
+            name: 'seed.jpg', size: 500, mime: 'image/jpeg', uri: seedUri),
+      ]);
+      await until(() => q.stagingCount == 1, what: 'seed staging');
+
+      final enqueue = q.enqueueUploads('lib', [
+        UploadSource(
+            name: 'a.jpg', size: 500, mime: 'image/jpeg', uri: finishedUri),
+        UploadSource(
+            name: 'b.jpg', size: 500, mime: 'image/jpeg', uri: waitingUri),
+      ]);
+      await until(() => taken.contains(waitingUri), what: 'waiting permission');
+      seedStage.complete();
+      await until(
+          () => q.tasks.firstWhere((t) => t.id == 'u2').status ==
+              TransferStatus.done,
+          what: 'first batch row done');
+      expect(released, isNot(contains(finishedUri)));
+
+      waitingTake.complete();
+      await enqueue;
+      await until(() => released.contains(finishedUri),
+          what: 'permission release after enqueue');
+    });
+
     test('退避の台帳書き込みが失敗した間は持続権利を返さず、書き直し後に返す', () async {
       final failing = FailingWriteLedger();
       ledger = failing;

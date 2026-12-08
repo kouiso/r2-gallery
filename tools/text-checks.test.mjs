@@ -217,6 +217,25 @@ describe("upstream format checker regressions", () => {
     expect(r.problems).toContain("見出し「変更内容」がありません");
     expect(r.problems).toContain("「関連Issue」が未記入です");
   });
+
+
+  it("does not let an empty exact alias hide a filled partial summary heading", () => {
+    const pr =
+      "## 背景\nなし\n\n## 概要（必須）\n書いた\n\n## 変更内容\n直した\n\n## 関連 Issue\nCloses #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not treat a comment marker inside a list-indented fenced example as a real comment", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n- 例\n    ```md\ncode at col0\n\n    <!--\n    ```\n    直した\n## 関連 Issue\nCloses #247\n-->\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("detects an email address followed immediately by dashes", () => {
+    const r = caller.runPublicCheck("連絡先は user@example.com----");
+    expect(r.ok).toBe(false);
+    expect(r.hits).toContainEqual({ rule: "メールアドレス", line: 1, count: 1 });
+  });
 });
 
 describe("skip rules", () => {

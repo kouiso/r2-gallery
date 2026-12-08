@@ -41,7 +41,44 @@ LINK = re.compile(r"(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?)\s+([\w.\-]
 ISSUE_URL = re.compile(r"https?://github\.com/[\w.\-]+/[\w.\-]+/issues/\d+", re.I)
 HASH_ISSUE = re.compile(r"(^|[^A-Za-z0-9_])#\d+\b")
 HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
+LIST_ITEM = re.compile(r"^(?P<indent> *)(?P<marker>[-+*]|\d{1,9}[.)])(?P<space> +|$)")
+FENCE_START = re.compile(r"^[^\S\n]*(`{3,}|~{3,})")
 EMPTY_WORDS = {"", "-", "ー", "なし", "未記入", "tbd", "todo", "n/a"}
+
+
+def indent_width(line):
+    """行頭の空白の数を返す。"""
+    return len(line) - len(line.lstrip(" 	"))
+
+
+def list_indented_fence_lines(text):
+    """リストの中にあるため、4字以上の字下げでもフェンスになりうる行を返す。
+
+    字下げだけのコードブロックをフェンスと取り違えると、閉じ印のない例が後の本文まで
+    飲み込む。リスト項目の内容として置ける字下げの時だけ広く認める。
+    """
+    lines = text.splitlines()
+    out = {}
+    for line_no, line in enumerate(lines):
+        indent = indent_width(line)
+        if indent <= 3 or not FENCE_START.match(line):
+            continue
+        for prev_no in range(line_no - 1, -1, -1):
+            prev = lines[prev_no]
+            if not prev.strip():
+                continue
+            item = LIST_ITEM.match(prev)
+            if item:
+                space_count = len(item.group("space")) or 1
+                if space_count > 4:
+                    space_count = 1
+                content_indent = len(item.group("indent")) + len(item.group("marker")) + space_count
+                if content_indent <= indent <= content_indent + 3:
+                    out[line_no] = (content_indent, content_indent + 3)
+                break
+            if indent_width(prev) == 0:
+                break
+    return out
 
 
 def strip_html_comments(text):
@@ -51,6 +88,13 @@ def strip_html_comments(text):
     そこから後続の本文まで消さない。Markdown パーサを持ち込まず、コメント・
     バッククートのコードスパン・フェンスだけを状態機械で読む。
     """
+    list_indented = list_indented_fence_lines(text)
+    list_indented_starts = {}
+    position = 0
+    for line_no, line in enumerate(text.splitlines(keepends=True)):
+        if line_no in list_indented:
+            list_indented_starts[position] = list_indented[line_no]
+        position += len(line)
     out = []
     i = 0
     in_comment = False
@@ -61,28 +105,36 @@ def strip_html_comments(text):
     end_of_text = len(text)
     while i < end_of_text:
         if at_line_start and not in_comment and code_ticks == 0:
-            fence_match = re.match(r"[^\S\n]{0,3}(`{3,}|~{3,})([^\n]*)", text[i:])
-            if fence_match:
-                marker = fence_match.group(1)
-                rest = fence_match.group(2)
-                is_fence_line = False
+            line_end = text.find("\n", i)
+            line_end = end_of_text if line_end == -1 else line_end
+            parsed = parse_fence_line(text[i:line_end])
+            is_fence_line = False
+            if parsed:
+                indent, marker, rest = parsed
                 if fence is None:
                     # バッククートの開きフェンスの info string に ` は入らない。
                     if marker[0] != "`" or "`" not in rest:
-                        fence = (marker[0], len(marker))
-                        is_fence_line = True
-                elif marker[0] == fence[0] and len(marker) >= fence[1]:
+                        if indent <= 3:
+                            fence = (marker, 0, 3)
+                            is_fence_line = True
+                        else:
+                            bounds = list_indented_starts.get(i)
+                            if bounds and bounds[0] <= indent <= bounds[1]:
+                                fence = (marker, bounds[0], bounds[1])
+                                is_fence_line = True
+                else:
+                    _, low, high = fence
                     # 閉じフェンスに説明文字は付かない。付いた行はコードの中身。
-                    if not rest.strip():
-                        fence = None
-                    is_fence_line = True
-                if is_fence_line:
-                    newline = text.find("\n", i)
-                    end = end_of_text if newline == -1 else newline + 1
-                    out.append(text[i:end])
-                    i = end
-                    at_line_start = True
-                    continue
+                    if low <= indent <= high and marker[0] == fence[0][0] and len(marker) >= len(fence[0]):
+                        if not rest.strip():
+                            fence = None
+                        is_fence_line = True
+            if is_fence_line:
+                end = end_of_text if line_end == end_of_text else line_end + 1
+                out.append(text[i:end])
+                i = end
+                at_line_start = True
+                continue
         if fence is not None:
             newline = text.find("\n", i)
             end = end_of_text if newline == -1 else newline + 1
@@ -160,18 +212,33 @@ def strip_html_comments(text):
     return "".join(out)
 
 
-def fence_after_line(line, fence):
+def parse_fence_line(line):
+    """行の字下げ・フェンス印・残りを返す。フェンスでない行は None。"""
+    match = re.match(r"^([^\S\n]*)(`{3,}|~{3,})(.*)$", line)
+    if not match:
+        return None
+    return len(match.group(1)), match.group(2), match.group(3)
+
+
+def fence_after_line(line, fence, indent_bounds=None):
     """1行読んだ後のフェンス状態を返す。閉じフェンスに説明文字は付かない。"""
-    fence_match = re.match(r"^\s{0,3}(`{3,}|~{3,})(.*)$", line)
-    if not fence_match:
+    parsed = parse_fence_line(line)
+    if not parsed:
         return fence
-    marker, rest = fence_match.group(1), fence_match.group(2)
+    indent, marker, rest = parsed
     if fence is None:
         # バッククートの開きフェンスの info string に ` は入らない。
         if marker[0] == "`" and "`" in rest:
             return fence
-        return marker
-    if marker[0] == fence[0] and len(marker) >= len(fence) and not rest.strip():
+        if indent <= 3:
+            return (marker, 0, 3)
+        if indent_bounds:
+            low, high = indent_bounds
+            if low <= indent <= high:
+                return (marker, low, high)
+        return fence
+    _, low, high = fence
+    if low <= indent <= high and marker[0] == fence[0][0] and len(marker) >= len(fence[0]) and not rest.strip():
         return None
     return fence
 
@@ -180,9 +247,10 @@ def strip_fenced_code(text):
     """フェンスの中身を外す。コード例の `#123` を本文の参照と取り違えないため。"""
     out = []
     fence = None
-    for line in text.splitlines():
+    list_indented = list_indented_fence_lines(text)
+    for line_no, line in enumerate(text.splitlines()):
         before = fence
-        fence = fence_after_line(line, fence)
+        fence = fence_after_line(line, fence, list_indented.get(line_no))
         if before is not None or fence is not None:
             continue
         out.append(line)
@@ -226,8 +294,9 @@ def section_maps(text):
     direct_out = {}
     open_sections = []
     fence = None
-    for line in text.splitlines():
-        fence = fence_after_line(line, fence)
+    list_indented = list_indented_fence_lines(text)
+    for line_no, line in enumerate(text.splitlines()):
+        fence = fence_after_line(line, fence, list_indented.get(line_no))
         m = HEADING.match(line) if fence is None else None
         if m:
             level = len(m.group(1))
@@ -461,12 +530,19 @@ def check(text, kind, config=None):
     problems = []
     for label, names, optional in section_plan(kind, cfg):
         matching_titles = [t for t in found if heading_matches(t, names)]
-        bodies = [found[t] for t in matching_titles]
         exact_names = {normalize_title(n.get("text", "") if isinstance(n, dict) else n) for n in names}
         exact_titles = [t for t in matching_titles if normalize_title(t) in exact_names]
-        exact_bodies = [found[t] for t in exact_titles]
-        candidates = exact_bodies or bodies
-        candidate_titles = exact_titles or matching_titles
+        exact_pairs = [(t, found[t]) for t in exact_titles]
+        exact_title_set = set(exact_titles)
+        other_pairs = [(t, found[t]) for t in matching_titles if t not in exact_title_set]
+        # 完全一致の空欄だけでは部分一致の記入済み欄を隠さない。完全一致に中身が
+        # ある時だけ、その欄を優先して部分一致の欄を見ない。
+        if any(not is_empty(body) for _, body in exact_pairs):
+            candidate_pairs = exact_pairs
+        else:
+            candidate_pairs = exact_pairs + other_pairs
+        candidates = [body for _, body in candidate_pairs]
+        candidate_titles = [title for title, _ in candidate_pairs]
         body = next((candidate for candidate in candidates if not is_empty(candidate)), candidates[0] if candidates else None)
         if body is None:
             if optional:

@@ -71,7 +71,7 @@ def count_email(line):
         while right < len(line) and line[right] in domain_chars:
             right += 1
         local = line[left:at]
-        domain = line[at + 1:right].rstrip(".")
+        domain = line[at + 1:right].rstrip(".-")
         if local and "." in domain:
             tld = domain.rsplit(".", 1)[-1]
             # 国際化ドメインは Punycode（xn--...）に変わるので、英字だけでなく

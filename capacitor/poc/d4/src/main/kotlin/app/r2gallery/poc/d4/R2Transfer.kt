@@ -25,7 +25,9 @@ class TransferLedger(private val file: File) {
       val partNumber = a[0].toIntOrNull() ?: throw IllegalArgumentException("台帳の partNumber が壊れている: $line")
       val offset = a[1].toLongOrNull() ?: throw IllegalArgumentException("台帳の offset が壊れている: $line")
       val length = a[2].toIntOrNull() ?: throw IllegalArgumentException("台帳の length が壊れている: $line")
-      partNumber to Part(partNumber, offset, length, a[3].ifBlank { null }, a.getOrNull(4)?.ifBlank { null })
+      val sha256 = a.getOrNull(4)?.ifBlank { null }
+      require(sha256 == null || sha256.matches(Regex("[0-9a-f]{64}"))) { "台帳の sha256 が壊れている: $line" }
+      partNumber to Part(partNumber, offset, length, a[3].ifBlank { null }, sha256)
     }
   }
 

@@ -77,6 +77,11 @@ private fun testMultipartPlanAndResume(dir: File, plain: File, size: Long) {
   ledger.write(shaMismatch.values)
   assertTrue(transfer.pending(size, plain).any { it.partNumber == 1 }, "台帳 digest 不一致は再送対象へ戻す")
 
+  val truncatedSha = ledger.read()
+  truncatedSha[1] = truncatedSha.getValue(1).copy(sha256 = truncatedSha.getValue(1).sha256?.take(32))
+  ledger.write(truncatedSha.values)
+  assertThrows<IllegalArgumentException>("途中で切れた digest は壊れた台帳として弾く") { ledger.read() }
+
   ledgerFile.writeText("broken\n")
   assertThrows<IllegalArgumentException>("壊れた台帳は黙って再送しない") { ledger.read() }
 }

@@ -150,6 +150,13 @@ describe('review-pr skill の投稿契約', () => {
     expect(buildV).toContain('件数に入れた指摘が既存の未解決スレッドにだけある')
   })
 
+  it('UI 未確認で承認を見送る時は画面と確認の手間を body へ書く', () => {
+    const buildV = section('###### Step build-v', '##### 4a-post')
+    expect(buildV).toContain('UI 未確認時の画面と確認にかかる手間')
+    expect(buildV).toContain('UI 未確認で `APPROVE` を見送った')
+    expect(buildV).toContain('未確認の画面と確認にかかる手間が無い')
+  })
+
   it('head drift の貼り直し review は COMMENT で、未確認の head を再承認しない', () => {
     const phase5 = section('### Phase 5', '---')
     expect(phase5).toContain('貼り直しの review は必ず `event: COMMENT`')

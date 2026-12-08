@@ -1,5 +1,6 @@
 import { journalBestEffort, loadCatalog, rowOf, type CatalogRow } from "../lib/catalog";
 import { TRASH_PREFIX } from "../lib/const";
+import { renameTitlesBestEffort } from "../lib/titles";
 import type { Env } from "../lib/env";
 import { readable } from "../lib/env";
 import {
@@ -272,5 +273,6 @@ export async function trashDuplicate(
   // 消すと決まってから索引から外す（途中で戻した時に、戻した物を外したままにしない）
   await journalBestEffort(env, lib, { del: [key] });
   await dropHashBestEffort(env, lib, key, target);
+  await renameTitlesBestEffort(env, lib, [{ from: key, to: trashKey }]);
   return json({ ok: true, trashKey });
 }

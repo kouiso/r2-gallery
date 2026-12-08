@@ -279,6 +279,29 @@ class ApiClient {
     });
   }
 
+  /// 写真・動画の表示名を保存する。[title] が null なら名前を外す（key は変わらない）。
+  /// 返すのは Worker が保存した名前（空白を畳んだ形）。外した時は null。
+  Future<String?> setTitle(String libId, String key, String? title) async {
+    final res = await sendJson('PUT', '${_lib(libId)}/title',
+        body: {'key': key, 'title': title});
+    if (title == null) return null;
+    final saved = res is Map ? res['title'] : null;
+    return saved is String && saved.trim().isNotEmpty ? saved.trim() : title;
+  }
+
+  /// DeepSeek の名前の案を1つ受け取る。保存はしない。
+  /// [consent] が true の時だけ Worker は画像を送る（利用者の許可を取った後にだけ呼ぶ）。
+  Future<String> suggestTitle(String libId, String key,
+      {required bool consent}) async {
+    final res = await sendJson('POST', '${_lib(libId)}/title/suggest',
+        body: {'key': key, 'consent': consent});
+    final t = res is Map ? res['title'] : null;
+    if (t is! String || t.trim().isEmpty) {
+      throw const ApiError(502, '名前の案が返りませんでした', code: 'ai_empty');
+    }
+    return t.trim();
+  }
+
   Future<String> trash(String libId, String key) async {
     final res = await _post('${_lib(libId)}/ops/trash', {'key': key},
         (r) => r.data as Map<String, dynamic>);

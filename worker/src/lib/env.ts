@@ -52,6 +52,12 @@ export interface Env {
   SIMILAR_TRASH_BATCH?: string;
   /** Cloudflare Images の binding。無い環境では JPEG の写しを作らない。 */
   IMAGES?: unknown;
+  /** 名前の案を出す DeepSeek の API キー。`wrangler secret put DEEPSEEK_API_KEY` で置く（無ければ案の口は 503 ai_not_configured）。 */
+  DEEPSEEK_API_KEY?: string;
+  /** 案を出すモデル（既定 deepseek-flash。画像入力に対応する物）。 */
+  DEEPSEEK_MODEL?: string;
+  /** DeepSeek の API の根（既定 https://api.deepseek.com。テストで差し替える）。 */
+  DEEPSEEK_BASE_URL?: string;
   /** Optional read-only D1 binding holding per-object review rows. */
   REVIEW_DB?: D1Database;
   /** Comma-separated library ids allowed to join objects to REVIEW_DB rows. */

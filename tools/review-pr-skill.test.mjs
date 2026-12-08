@@ -26,7 +26,7 @@ describe('review-pr skill の投稿契約', () => {
     expect(gate).toContain('`[MUST] >= 1` | Phase 4a、`event: REQUEST_CHANGES`')
     expect(gate).toContain('`[MUST] = 0` AND `[SHOULD] >= 1` | Phase 4a、`event: COMMENT`')
     expect(gate).toContain('前回の指摘が未対応」の開示が無い | Phase 4b、`event: APPROVE`')
-    expect(gate).toContain('cross-review unresolved W ≥ 1 | Phase 4a、`event: COMMENT`')
+    expect(gate).toContain('cross-review unresolved W ≥ 1 AND Phase 3c の「前回の指摘が未対応」の開示が無い | Phase 4a、`event: COMMENT`')
     expect(gate).toContain('自分が作った PR など、GitHub の仕様で `REQUEST_CHANGES` / `APPROVE` が使えない時')
 
     const posting = section('## 投稿', '### 配布')
@@ -115,6 +115,40 @@ describe('review-pr skill の投稿契約', () => {
     expect(phase5).toContain('re-evaluate each finding against the new head')
     expect(phase5).toContain('新しい head で指摘を見直して')
     expect(body).toContain('まだ当てはまる物だけを貼り直す')
+  })
+
+  it('人の reviewer と重なっても現 head で確かめた指摘は重さを件数に入れる', () => {
+    const duplicate = section('#### Phase 3b.5', '#### Phase 3c')
+    expect(duplicate).toContain('count it with its original severity in Phase 3d・3e')
+    expect(section('#### Phase 3e', '| Condition')).toContain('人の reviewer の未解決スレッド')
+  })
+
+  it('gate 表では未解決の異議と前回未対応の開示の有無が重ならない', () => {
+    const gate = section('| Condition | Branch |', '**`event` の決め方はこの表が唯一の正本。**')
+    expect(gate).toContain('cross-review unresolved W ≥ 1 AND Phase 3c の「前回の指摘が未対応」の開示が無い')
+    expect(gate).toContain('cross-review unresolved W = 0 AND Phase 3c の「前回の指摘が未対応」の開示が有る')
+    expect(gate).toContain('cross-review unresolved W ≥ 1 AND Phase 3c の「前回の指摘が未対応」の開示が有る')
+  })
+
+  it('inline comment には投稿する文面だけを入れ、報告項目は chat に残す', () => {
+    const buildV = section('###### Step build-v', '##### 4a-post')
+    expect(buildV).toContain('各項目の `投稿する文面` だけを `comments[]` に載せて')
+    expect(buildV).toContain('題・`どうなる`・`どうする`・確信度は `comments[]` にも入れない')
+    expect(body).toContain("only each finding's `投稿する文面` becomes `comments[]`")
+
+    const line = body.split('\n').find((entry) => entry.startsWith('- New threads:'))
+    expect(line).toContain('`投稿する文面` だけ')
+    expect(line).toContain('題・`どうなる`・`どうする`・確信度は入れない')
+  })
+
+  it('head drift の貼り直し review は COMMENT で、未確認の head を再承認しない', () => {
+    const phase5 = section('### Phase 5', '---')
+    expect(phase5).toContain('貼り直しの review は必ず `event: COMMENT`')
+    expect(phase5).toContain('`APPROVE` を付け直さない')
+    expect(phase5).toContain('元の `REVIEW_ID` と新しい `REVIEW_ID` の両方')
+
+    const approve = section('#### Phase 4b', '### Phase 4c')
+    expect(approve).toContain('新しい差分を全部読み直していない head へ `APPROVE` は出さない')
   })
 
   it('再レビュー監査の起動は、実際に投稿する名義で見る', () => {

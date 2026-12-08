@@ -359,8 +359,9 @@ def prefix_has_visible_text(prefix):
 
 
 def prefix_ends_with_heading_marker(prefix):
-    """コメントを消すと見出しの印と本文がつながる行頭か。"""
-    return bool(re.fullmatch(r"#{1,6}", prefix_visible_remainder(prefix).strip()))
+    """見出しの印に空白を挟まずコメントが続く行頭か。"""
+    m = re.fullmatch(r"(#{1,6})([ \t]*)", prefix_visible_remainder(prefix))
+    return bool(m and not m.group(2))
 
 
 def strip_html_comments(text):
@@ -684,18 +685,29 @@ def section_maps(text):
     # コメントを空白へ置き換えた後に読み直すと、空行でリストや字下げコードが
     # 本来より早く終わって見えるため。
     list_indented, line_containers, code_lines, line_section_containers = scan_list_fences(text)
+    original_lines = text.splitlines()
     text = strip_html_comments(text)
+    stripped_lines = text.splitlines()
     out = {}
     direct_out = {}
     direct_lines_out = {}
     open_sections = []
-    for line_no, line in enumerate(text.splitlines()):
-        m = match_heading(line, line_containers.get(line_no, 0)) if line_no not in code_lines else None
-        if m:
-            level = len(m.group(1))
-            container = heading_container(line, line_section_containers.get(line_no, line_containers.get(line_no, 0)))
+    for line_no, line in enumerate(stripped_lines):
+        original_line = original_lines[line_no]
+        # ブロック構造はコメント除去前の行で決める。コメントを消した後の文字の
+        # 連結で見出しを新設せず、見出しの中のコメントだけは表示名から外す。
+        raw_match = (
+            match_heading(original_line, line_containers.get(line_no, 0))
+            if line_no not in code_lines and line.strip()
+            else None
+        )
+        if raw_match:
+            stripped_match = match_heading(line, line_containers.get(line_no, 0))
+            title = (stripped_match or raw_match).group(2).strip()
+            level = len(raw_match.group(1))
+            container = heading_container(original_line, line_section_containers.get(line_no, line_containers.get(line_no, 0)))
             close_for_heading(level, container)
-            open_sections.append((m.group(2).strip(), level, [], [], container))
+            open_sections.append((title, level, [], [], container))
         else:
             if line.strip():
                 close_deeper(line_section_containers.get(line_no, line_containers.get(line_no, 0)))

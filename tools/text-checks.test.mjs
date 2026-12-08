@@ -410,6 +410,24 @@ describe("upstream format checker regressions", () => {
     expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
   });
 
+  it("does not turn text after a multiline comment close into a heading", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n直した\n## 関連 Issue\n<!-- メモ\nとじる --> ## 補足\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not treat a heading inside a multiline comment as a heading", () => {
+    const pr = "## 概要\n書いた\n## 変更内容\n直した\n<!--\n## 関連 Issue\n-->\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain("見出し「関連Issue」がありません");
+  });
+
+  it("preserves a valid heading when a comment follows the heading marker space", () => {
+    const pr = "## 概要\n書いた\n## 変更内容\n直した\n## <!-- メモ --> 関連 Issue\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
   it("does not create a heading by removing a comment after a heading marker", () => {
     const pr = "##<!-- メモ --> 概要\n書いた\n## 変更内容\n直した\n## 関連 Issue\nRefs #247\n";
     const result = caller.runFormatCheck(pr, "pr");

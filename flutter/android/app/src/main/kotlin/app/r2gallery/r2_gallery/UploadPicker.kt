@@ -20,7 +20,8 @@ private fun Handler_main() = Handler(Looper.getMainLooper())
 // file_picker は選んだ全件を cacheDir/file_picker へ写し、写せない1件は黙って返さない。
 // 5000件級では写しだけで端末の空きが尽きるので、写真・動画の選択はこの口に替える。
 // こちらは content:// の URI と表示名・大きさ・種類だけを返し、写しを作らない。
-// 権利は画面が生きている間だけ有効なので、退避（copyToFile）は積んだ直後に行う。
+// 権利は通常は画面が生きている間だけ。システムの写真選択が持続権利を返す時だけ
+// 退避前の行も台帳へ残せるよう、取れたかを Dart 側へ返す。
 class UploadPicker(private val activity: MainActivity) {
     private var pending: MethodChannel.Result? = null
 
@@ -37,9 +38,20 @@ class UploadPicker(private val activity: MainActivity) {
                 for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri)
             }
             res.data?.data?.let { uris.add(it) }
-            // GET_CONTENT では持続権利を取れない。ここで失敗を飲んで試し続けるより、
-            // 退避が済むまで行を確定しない転送キュー側の決まりを正本にする。
-            val items = uris.map { describe(it) }
+            // システムの写真選択では GET_CONTENT でも持続権利を返すことがある。
+            // 返さない選び先では失敗するので、取れた URI だけを台帳へ残す目印にする。
+            val persisted = mutableSetOf<Uri>()
+            for (uri in uris) {
+                try {
+                    activity.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                    persisted.add(uri)
+                } catch (_: Exception) {
+                }
+            }
+            val items = uris.map { describe(it, persisted.contains(it)) }
             Handler_main().post { out.success(items) }
         }
 
@@ -49,6 +61,7 @@ class UploadPicker(private val activity: MainActivity) {
                 when (call.method) {
                     "pick" -> pick(call, result)
                     "copyToFile" -> copyToFile(call, result)
+                    "releaseUriPermission" -> releaseUriPermission(call, result)
                     "freeBytes" -> freeBytes(call, result)
                     else -> result.notImplemented()
                 }
@@ -63,13 +76,15 @@ class UploadPicker(private val activity: MainActivity) {
         }
         // Intent の形は PickSpec に集約して javac で検査できるようにした（Android 依存を
         // ここに残すと probe から見えない）。action を変える時は PickSpec 側を変える。
-        // 持続権利を要求できるのは OPEN_DOCUMENT 系だけなので、GET_CONTENT では READ だけを取る
+        // GET_CONTENT でも返す選び先があるので、読む権利と一緒に持続権利も求める。
+        // 対応しない選び先はこの旗を見ても持続権利を返さず、その行は従来どおり退避後に確定する
         val intent = Intent(PickSpec.action()).apply {
             addCategory(PickSpec.openableCategory())
             type = "*/*"
             putExtra(Intent.EXTRA_MIME_TYPES, PickSpec.mimeTypes())
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, PickSpec.allowMultiple())
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
         pending = result
         try {
@@ -112,6 +127,25 @@ class UploadPicker(private val activity: MainActivity) {
         }.start()
     }
 
+    // 退避が済んだ URI の持続権利は返す。返さないと選択し続けた端末で 5000 件の上限に当たる
+    private fun releaseUriPermission(call: MethodCall, result: MethodChannel.Result) {
+        val uriStr = call.argument<String>("uri")
+        if (uriStr == null) {
+            result.error("bad_args", "uri is required", null)
+            return
+        }
+        val released = try {
+            activity.contentResolver.releasePersistableUriPermission(
+                Uri.parse(uriStr),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+            true
+        } catch (_: Exception) {
+            false
+        }
+        result.success(released)
+    }
+
     private fun freeBytes(call: MethodCall, result: MethodChannel.Result) {
         val path = call.argument<String>("path") ?: activity.filesDir.absolutePath
         result.success(File(path).usableSpace)
@@ -140,7 +174,7 @@ class UploadPicker(private val activity: MainActivity) {
         return Pair(null, -1)
     }
 
-    private fun describe(uri: Uri): Map<String, Any?> {
+    private fun describe(uri: Uri, persisted: Boolean): Map<String, Any?> {
         var name: String? = null
         var size: Long = -1
         var mime: String? = activity.contentResolver.getType(uri)
@@ -172,6 +206,7 @@ class UploadPicker(private val activity: MainActivity) {
             "name" to name,
             "size" to size,
             "mime" to (mime ?: "application/octet-stream"),
+            "persisted" to persisted,
         )
     }
 }

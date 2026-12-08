@@ -429,6 +429,7 @@ void main() {
     Duration thumbTimeout = const Duration(seconds: 20),
     Future<bool> Function(Uint8List bytes)? canDecode,
     UriStager? uriStager,
+    UriReleaser? uriReleaser,
   }) {
     final q = TransferQueue(
       api: ApiClientTransferApi(api),
@@ -447,6 +448,7 @@ void main() {
       thumbTimeout: thumbTimeout,
       canDecode: canDecode,
       uriStager: uriStager ?? (uri, dest) => throw StateError('no stager'),
+      uriReleaser: uriReleaser ?? (uri) async => false,
       configured: () => api.conn != null,
     );
     queues.add(q);
@@ -533,6 +535,114 @@ void main() {
       expect(staged, isNotEmpty);
       expect(w.objects['a.jpg'], bytesOf(500));
       expect(ledger.rows, isEmpty);
+    });
+
+    test('持続権利のある content:// は退避前でも台帳から復帰する', () async {
+      final neverCopied = Completer<void>();
+      final first = make(uriStager: (uri, dest) async {
+        await neverCopied.future;
+      });
+      await first.restore();
+      await first.enqueueUploads('lib', [
+        UploadSource(
+            name: 'a.jpg',
+            size: 500,
+            mime: 'image/jpeg',
+            uri: 'content://media/1',
+            persistedUri: true),
+      ]);
+      await until(() => first.stagingCount == 1, what: 'staging');
+      expect(ledger.rows['u1'], contains('"persistedUri":true'));
+      first.dispose();
+      queues.remove(first);
+
+      final second = make(uriStager: (uri, dest) async {
+        expect(uri, 'content://media/1');
+        await File(dest).writeAsBytes(bytesOf(500));
+      });
+      await second.restore();
+      expect(second.tasks.single.sourceUri, 'content://media/1');
+      expect(second.tasks.single.persistedUri, isTrue);
+      await until(() => second.tasks.single.status == TransferStatus.done);
+      expect(w.objects['a.jpg'], bytesOf(500));
+    });
+
+    test('持続権利は退避の台帳確定の後に返し、台帳から外す', () async {
+      w.holdPutKey = 'a.jpg';
+      var sawStagedLedgerBeforeRelease = false;
+      final released = <String>[];
+      final q = make(
+        uriStager: (uri, dest) async {
+          await File(dest).writeAsBytes(bytesOf(500));
+        },
+        uriReleaser: (uri) async {
+          sawStagedLedgerBeforeRelease =
+              ledger.rows['u1']?.contains('"stagedPath"') ?? false;
+          released.add(uri);
+          return true;
+        },
+      );
+      await q.restore();
+      await q.enqueueUploads('lib', [
+        UploadSource(
+            name: 'a.jpg',
+            size: 500,
+            mime: 'image/jpeg',
+            uri: 'content://media/1',
+            persistedUri: true),
+      ]);
+      await until(() => released.isNotEmpty, what: 'permission release');
+      expect(sawStagedLedgerBeforeRelease, isTrue);
+      await until(
+          () => !(ledger.rows['u1']?.contains('"sourceUri"') ?? false),
+          what: 'ledger without source uri');
+      expect(released, ['content://media/1']);
+      expect(q.tasks.single.persistedUri, isFalse);
+      w.holdPutRelease.complete();
+      await until(() => q.tasks.single.status == TransferStatus.done);
+    });
+
+    test('持続権利の返却前に落ちた行は、次の起動で返却を仕上げる', () async {
+      w.holdPutKey = 'a.jpg';
+      final releaseGate = Completer<void>();
+      var firstReleaseCalls = 0;
+      final first = make(
+        uriStager: (uri, dest) async {
+          await File(dest).writeAsBytes(bytesOf(500));
+        },
+        uriReleaser: (uri) async {
+          firstReleaseCalls++;
+          await releaseGate.future;
+          return true;
+        },
+      );
+      await first.restore();
+      await first.enqueueUploads('lib', [
+        UploadSource(
+            name: 'a.jpg',
+            size: 500,
+            mime: 'image/jpeg',
+            uri: 'content://media/1',
+            persistedUri: true),
+      ]);
+      await until(() => firstReleaseCalls == 1, what: 'first release');
+      expect(ledger.rows['u1'], contains('"stagedPath"'));
+      first.dispose();
+      queues.remove(first);
+
+      final released = <String>[];
+      final second = make(uriReleaser: (uri) async {
+        released.add(uri);
+        return true;
+      });
+      await second.restore();
+      expect(released, ['content://media/1']);
+      await until(
+          () => !(ledger.rows['u1']?.contains('"sourceUri"') ?? false),
+          what: 'ledger without source uri');
+      expect(second.tasks.single.persistedUri, isFalse);
+      w.holdPutRelease.complete();
+      await until(() => second.tasks.single.status == TransferStatus.done);
     });
 
     test('content:// の行は退避が済むまで台帳へ確定しない', () async {

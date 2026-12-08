@@ -34,8 +34,12 @@ class UploadSource {
   final String mime;
   final String? path;
 
-  /// Android の content:// URI。写しを作らないピッカーの元。権利は画面が生きている間だけ
+  /// Android の content:// URI。写しを作らないピッカーの元。
+  /// persistedUri が立たない物の権利は画面が生きている間だけ
   final String? uri;
+
+  /// システム側が起動をまたぐ読む権利を返した URI か。退避前でも台帳へ残せる
+  final bool persistedUri;
   final Uint8List? bytes;
 
   /// パスで渡せない元（content:// など）を読む口。再起動後には読み直せない。
@@ -49,6 +53,7 @@ class UploadSource {
     required this.mime,
     this.path,
     this.uri,
+    this.persistedUri = false,
     this.bytes,
     this.reader,
     this.sha256,
@@ -60,6 +65,7 @@ class UploadSource {
       mime: mime,
       path: path,
       uri: uri,
+      persistedUri: persistedUri,
       bytes: bytes,
       reader: reader,
       sha256: hash);
@@ -96,9 +102,12 @@ class TransferTask {
   String? stagedPath;
   String? sourcePath;
 
-  /// Android の content:// の元。再起動すると読む権利が切れて戻せないので、
-  /// 台帳へ書いておき、戻せなかった時に「もう一度選んでください」の失敗行へする
+  /// Android の content:// の元。権利が起動をまたげない物は、退避前に落ちると戻せない。
+  /// persistedUri が立つ物は台帳へ残し、次の起動で退避からやり直す
   String? sourceUri;
+
+  /// sourceUri について起動をまたぐ読む権利を持っているか
+  bool persistedUri = false;
   Uint8List? memory;
 
   /// 重複確認で計算済みの中身のハッシュ。一括PUTの時だけ Worker へ添える。
@@ -174,6 +183,7 @@ class TransferTask {
         if (stagedPath != null) 'stagedPath': stagedPath,
         if (sourcePath != null) 'sourcePath': sourcePath,
         if (sourceUri != null) 'sourceUri': sourceUri,
+        if (persistedUri) 'persistedUri': true,
         'sha256': ?sha256,
         if (itemKey != null) 'itemKey': itemKey,
         if (itemType != null) 'itemType': itemType,
@@ -205,6 +215,9 @@ typedef FileThumbMaker = Future<Uint8List?> Function(File file, String mime);
 /// content:// の URI から退避先ファイルへ写す口。テストで差し替える
 typedef UriStager = Future<void> Function(String uri, String dest);
 
+/// content:// の持続権利を返す口。返せた時だけ true。テストで差し替える
+typedef UriReleaser = Future<bool> Function(String uri);
+
 /// 端末側の転送キュー。KMP 版 TransferQueue の考え方をそのまま持ってくる:
 /// 選んだファイルは最初にアプリ専用領域へ退避し、キー・uploadId・確定済みパートを台帳に残す。
 /// アプリが落とされても、次の起動で続きのパートから再開できる（バイト列は端末にしか無いので、サーバー側では救えない）。
@@ -220,6 +233,7 @@ class TransferQueue extends ChangeNotifier {
     this.parallel = 2,
     this.stageParallel = 2,
     this.uriStager = _defaultUriStager,
+    this.uriReleaser = _defaultUriReleaser,
     this.thumbTimeout = const Duration(seconds: 20),
     this.netRetryDelay = const Duration(seconds: 15),
     this.stagedDeleteTimeout = const Duration(seconds: 5),
@@ -249,6 +263,9 @@ class TransferQueue extends ChangeNotifier {
 
   /// Android の content:// を退避先へ写す口（upload_picker channel）。テストでは差し替える
   final UriStager uriStager;
+
+  /// Android の content:// の持続権利を返す口。テストでは差し替える
+  final UriReleaser uriReleaser;
 
   /// サムネ生成が長引く時に待つ上限。送り自体はサーバーに届いているので進める
   final Duration thumbTimeout;
@@ -326,6 +343,9 @@ class TransferQueue extends ChangeNotifier {
 
   static Future<void> _defaultUriStager(String uri, String dest) =>
       UploadPickerChannel.instance.copyToFile(uri, dest);
+
+  static Future<bool> _defaultUriReleaser(String uri) =>
+      UploadPickerChannel.instance.releaseUriPermission(uri);
 
   Future<Directory> _dir() async {
     final d = _stage ??= await _stageDirFn();
@@ -409,13 +429,15 @@ class TransferQueue extends ChangeNotifier {
     try {
       // 完了待ち・done・一覧から外した行・メモリ上の元の行は記録から消す
       // （メモリ上の元は再起動で消えるので残しても戻せない）。
-      // content:// や reader だけの元も退避が済むまで確定しない。
-      // GET_CONTENT の読む権利は起動をまたがず、先に行を残すと再選不能な
-      // 失敗行に化ける。失敗が確定した行だけは利用者へ残す。
+      // content:// や reader だけの元は、起動をまたぐ権利が無い限り退避が済むまで確定しない。
+      // 権利の無い行を先に残すと再選不能な失敗行に化ける。持続権利を取れた行だけは
+      // 退避前でも残し、次の起動で退避からやり直す。失敗が確定した行だけは利用者へ残す。
+      final restorableUri = t.sourceUri != null && t.persistedUri;
       final transientUnstaged = t.isUpload &&
           t.stagedPath == null &&
           t.sourcePath == null &&
           t.memory == null &&
+          !restorableUri &&
           t.status != TransferStatus.error;
       if (t._gone ||
           _completing.contains(t) ||
@@ -522,6 +544,12 @@ class TransferQueue extends ChangeNotifier {
     // ファイルには並びが無い。id は積んだ順に増えるので数の順で戻す
     restored.sort((a, b) => _idNum(a.id).compareTo(_idNum(b.id)));
     _tasks.addAll(restored);
+    // 退避の台帳確定後・権利返却前に落ちた行は、退避ファイルが正本なので返却だけ仕上げる
+    for (final t in restored) {
+      if (t.stagedPath != null && t.persistedUri) {
+        await _releaseUriPermissionIfUnused(t);
+      }
+    }
     // 台帳から外れた退避ファイルは誰も使わないので消す
     final keep = {for (final t in restored) ?t.stagedPath};
     try {
@@ -641,6 +669,7 @@ class TransferQueue extends ChangeNotifier {
     final staged = e['stagedPath'], source = e['sourcePath'];
     final suri = e['sourceUri'];
     if (suri is String) t.sourceUri = suri;
+    t.persistedUri = e['persistedUri'] == true;
     final key = e['key'], uploadId = e['uploadId'], parts = e['parts'];
     var stagedOk = false;
     if (staged is String) {
@@ -665,7 +694,15 @@ class TransferQueue extends ChangeNotifier {
       if (status != TransferStatus.paused) t.status = TransferStatus.preparing;
       return t;
     }
-    // content:// の読む権利は画面と一緒に消える。起動をまたいだ行は元へ戻せないので
+    if (suri is String && t.persistedUri) {
+      // 持続権利のある content:// は退避の途中で落とされても元へ戻れる。
+      // 失敗の行は利用者が止めた物だけ残し、動いていた行は退避からやり直す
+      if (status != TransferStatus.error && status != TransferStatus.paused) {
+        t.status = TransferStatus.preparing;
+      }
+      return t;
+    }
+    // 持続権利の無い content:// の読む権利は画面と一緒に消える。起動をまたいだ行は元へ戻せないので
     // 残しても積み直せない。失敗の行にして、もう一度選び直してもらう
     t.status = TransferStatus.error;
     t.error = lostSourceMessage;
@@ -695,6 +732,7 @@ class TransferQueue extends ChangeNotifier {
       )
         ..sourcePath = s.path
         ..sourceUri = s.uri
+        ..persistedUri = s.persistedUri
         ..memory = s.bytes
         ..sha256 = s.sha256
         ..connEndpoint = conn?.endpoint
@@ -711,10 +749,13 @@ class TransferQueue extends ChangeNotifier {
       _tasks.add(t);
       added.add(t);
     }
-    // 端末のファイルパスがある行は再起動後も同じ元から退避し直せるので先に残す。
-    // content:// と reader だけの行は _writeOrDrop でも落とすが、ここで無駄な
+    // 端末のファイルパスか持続権利のある content:// は再起動後も同じ元から退避し直せるので先に残す。
+    // 権利の無い content:// と reader だけの行は _writeOrDrop でも落とすが、ここで無駄な
     // 書き込み依頼を積まない。退避が済んだ時点で _stageOne が確定する。
-    final durableSources = [for (final t in added) if (t.sourcePath != null) t];
+    final durableSources = [
+      for (final t in added)
+        if (t.sourcePath != null || (t.sourceUri != null && t.persistedUri)) t
+    ];
     if (durableSources.isNotEmpty) await _persistRows(durableSources);
     _pumpStage();
     _changed();
@@ -797,7 +838,7 @@ class TransferQueue extends ChangeNotifier {
     try {
       final dest = File('${(await _dir()).path}/up-${t.id}.bin');
       if (uri != null) {
-        // content:// の権利は画面が生きている間だけ。積んだ直後の退避で直に写す
+        // 持続権利の無い content:// は画面が生きている間だけ読める。積んだ直後の退避で直に写す
         await uriStager(uri, dest.path);
       } else if (src != null) {
         await File(src).copy(dest.path);
@@ -826,8 +867,9 @@ class TransferQueue extends ChangeNotifier {
     } on Exception catch (e) {
       if (t.status == TransferStatus.preparing) {
         t.status = TransferStatus.error;
-        // content:// の権利は戻せないので、URI からの退避失敗は再選を促す文言にする（決めた事 10）
-        t.error = t.sourceUri != null
+        // 持続権利の無い content:// は権利を戻せないので再選を促す。
+        // 持続権利のある行はやり直しが効くので、一時的な読み取り失敗として残す
+        t.error = t.sourceUri != null && !t.persistedUri
             ? lostSourceMessage
             : 'ファイルを端末に退避できませんでした（${e is FileSystemException ? e.message : e}）';
       }
@@ -835,6 +877,39 @@ class TransferQueue extends ChangeNotifier {
     // _pump は _stagers に残る行を送らない。ここで台帳へ書き終えるまで
     // 退避の future を終えず、復帰の足掛かりが無いまま送信だけが進むのを止める。
     await _persist(t);
+    if (t.stagedPath != null) await _releaseUriPermissionIfUnused(t);
+  }
+
+  /// 退避済み・取り消し済みの行が持っている持続権利を返す。
+  /// 同じ URI をまだ退避していない行があれば、その行の再起動復帰を壊すので返さない。
+  Future<void> _releaseUriPermissionIfUnused(TransferTask t) async {
+    final uri = t.sourceUri;
+    if (!t.persistedUri || uri == null) return;
+    final shared = _tasks.any((o) =>
+        !identical(o, t) &&
+        o.sourceUri == uri &&
+        o.persistedUri &&
+        o.stagedPath == null);
+    if (shared) return;
+    final bool released;
+    try {
+      released = await uriReleaser(uri);
+    } on Exception catch (e) {
+      // 返し損ねても転送は進む。OS が上限に達した時に古い権利から掃除される
+      debugPrint('persisted uri permission not released: $e');
+      return;
+    }
+    if (!released) return;
+    // 同じ URI の行は退避済みの物だけ残っている。返した権利を復帰の根拠にしたまま
+    // 台帳へ残すと、再起動後に読めない元へ戻りに行くので全部外す
+    final rows = _tasks
+        .where((o) => o.sourceUri == uri && o.persistedUri)
+        .toList();
+    for (final row in rows) {
+      row.persistedUri = false;
+      row.sourceUri = null;
+    }
+    await _persistRows(rows);
   }
 
   // ---------- 実行 ----------
@@ -1326,7 +1401,7 @@ class TransferQueue extends ChangeNotifier {
 
   /// 接続先の切り替えなどで、まだ送る可能性のある行を全部止める。
   /// 失敗の行も接続のたびに自動で積み直されるので一緒に止める。
-  /// content:// や reader だけの失敗は止めない。paused にすると未確定の行が
+  /// 持続権利の無い content:// や reader だけの失敗は止めない。paused にすると未確定の行が
   /// 台帳から落ち、再起動後に選び直すべき物が利用者から見えなくなる。
   /// 行と退避したファイルは残すので、同じ送り先へ戻れば再開で続きから送れる
   void pauseUnsent() {
@@ -1339,7 +1414,8 @@ class TransferQueue extends ChangeNotifier {
           (!t.isUpload ||
               t.stagedPath != null ||
               t.memory != null ||
-              t.sourcePath != null)) {
+              t.sourcePath != null ||
+              (t.sourceUri != null && t.persistedUri))) {
         t.status = TransferStatus.paused;
         _waits.remove(t.id)?.cancel();
         touched.add(t);
@@ -1357,6 +1433,7 @@ class TransferQueue extends ChangeNotifier {
       t.stagedPath != null ||
       t.memory != null ||
       t.sourcePath != null ||
+      (t.sourceUri != null && t.persistedUri) ||
       t._reader != null;
 
   void _requeue(TransferTask t) {
@@ -1393,6 +1470,7 @@ class TransferQueue extends ChangeNotifier {
   }
 
   Future<void> _cleanup(TransferTask t) async {
+    await _releaseUriPermissionIfUnused(t);
     await _dropStaged(t);
     final key = t.key, uploadId = t.uploadId;
     if (key != null && uploadId != null && t.status != TransferStatus.done) {

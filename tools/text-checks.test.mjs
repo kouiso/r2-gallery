@@ -238,6 +238,23 @@ describe("upstream format checker regressions", () => {
     expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
   });
 
+
+  it("does not count an issue reference inside a tab-indented list fence", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n- 例\n   \t```md\n\t## 関連 Issue\n\tRefs #247\n\t```\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems.join("\n")).toContain("関連Issue");
+  });
+
+  it("does not treat a bullet inside a previous fence as the parent of the next fence", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n- 例\n    ```md\n    - inner\n    ```\n    ```md\n   ## 関連 Issue\n   Refs #247\n   ```\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems.join("\n")).toContain("関連Issue");
+  });
+
   it("detects an email address followed immediately by dashes", () => {
     const r = caller.runPublicCheck("連絡先は user@example.com----");
     expect(r.ok).toBe(false);

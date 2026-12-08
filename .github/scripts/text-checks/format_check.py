@@ -41,14 +41,40 @@ LINK = re.compile(r"(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?)\s+([\w.\-]
 ISSUE_URL = re.compile(r"https?://github\.com/[\w.\-]+/[\w.\-]+/issues/\d+", re.I)
 HASH_ISSUE = re.compile(r"(^|[^A-Za-z0-9_])#\d+\b")
 HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
-LIST_ITEM = re.compile(r"^(?P<indent> *)(?P<marker>[-+*]|\d{1,9}[.)])(?P<space> +|$)")
+LIST_ITEM = re.compile(r"^(?P<indent>[ \t]*)(?P<marker>[-+*]|\d{1,9}[.)])(?P<space>[ \t]+|$)")
 FENCE_START = re.compile(r"^[^\S\n]*(`{3,}|~{3,})")
 EMPTY_WORDS = {"", "-", "ー", "なし", "未記入", "tbd", "todo", "n/a"}
 
 
+def visual_width(text, start_col=0):
+    """空白だけの文字列を読んだ後の表示桁を返す。タブは4桁ごとの位置まで進む。"""
+    col = start_col
+    for ch in text:
+        if ch == " ":
+            col += 1
+        elif ch == "\t":
+            col += 4 - col % 4
+        else:
+            break
+    return col
+
+
 def indent_width(line):
-    """行頭の空白の数を返す。"""
-    return len(line) - len(line.lstrip(" 	"))
+    """行頭の空白の表示桁を返す。"""
+    return visual_width(line)
+
+
+def list_content_indent(item):
+    """リスト項目の本文が始まる表示桁を返す。"""
+    indent_col = visual_width(item.group("indent"))
+    marker_end = indent_col + len(item.group("marker"))
+    space = item.group("space")
+    if not space:
+        return marker_end + 1
+    content_indent = visual_width(space, marker_end)
+    if content_indent - marker_end > 4:
+        return marker_end + 1
+    return content_indent
 
 
 def list_indented_fence_lines(text):
@@ -63,16 +89,23 @@ def list_indented_fence_lines(text):
         indent = indent_width(line)
         if indent <= 3 or not FENCE_START.match(line):
             continue
+        skipping_prior_fence = False
         for prev_no in range(line_no - 1, -1, -1):
             prev = lines[prev_no]
+            if skipping_prior_fence:
+                # 逆順では、先に見つかるフェンス行は直前のコード例の閉じ印と見る。
+                # その中の箇条書きを、このコード例の親リストと取り違えない。
+                if parse_fence_line(prev):
+                    skipping_prior_fence = False
+                continue
+            if parse_fence_line(prev):
+                skipping_prior_fence = True
+                continue
             if not prev.strip():
                 continue
             item = LIST_ITEM.match(prev)
             if item:
-                space_count = len(item.group("space")) or 1
-                if space_count > 4:
-                    space_count = 1
-                content_indent = len(item.group("indent")) + len(item.group("marker")) + space_count
+                content_indent = list_content_indent(item)
                 if content_indent <= indent <= content_indent + 3:
                     out[line_no] = (content_indent, content_indent + 3)
                 break
@@ -225,7 +258,7 @@ def parse_fence_line(line):
     match = re.match(r"^([^\S\n]*)(`{3,}|~{3,})(.*)$", line)
     if not match:
         return None
-    return len(match.group(1)), match.group(2), match.group(3)
+    return visual_width(match.group(1)), match.group(2), match.group(3)
 
 
 def fence_after_line(line, fence, indent_bounds=None):

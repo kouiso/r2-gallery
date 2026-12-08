@@ -330,6 +330,39 @@ describe("upstream format checker regressions", () => {
     expect(result.problems.join("\n")).toContain("関連Issue");
   });
 
+
+  it("keeps a lazy wrapped issue reference inside a list", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n- item\n  ## 関連 Issue\n  段落の始まり\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not turn indented-code backticks into a fence after dedenting a list section", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n- item\n  ## 関連 Issue\n      ```md\n      code\n    Refs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not open a fence inside a list HTML comment", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n- <!--\n  ```md\n  -->\n  ## 関連 Issue\n  Refs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not open a fence from indented code on the list marker line", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n-     ```md\n  ## 関連 Issue\n  Refs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not count an issue reference inside a list HTML comment", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n- ## 関連 Issue\n- <!--\n  Refs #247\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems.join("\n")).toContain("関連Issue");
+  });
+
   it("detects an email address followed immediately by dashes", () => {
     const r = caller.runPublicCheck("連絡先は user@example.com----");
     expect(r.ok).toBe(false);

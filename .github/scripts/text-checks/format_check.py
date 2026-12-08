@@ -23,7 +23,6 @@ import json
 import os
 import re
 import sys
-import textwrap
 from pathlib import Path
 
 ISSUE_SECTIONS = [
@@ -77,6 +76,25 @@ def list_content_indent(item):
     if content_indent - marker_end > 4:
         return marker_end + 1
     return content_indent
+
+
+def list_item_content_parts(line, item):
+    """リスト項目の本文と、元の行での開始位置を返す。"""
+    content_indent = list_content_indent(item)
+    indent_text = item.group("indent")
+    idx = len(indent_text) + len(item.group("marker"))
+    col = visual_width(indent_text) + len(item.group("marker"))
+    while idx < len(line) and line[idx] in " \t" and col < content_indent:
+        col = visual_width(line[idx], col)
+        idx += 1
+    if col > content_indent:
+        return idx, " " * (col - content_indent) + line[idx:]
+    return idx, line[idx:]
+
+
+def list_item_content(line, item):
+    """リスト項目の本文を返す。字下げが4桁を超える時は、超えた空白を本文へ残す。"""
+    return list_item_content_parts(line, item)[1]
 
 
 def valid_fence_opening(parsed):
@@ -178,8 +196,10 @@ def scan_list_fences(text):
             can_lazy_continue = False
             continue
 
-        if can_lazy_continue and not structural:
-            line_containers[line_no] = parent_candidate
+        if can_lazy_continue and not structural and relative_indent < 4:
+            # 段落の遅延連結はリストの外側の字下げでも同じ項目へ残る。
+            # ただし容器から外れた4桁以上の字下げは、外側の字下げコードになる。
+            line_containers[line_no] = current_container()
             continue
 
         containers = [content_indent for content_indent in containers if content_indent <= indent]
@@ -193,13 +213,17 @@ def scan_list_fences(text):
             can_lazy_continue = False
             continue
 
+        if THEMATIC_BREAK.match(line) and relative_indent <= 3:
+            can_lazy_continue = False
+            continue
+
         if item and relative_indent <= 3:
             content_indent = list_content_indent(item)
             if content_indent not in containers:
                 containers.append(content_indent)
-            item_content = line[item.end():]
+            item_content = list_item_content(line, item)
             item_fence = valid_fence_opening(parse_fence_line(item_content))
-            if item_fence:
+            if item_fence and item_fence[0] <= 3:
                 low = content_indent
                 high = low + 3
                 out[line_no] = (low, high)
@@ -207,7 +231,21 @@ def scan_list_fences(text):
                 code_lines.add(line_no)
                 can_lazy_continue = False
             else:
-                can_lazy_continue = True
+                item_leading = item_content[: len(item_content) - len(item_content.lstrip())]
+                item_stripped = item_content.lstrip()
+                item_heading = HEADING.match(item_content) if visual_width(item_leading) <= 3 else None
+                if item_heading:
+                    can_lazy_continue = False
+                elif visual_width(item_leading) <= 3 and item_stripped.startswith("<!--"):
+                    if item_stripped.find("-->", 4) == -1:
+                        comment_owner = content_indent
+                    can_lazy_continue = False
+                elif visual_width(item_leading) >= 4:
+                    in_indented_code = True
+                    code_lines.add(line_no)
+                    can_lazy_continue = False
+                else:
+                    can_lazy_continue = True
             continue
 
         if opening and relative_indent <= 3:
@@ -243,10 +281,19 @@ def fence_closed_by_container(line, fence):
 def match_heading(line, container_indent=0):
     """Markdown の見出しだけを返す。リストの中では親の本文からの字下げで判定する。"""
     m = HEADING.match(line)
+    if m:
+        relative_indent = max(0, indent_width(line[:m.start(1)]) - container_indent)
+        if relative_indent <= 3:
+            return m
+        return None
+    item = LIST_ITEM.match(line)
+    if not item:
+        return None
+    content = list_item_content(line, item)
+    m = HEADING.match(content)
     if not m:
         return None
-    relative_indent = max(0, indent_width(line[:m.start(1)]) - container_indent)
-    if relative_indent > 3:
+    if visual_width(content[:m.start(1)]) > 3:
         return None
     return m
 
@@ -262,6 +309,7 @@ def strip_html_comments(text):
     list_indented_starts = {}
     line_container_starts = {}
     code_line_starts = set()
+    list_comment_starts = {}
     position = 0
     for line_no, line in enumerate(text.splitlines(keepends=True)):
         if line_no in list_indented:
@@ -269,6 +317,14 @@ def strip_html_comments(text):
         line_container_starts[position] = line_containers.get(line_no, 0)
         if line_no in code_lines:
             code_line_starts.add(position)
+        item = LIST_ITEM.match(line)
+        if item:
+            content_index, content = list_item_content_parts(line, item)
+            leading = content[: len(content) - len(content.lstrip())]
+            stripped = content.lstrip()
+            if visual_width(leading) <= 3 and stripped.startswith("<!--"):
+                comment_index = content_index + len(content) - len(stripped)
+                list_comment_starts[position + comment_index] = list_content_indent(item)
         position += len(line)
     out = []
     i = 0
@@ -387,6 +443,12 @@ def strip_html_comments(text):
             not comment_prefix.strip()
             and visual_width(comment_prefix) - container <= 3
         )
+        if text.startswith("<!--", i) and backslashes % 2 == 0 and i in list_comment_starts:
+            in_comment = True
+            in_comment_owner = list_comment_starts[i]
+            i += 4
+            at_line_start = False
+            continue
         if text.startswith("<!--", i) and backslashes % 2 == 0 and (
             text.find("-->", i + 4) != -1 or block_comment_start
         ):
@@ -492,19 +554,21 @@ def section_maps(text):
     同じ名前の見出しが2回出たら集約本文はつなげる。直接本文は欄ごとに分け、
     別々の欄の語を1つの参照へ組み合わせない。
     """
-    def merge(title, body, direct):
+    def merge(title, body, direct_entries):
+        direct = "\n".join(line for _, line in direct_entries)
         out[title] = (out[title] + "\n" + body).strip("\n") if title in out else body
         direct_out.setdefault(title, []).append(direct)
+        direct_lines_out.setdefault(title, []).append([line_no for line_no, _ in direct_entries])
 
     def close(level):
         while open_sections and open_sections[-1][1] >= level:
             title, _, buf, direct_buf, _ = open_sections.pop()
-            merge(title, "\n".join(buf), "\n".join(direct_buf))
+            merge(title, "\n".join(buf), direct_buf)
 
     def close_deeper(container):
         while open_sections and open_sections[-1][4] > container:
             title, _, buf, direct_buf, _ = open_sections.pop()
-            merge(title, "\n".join(buf), "\n".join(direct_buf))
+            merge(title, "\n".join(buf), direct_buf)
 
     # HTMLコメントの中の見出しは表示されないので、欄の判定へ入れない。
     # 行番号を保ったまま外すので、フェンスと字下げコードの判定は除去前の本文で行う。
@@ -514,6 +578,7 @@ def section_maps(text):
     text = strip_html_comments(text)
     out = {}
     direct_out = {}
+    direct_lines_out = {}
     open_sections = []
     for line_no, line in enumerate(text.splitlines()):
         m = match_heading(line, line_containers.get(line_no, 0)) if line_no not in code_lines else None
@@ -531,9 +596,9 @@ def section_maps(text):
             for _, _, buf, _, _ in open_sections:
                 buf.append(line)
             if open_sections:
-                open_sections[-1][3].append(line)
+                open_sections[-1][3].append((line_no, line))
     close(0)
-    return out, direct_out
+    return out, direct_out, direct_lines_out, code_lines
 
 
 def sections(text):
@@ -747,7 +812,7 @@ def check(text, kind, config=None):
     if kind not in ("issue", "pr"):
         raise ConfigError("--kind は issue か pr です")
     cfg = load_config(config) if not isinstance(config, dict) else validate_config(config)
-    found, direct_found = section_maps(text)
+    found, direct_found, direct_line_numbers, code_lines = section_maps(text)
     problems = []
     for label, names, optional in section_plan(kind, cfg):
         matching_titles = [t for t in found if heading_matches(t, names)]
@@ -773,11 +838,18 @@ def check(text, kind, config=None):
             problems.append(f"「{label}」が未記入です")
         elif kind == "pr" and label == "関連Issue":
             strict = bool(((cfg or {}).get("pr") or {}).get("require_issue_link_keyword"))
-            ref_bodies = [
-                strip_fenced_code(textwrap.dedent(direct_body))
-                for title in candidate_titles
-                for direct_body in direct_found.get(title, [])
-            ]
+            ref_bodies = []
+            for title in candidate_titles:
+                direct_bodies = direct_found.get(title, [])
+                line_number_groups = direct_line_numbers.get(title, [])
+                for direct_body, line_numbers in zip(direct_bodies, line_number_groups):
+                    ref_bodies.append(
+                        "\n".join(
+                            line
+                            for line, line_no in zip(direct_body.splitlines(), line_numbers)
+                            if line_no not in code_lines
+                        )
+                    )
             has_ref = any(
                 has_linking_issue_ref(ref_body) if strict else has_issue_ref(ref_body)
                 for ref_body in ref_bodies

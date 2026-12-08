@@ -316,8 +316,11 @@ class TransferQueue extends ChangeNotifier {
   final Completer<void> _restored = Completer<void>();
   final Set<TransferTask> _completing = {};
 
-  /// これから積む URI の数。返却がこの間に走ると、取り直した権利まで剥がす
+  /// 取り直し中の URI の数。返却がこの間に走ると、取り直した権利まで剥がす
   final Map<String, int> _uriRetainIntents = {};
+
+  /// 取り直しの印がある間に返せなかった URI。印が外れた時にもう一度だけ判定する
+  final Set<String> _uriReleaseDeferred = {};
 
   /// URI ごとの返却。取り直しは返し終わるまで待って順序を付ける
   final Map<String, Future<void>> _uriReleases = {};
@@ -754,22 +757,19 @@ class TransferQueue extends ChangeNotifier {
   Future<List<TransferTask>> enqueueUploads(
       String lib, List<UploadSource> sources,
       {String? albumId}) async {
-    // 取り直しと返却の順序を付ける印は最初の await より先に立てる。
-    // ここが無いと、確認中の再選択を知らない返却が新しい権利まで剥がす。
-    final retainUris = [for (final s in sources) if (s.uri != null) s.uri!];
-    for (final uri in retainUris) {
-      _uriRetainIntents[uri] = (_uriRetainIntents[uri] ?? 0) + 1;
-    }
-    try {
-      await _restored.future;
-      final conn = _connOf();
-      await _rememberConn(conn);
-      final added = <TransferTask>[];
-      for (final s in sources) {
-        final uri = s.uri;
+    await _restored.future;
+    final conn = _connOf();
+    await _rememberConn(conn);
+    final added = <TransferTask>[];
+    var announced = false;
+    for (final s in sources) {
+      final uri = s.uri;
+      if (uri != null) _retainUri(uri);
+      late final TransferTask t;
+      try {
         final persistedUri =
             uri == null ? false : await _takeUriPermission(uri);
-        final t = TransferTask(
+        t = TransferTask(
           id: 'u${++_seq}',
           kind: 'up',
           lib: lib,
@@ -796,37 +796,44 @@ class TransferQueue extends ChangeNotifier {
         }
         _tasks.add(t);
         added.add(t);
-        // 端末のファイルパスか持続権利のある content:// は1件ずつ先に残す。
-        // まとめて後書きだと、一括追加の途中で画面を閉じた時に取得済みの行だけ消える。
-        if (t.sourcePath != null || (t.sourceUri != null && t.persistedUri)) {
-          await _persist(t);
-        }
-        // 1件積むたびに退避と送信を始める。確認直後に画面を閉じても、
-        // 変更通知で転送サービスが既に立つ。
-        _pumpStage();
+      } finally {
+        if (uri != null) _releaseUriRetainIntent(uri);
+      }
+      if (!announced) {
+        // 何千件でも最初の1件で転送サービスを起こす。全件の権利取得を待つ間に
+        // 画面を閉じられると、サービスの無いエンジンごとキューが消える
+        announced = true;
         _changed();
-        _pump();
       }
-      return added;
-    } finally {
-      for (final uri in retainUris) {
-        final left = (_uriRetainIntents[uri] ?? 1) - 1;
-        if (left <= 0) {
-          _uriRetainIntents.remove(uri);
-        } else {
-          _uriRetainIntents[uri] = left;
-        }
+      // 端末のファイルパスか持続権利のある content:// は取れた行から台帳へ残す。
+      // 全件を待つと、後ろの権利取得中に閉じられた時に前の行まで復帰しない。
+      if (t.sourcePath != null ||
+          (t.sourceUri != null && t.persistedUri)) {
+        await _persist(t);
       }
-      // 追加中に退避と送信まで終わった行は、印が残っていて返却を後回しにした。
-      // 印を外したここで再判定しないと、台帳から外れた後も権利だけが残る。
-      for (final uri in retainUris.toSet()) {
-        final rows = _tasks
-            .where((o) => o.sourceUri == uri && o.persistedUri)
-            .toList();
-        for (final row in rows) {
-          await _releaseUriPermissionIfUnused(row);
-        }
-      }
+      _pumpStage();
+      if (t.memory != null) _pump();
+    }
+    _changed();
+    _pump();
+    return added;
+  }
+
+  void _retainUri(String uri) {
+    _uriRetainIntents[uri] = (_uriRetainIntents[uri] ?? 0) + 1;
+  }
+
+  void _releaseUriRetainIntent(String uri) {
+    final left = (_uriRetainIntents[uri] ?? 1) - 1;
+    if (left > 0) {
+      _uriRetainIntents[uri] = left;
+      return;
+    }
+    _uriRetainIntents.remove(uri);
+    // 取り直しの間に返せる状態になった行はここで初めて返せる。
+    // 行は消えていても、URI 単位の判定なら権利を見失わない
+    if (_uriReleaseDeferred.remove(uri)) {
+      unawaited(_releaseUriIfUnused(uri));
     }
   }
 
@@ -965,9 +972,21 @@ class TransferQueue extends ChangeNotifier {
   Future<void> _releaseUriPermissionIfUnused(TransferTask t) async {
     final uri = t.sourceUri;
     if (!t.persistedUri || uri == null) return;
-    if (_uriRetainIntents[uri] != null) return;
-    final needed = _tasks.any((o) => o.sourceUri == uri && _needsUriForRestore(o));
+    await _releaseUriIfUnused(uri);
+  }
+
+  /// URI 単位で返却を決める。行は転送が終わると一覧から消えるので、
+  /// 返す判断だけを消えた行へ結び付けない。
+  Future<void> _releaseUriIfUnused(String uri) async {
+    final needed =
+        _tasks.any((o) => o.sourceUri == uri && _needsUriForRestore(o));
     if (needed) return;
+    if (_uriRetainIntents[uri] != null) {
+      // 今は返せるのに取り直しの印だけが邪魔をしている時だけ覚える。
+      // まだ使う行があるなら、その行が退避を終えた時にまた判定へ来る
+      _uriReleaseDeferred.add(uri);
+      return;
+    }
     final running = _uriReleases[uri];
     if (running != null) {
       await running;

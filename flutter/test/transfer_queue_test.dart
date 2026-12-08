@@ -585,6 +585,185 @@ void main() {
       expect(w.objects['a.jpg'], bytesOf(500));
     });
 
+    test('後続の権利取得を止めている間も、取得済みの行は台帳から復帰できる', () async {
+      final secondTakeStarted = Completer<void>();
+      final secondTake = Completer<void>();
+      final neverCopied = Completer<void>();
+      var takeCalls = 0;
+      final first = make(
+        uriStager: (uri, dest) async {
+          await neverCopied.future;
+        },
+        uriTaker: (uri) async {
+          takeCalls++;
+          if (takeCalls == 2) {
+            secondTakeStarted.complete();
+            await secondTake.future;
+          }
+          return true;
+        },
+      );
+      await first.restore();
+      var notifications = 0;
+      first.addListener(() {
+        notifications++;
+      });
+      final enqueue = first.enqueueUploads('lib', [
+        UploadSource(
+            name: 'a.jpg',
+            size: 500,
+            mime: 'image/jpeg',
+            uri: 'content://media/1'),
+        UploadSource(
+            name: 'b.jpg',
+            size: 500,
+            mime: 'image/jpeg',
+            uri: 'content://media/2'),
+      ]);
+      await secondTakeStarted.future;
+      expect(notifications, greaterThan(0));
+      expect(first.hasActiveWork, isTrue);
+      expect(ledger.rows['u1'], contains('"persistedUri":true'));
+
+      final restarted = make(uriStager: (uri, dest) async {
+        await neverCopied.future;
+      });
+      await restarted.restore();
+      expect(restarted.tasks.single.id, 'u1');
+      expect(restarted.tasks.single.sourceUri, 'content://media/1');
+      expect(restarted.tasks.single.persistedUri, isTrue);
+
+      secondTake.complete();
+      await enqueue;
+    });
+
+    test('追加中に完了した URI の持続権利は、後続の取得を待たずに返す', () async {
+      final secondTakeStarted = Completer<void>();
+      final secondTake = Completer<void>();
+      final secondCopy = Completer<void>();
+      final released = <String>[];
+      var takeCalls = 0;
+      final q = make(
+        uriStager: (uri, dest) async {
+          if (uri == 'content://media/1') {
+            await File(dest).writeAsBytes(bytesOf(500));
+          } else {
+            await secondCopy.future;
+            await File(dest).writeAsBytes(bytesOf(500, 4));
+          }
+        },
+        uriTaker: (uri) async {
+          takeCalls++;
+          if (takeCalls == 2) {
+            secondTakeStarted.complete();
+            await secondTake.future;
+          }
+          return true;
+        },
+        uriReleaser: (uri) async {
+          released.add(uri);
+          return true;
+        },
+      );
+      await q.restore();
+      final enqueue = q.enqueueUploads('lib', [
+        UploadSource(
+            name: 'a.jpg',
+            size: 500,
+            mime: 'image/jpeg',
+            uri: 'content://media/1'),
+        UploadSource(
+            name: 'b.jpg',
+            size: 500,
+            mime: 'image/jpeg',
+            uri: 'content://media/2'),
+      ]);
+      await secondTakeStarted.future;
+      await until(
+          () => q.tasks.any((t) =>
+              t.name == 'a.jpg' && t.status == TransferStatus.done),
+          what: 'first upload done');
+      await until(() => !ledger.rows.containsKey('u1'),
+          what: 'first ledger delete');
+      await until(() => released.contains('content://media/1'),
+          what: 'first permission release');
+      expect(released, isNot(contains('content://media/2')));
+
+      secondTake.complete();
+      await enqueue;
+
+      secondCopy.complete();
+      await until(
+          () => q.tasks.any((t) =>
+              t.name == 'b.jpg' && t.status == TransferStatus.done),
+          what: 'second upload done');
+    });
+
+    test('同じ URI の取り直し中に終わった行の返却は、取り直し後に再判定する', () async {
+      final firstCopy = Completer<void>();
+      final secondTakeStarted = Completer<void>();
+      final secondTake = Completer<void>();
+      final released = <String>[];
+      var takeCalls = 0;
+      var stageCalls = 0;
+      final q = make(
+        uriStager: (uri, dest) async {
+          stageCalls++;
+          if (stageCalls == 1) await firstCopy.future;
+          await File(dest).writeAsBytes(bytesOf(500, stageCalls));
+        },
+        uriTaker: (uri) async {
+          takeCalls++;
+          if (takeCalls == 2) {
+            secondTakeStarted.complete();
+            await secondTake.future;
+            return false;
+          }
+          return true;
+        },
+        uriReleaser: (uri) async {
+          released.add(uri);
+          return true;
+        },
+      );
+      await q.restore();
+      await q.enqueueUploads('lib', [
+        UploadSource(
+            name: 'a.jpg',
+            size: 500,
+            mime: 'image/jpeg',
+            uri: 'content://media/1'),
+      ]);
+      final second = q.enqueueUploads('lib', [
+        UploadSource(
+            name: 'b.jpg',
+            size: 500,
+            mime: 'image/jpeg',
+            uri: 'content://media/1'),
+      ]);
+      await secondTakeStarted.future;
+      firstCopy.complete();
+      await until(
+          () => q.tasks.any((t) =>
+              t.name == 'a.jpg' && t.status == TransferStatus.done),
+          what: 'first upload done');
+      await until(() => !ledger.rows.containsKey('u1'),
+          what: 'first ledger delete');
+      for (var i = 0; i < 5; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(released, isEmpty);
+
+      secondTake.complete();
+      await second;
+      await until(() => released.contains('content://media/1'),
+          what: 'deferred permission release');
+      await until(
+          () => q.tasks.any((t) =>
+              t.name == 'b.jpg' && t.status == TransferStatus.done),
+          what: 'second upload done');
+    });
+
     test('持続権利は退避の台帳確定の後に返し、台帳から外す', () async {
       w.holdPutKey = 'a.jpg';
       var sawStagedLedgerBeforeRelease = false;
@@ -761,57 +940,6 @@ void main() {
       secondTake.complete();
       await enqueue;
       w.holdPutRelease.complete();
-    });
-
-    test('追加中に完了した行の持続権利は追加後に返す', () async {
-      const seedUri = 'content://media/seed';
-      const finishedUri = 'content://media/2';
-      const waitingUri = 'content://media/3';
-      final seedStage = Completer<void>();
-      final waitingTake = Completer<void>();
-      final taken = <String>[];
-      final released = <String>[];
-      final q = make(
-        stageParallel: 1,
-        uriStager: (uri, dest) async {
-          if (uri == seedUri) await seedStage.future;
-          await File(dest).writeAsBytes(bytesOf(500));
-        },
-        uriTaker: (uri) async {
-          taken.add(uri);
-          if (uri == waitingUri) await waitingTake.future;
-          return true;
-        },
-        uriReleaser: (uri) async {
-          released.add(uri);
-          return true;
-        },
-      );
-      await q.restore();
-      await q.enqueueUploads('lib', [
-        UploadSource(
-            name: 'seed.jpg', size: 500, mime: 'image/jpeg', uri: seedUri),
-      ]);
-      await until(() => q.stagingCount == 1, what: 'seed staging');
-
-      final enqueue = q.enqueueUploads('lib', [
-        UploadSource(
-            name: 'a.jpg', size: 500, mime: 'image/jpeg', uri: finishedUri),
-        UploadSource(
-            name: 'b.jpg', size: 500, mime: 'image/jpeg', uri: waitingUri),
-      ]);
-      await until(() => taken.contains(waitingUri), what: 'waiting permission');
-      seedStage.complete();
-      await until(
-          () => q.tasks.firstWhere((t) => t.id == 'u2').status ==
-              TransferStatus.done,
-          what: 'first batch row done');
-      expect(released, isNot(contains(finishedUri)));
-
-      waitingTake.complete();
-      await enqueue;
-      await until(() => released.contains(finishedUri),
-          what: 'permission release after enqueue');
     });
 
     test('退避の台帳書き込みが失敗した間は持続権利を返さず、書き直し後に返す', () async {

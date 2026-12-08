@@ -688,6 +688,7 @@ void main() {
       await until(() => released.contains('content://media/1'),
           what: 'first permission release');
       expect(released, isNot(contains('content://media/2')));
+      expect(q.hasActiveWork, isTrue);
 
       secondTake.complete();
       await enqueue;

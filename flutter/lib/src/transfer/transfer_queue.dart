@@ -316,6 +316,10 @@ class TransferQueue extends ChangeNotifier {
   final Completer<void> _restored = Completer<void>();
   final Set<TransferTask> _completing = {};
 
+  /// 確定済みの一括追加を処理している数。後ろの行を待つ間に前の行だけ終わっても、
+  /// 転送サービスを止めない
+  int _enqueueingUploads = 0;
+
   /// 取り直し中の URI の数。返却がこの間に走ると、取り直した権利まで剥がす
   final Map<String, int> _uriRetainIntents = {};
 
@@ -355,8 +359,9 @@ class TransferQueue extends ChangeNotifier {
   Stream<TransferTask> get doneEvents => _done.stream;
 
   /// 裏で動き続けるべき転送があるか（フォアグラウンドサービスを張る目安）。
-  bool get hasActiveWork => _tasks.any((t) =>
-      t.active && (t.isUpload || _canSaveOffline(t)));
+  bool get hasActiveWork =>
+      _enqueueingUploads > 0 ||
+      _tasks.any((t) => t.active && (t.isUpload || _canSaveOffline(t)));
 
   static Future<Directory> _defaultStageDir() => privatePersistentDirectory('transfers');
 
@@ -757,66 +762,73 @@ class TransferQueue extends ChangeNotifier {
   Future<List<TransferTask>> enqueueUploads(
       String lib, List<UploadSource> sources,
       {String? albumId}) async {
-    await _restored.future;
-    final conn = _connOf();
-    await _rememberConn(conn);
-    final added = <TransferTask>[];
-    var announced = false;
-    for (final s in sources) {
-      final uri = s.uri;
-      if (uri != null) _retainUri(uri);
-      late final TransferTask t;
-      try {
-        final persistedUri =
-            uri == null ? false : await _takeUriPermission(uri);
-        t = TransferTask(
-          id: 'u${++_seq}',
-          kind: 'up',
-          lib: lib,
-          name: normalizeDeviceName(s.name, s.mime),
-          size: s.size,
-          mime: s.mime,
-          status: TransferStatus.preparing,
-        )
-          ..sourcePath = s.path
-          ..sourceUri = uri
-          ..persistedUri = persistedUri
-          ..memory = s.bytes
-          ..sha256 = s.sha256
-          ..connEndpoint = conn?.endpoint
-          ..connToken = conn?.token
-          ..albumId = albumId
-          .._reader = s.reader;
-        if (t.memory != null) {
-          t.size = t.memory!.length;
-          t.status = TransferStatus.queued;
-        } else if (t.sourcePath == null && t.sourceUri == null && t._reader == null) {
-          t.status = TransferStatus.error;
-          t.error = 'ファイルを読み込めませんでした';
-        }
-        _tasks.add(t);
-        added.add(t);
-      } finally {
-        if (uri != null) _releaseUriRetainIntent(uri);
-      }
-      if (!announced) {
-        // 何千件でも最初の1件で転送サービスを起こす。全件の権利取得を待つ間に
-        // 画面を閉じられると、サービスの無いエンジンごとキューが消える
-        announced = true;
-        _changed();
-      }
-      // 端末のファイルパスか持続権利のある content:// は取れた行から台帳へ残す。
-      // 全件を待つと、後ろの権利取得中に閉じられた時に前の行まで復帰しない。
-      if (t.sourcePath != null ||
-          (t.sourceUri != null && t.persistedUri)) {
-        await _persist(t);
-      }
-      _pumpStage();
-      if (t.memory != null) _pump();
-    }
+    // 追加の確定後は、後ろの権利取得を待つ間も転送サービスを生かす。
+    // 前の行だけ先に完了して止まると、持続権利の無い行の退避中にエンジンが畳まれる
+    _enqueueingUploads++;
     _changed();
-    _pump();
-    return added;
+    try {
+      await _restored.future;
+      final conn = _connOf();
+      await _rememberConn(conn);
+      final added = <TransferTask>[];
+      var announced = false;
+      for (final s in sources) {
+        final uri = s.uri;
+        if (uri != null) _retainUri(uri);
+        late final TransferTask t;
+        try {
+          final persistedUri =
+              uri == null ? false : await _takeUriPermission(uri);
+          t = TransferTask(
+            id: 'u${++_seq}',
+            kind: 'up',
+            lib: lib,
+            name: normalizeDeviceName(s.name, s.mime),
+            size: s.size,
+            mime: s.mime,
+            status: TransferStatus.preparing,
+          )
+            ..sourcePath = s.path
+            ..sourceUri = uri
+            ..persistedUri = persistedUri
+            ..memory = s.bytes
+            ..sha256 = s.sha256
+            ..connEndpoint = conn?.endpoint
+            ..connToken = conn?.token
+            ..albumId = albumId
+            .._reader = s.reader;
+          if (t.memory != null) {
+            t.size = t.memory!.length;
+            t.status = TransferStatus.queued;
+          } else if (t.sourcePath == null && t.sourceUri == null && t._reader == null) {
+            t.status = TransferStatus.error;
+            t.error = 'ファイルを読み込めませんでした';
+          }
+          _tasks.add(t);
+          added.add(t);
+        } finally {
+          if (uri != null) _releaseUriRetainIntent(uri);
+        }
+        if (!announced) {
+          // 一覧にも最初の1件から出す。数千件の追加が終わるまで進行中か見えない
+          announced = true;
+          _changed();
+        }
+        // 端末のファイルパスか持続権利のある content:// は取れた行から台帳へ残す。
+        // 全件を待つと、後ろの権利取得中に閉じられた時に前の行まで復帰しない。
+        if (t.sourcePath != null ||
+            (t.sourceUri != null && t.persistedUri)) {
+          await _persist(t);
+        }
+        _pumpStage();
+        if (t.memory != null) _pump();
+      }
+      _pump();
+      return added;
+    } finally {
+      _enqueueingUploads--;
+      _changed();
+    }
   }
 
   void _retainUri(String uri) {

@@ -442,6 +442,34 @@ describe("upstream format checker regressions", () => {
     expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
   });
 
+  it("does not fill the related issue from a comment example inside details", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n直した\n<details>\nfoo <!--\n## 関連 Issue\nRefs #247\n-->\n</details>\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain("見出し「関連Issue」がありません");
+  });
+
+  it("does not fill the related issue from a heading inside details", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n直した\n<details>\n## 関連 Issue\nRefs #247\n</details>\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain("見出し「関連Issue」がありません");
+  });
+
+  it("keeps a heading after closed details visible", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n直した\n<details>\n例\n</details>\n\n## 関連 Issue\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("counts an indented N/A output example as visible content", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n    N/A  N/A\n## 関連 Issue\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
   it("does not treat a Unicode line separator after a heading marker as whitespace", () => {
     const pr =
       "## 概要\n書いた\n## 変更内容\n直した\n##\u2028関連 Issue\nRefs #247\n";

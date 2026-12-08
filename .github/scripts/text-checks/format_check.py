@@ -608,6 +608,23 @@ def strip_fenced_code(text):
     return "\n".join(out)
 
 
+DETAILS_OPEN = re.compile(r"<details\b", re.I)
+DETAILS_CLOSE = re.compile(r"</details\s*>", re.I)
+
+
+def details_lines(text, code_lines):
+    """details の中の行番号を返す。たたみ込みの中だけを必須欄の記入に数えない。"""
+    out = set()
+    depth = 0
+    for line_no, line in enumerate(markdown_lines(text)):
+        opens = 0 if line_no in code_lines else len(DETAILS_OPEN.findall(line))
+        closes = 0 if line_no in code_lines else len(DETAILS_CLOSE.findall(line))
+        if depth or opens:
+            out.add(line_no)
+        depth = max(0, depth + opens - closes)
+    return out
+
+
 WIDTH = str.maketrans({
     "（": "(", "）": ")", "［": "[", "］": "]", "｛": "{", "｝": "}",
     "？": "?", "！": "!", "：": ":", "；": ";", "　": " ",
@@ -662,6 +679,7 @@ def section_maps(text):
     text = markdown_newlines(text)
     list_indented, line_containers, code_lines, line_section_containers = scan_list_fences(text)
     original_lines = markdown_lines(text)
+    hidden_lines = details_lines(text, code_lines)
     text = strip_html_comments(text)
     stripped_lines = markdown_lines(text)
     out = {}
@@ -669,6 +687,8 @@ def section_maps(text):
     direct_lines_out = {}
     open_sections = []
     for line_no, line in enumerate(stripped_lines):
+        if line_no in hidden_lines:
+            continue
         original_line = original_lines[line_no]
         # ブロック構造はコメント除去前の行で決める。コメントを消した後の文字の
         # 連結で見出しを新設せず、見出しの中のコメントだけは表示名から外す。
@@ -746,6 +766,9 @@ def is_empty(body):
     # チェックボックスの印（[ ]・[x]）は中身の有無に関係ないので外す。
     rest = []
     for ln in markdown_lines(body):
+        if (ln.startswith("    ") or ln.startswith("\t")) and ln.strip():
+            # 字下げコードの出力例は表示される本文なので、中身が N/A だけでも空欄にしない。
+            return False
         line = re.sub(r"^\[\s*[xX]?\]\s*", "", ln.strip().lstrip("-*• ")).strip()
         rest.extend(part.strip() for part in re.split(r"\s+", line))
     return all(r.lower() in EMPTY_WORDS for r in rest)

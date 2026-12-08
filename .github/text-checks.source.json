@@ -4,7 +4,7 @@
   "repo": "kouiso/brain",
   "issue": 110,
   "branch": "main",
-  "commit": "0e62b3acea3b48acf99238613639838096579f68",
+  "commit": "6b78477b861bfbc75b36a681a8719c5e6f3b9bb1",
   "files": [
     {
       "path": ".github/scripts/text-checks/examples/README.md",
@@ -64,7 +64,7 @@
     {
       "path": ".github/scripts/text-checks/format_check.py",
       "source": "script/checks/format_check.py",
-      "sha256": "d678988659fba509f9567eb6dd7796d36b4ddbd6f22ba5a4cdb5588a56a15b3c"
+      "sha256": "6d106673d60e38142d5222bcea5059fb8aac13bd45af763ecc6688ce8cfeff4a"
     },
     {
       "path": ".github/scripts/text-checks/public_text_check.py",

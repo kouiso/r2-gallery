@@ -46,6 +46,11 @@ FENCE_START = re.compile(r"^[^\S\n]*(`{3,}|~{3,})")
 THEMATIC_BREAK = re.compile(r"^[ \t]*(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$")
 DETAILS_OPEN_TAG = re.compile(r"<details(?=[\s>/])(?:[^<>]*)?>", re.I)
 DETAILS_CLOSE_TAG = re.compile(r"</details\s*>", re.I)
+HTML_TAG_START = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(?=[\s/>])")
+HTML_BLOCK_START = re.compile(
+    r"</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[\s/>])",
+    re.I,
+)
 EMPTY_WORDS = {"", "-", "ー", "なし", "未記入", "tbd", "todo", "n/a"}
 
 
@@ -355,6 +360,46 @@ def match_heading(line, container_indent=0):
     return m
 
 
+def html_tag_end(text, start):
+    """HTML タグの終端を返す。引用符の中の > はタグの終端にしない。"""
+    if not HTML_TAG_START.match(text, start):
+        return None
+    i = start + (2 if text.startswith("</", start) else 1)
+    while i < len(text) and (text[i].isalnum() or text[i] == "-"):
+        i += 1
+    quote = None
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+        elif ch == ">":
+            return i + 1
+        i += 1
+    return None
+
+
+def html_block_line_start(text, start):
+    """CommonMark の type 1-6 の HTML ブロックを始める位置なら True。"""
+    line_start = text.rfind("\n", 0, start) + 1
+    leading = text[line_start:start]
+    if leading.strip() or visual_width(leading) > 3:
+        return False
+    return HTML_BLOCK_START.match(text, start) is not None
+
+
+def angle_link_destination(text, start):
+    """[x](<...>) のリンク先の <...> の中なら True。"""
+    line_start = text.rfind("\n", 0, start) + 1
+    opener = text.rfind("](", line_start, start)
+    if opener == -1:
+        return False
+    between = text[opener + 2:start]
+    return bool(re.fullmatch(r"\s*", between)) and ")" not in between
+
+
 def strip_html_comments(text):
     """Markdown で表示されない HTML コメントだけを外す。
 
@@ -400,6 +445,7 @@ def strip_html_comments(text):
     in_comment = False
     in_comment_owner = None
     details_depth = 0
+    html_block_active = False
     code_ticks = 0
     fence = None
     at_line_start = True
@@ -543,20 +589,37 @@ def strip_html_comments(text):
             i += 4
             at_line_start = False
             continue
+        if not html_block_active and html_block_line_start(text, i):
+            html_block_active = True
+            code_ticks = 0
         details_close = DETAILS_CLOSE_TAG.match(text, i)
-        if details_close and backslashes % 2 == 0:
+        if details_close and backslashes % 2 == 0 and not angle_link_destination(text, i):
             details_depth = max(0, details_depth - 1)
+            tag_text = details_close.group(0)
+            out.append("\n" * tag_text.count("\n"))
             i = details_close.end()
             at_line_start = False
+            line_blank = False
             continue
         details_open = DETAILS_OPEN_TAG.match(text, i)
-        if details_open and backslashes % 2 == 0:
+        if details_open and backslashes % 2 == 0 and not angle_link_destination(text, i):
             if not details_open.group(0).rstrip().endswith("/>"):
                 details_depth += 1
+            tag_text = details_open.group(0)
+            out.append("\n" * tag_text.count("\n"))
             i = details_open.end()
             at_line_start = False
+            line_blank = False
             continue
-        if ch == "`" and backslashes % 2 == 0:
+        tag_end = html_tag_end(text, i)
+        if tag_end is not None and backslashes % 2 == 0 and not angle_link_destination(text, i):
+            tag_text = text[i:tag_end]
+            out.append("\n" * tag_text.count("\n"))
+            i = tag_end
+            at_line_start = False
+            line_blank = False
+            continue
+        if ch == "`" and backslashes % 2 == 0 and not html_block_active:
             line_start = text.rfind("\n", 0, i) + 1
             leading = text[line_start:i]
             container = line_container_starts.get(line_start, 0)
@@ -580,6 +643,8 @@ def strip_html_comments(text):
             out.append(ch)
         at_line_start = ch == "\n"
         if ch == "\n":
+            if line_blank:
+                html_block_active = False
             line_blank = True
         elif not ch.isspace():
             line_blank = False

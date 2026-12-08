@@ -492,13 +492,37 @@ describe("upstream format checker regressions", () => {
 
   it("does not hide a following heading behind a fake nested details tag in inline code", () => {
     const pr =
-      "## 概要\n書いた\n## 変更内容\n直した\n<details>\n` <details> `\n</details>\n## 関連 Issue\nRefs #247\n";
+      "## 概要\n書いた\n## 変更内容\n直した\nfoo <details>\n` <details> `\n</details>\n## 関連 Issue\nRefs #247\n";
     expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
   });
 
   it("counts an indented N/A output example as visible content", () => {
     const pr =
       "## 概要\n書いた\n## 変更内容\n    N/A  N/A\n## 関連 Issue\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("preserves line numbers for a multiline details tag", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n直した\n<details\nopen>\n例\n</details>\n## 関連 Issue\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not let a summary backtick in an HTML block swallow the details close", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n直した\n<details>\n<summary>`例</summary>\n</details>\n後続 `code`\n## 関連 Issue\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not treat details in an angle link destination as a fold", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n直した\n[x](<details>)\n## 関連 Issue\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not treat details in an HTML attribute as a fold", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n直した\n<div data-x=\"<details>\">\n## 関連 Issue\nRefs #247\n";
     expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
   });
 

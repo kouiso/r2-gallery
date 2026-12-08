@@ -175,9 +175,10 @@ def scan_list_fences(text):
         heading = HEADING.match(line)
         opening = valid_fence_opening(parsed)
         block_comment = relative_indent <= 3 and stripped.startswith("<!--")
+        blockquote = relative_indent <= 3 and stripped.startswith(">")
         structural = bool(
             relative_indent <= 3
-            and (item or opening or heading or THEMATIC_BREAK.match(line) or block_comment)
+            and (item or opening or heading or blockquote or THEMATIC_BREAK.match(line) or block_comment)
         )
 
         if in_indented_code:
@@ -196,9 +197,9 @@ def scan_list_fences(text):
             can_lazy_continue = False
             continue
 
-        if can_lazy_continue and not structural and relative_indent < 4:
+        if can_lazy_continue and not structural and (relative_indent < 4 or not heading):
             # 段落の遅延連結はリストの外側の字下げでも同じ項目へ残る。
-            # ただし容器から外れた4桁以上の字下げは、外側の字下げコードになる。
+            # 字下げコードは段落を中断できないが、見出しらしい行は容器外の字下げコードになりうる。
             line_containers[line_no] = current_container()
             continue
 
@@ -276,6 +277,16 @@ def list_indented_fence_lines(text):
 def fence_closed_by_container(line, fence):
     """開いているフェンスのリストより浅い行なら、フェンスがそこで終わる。"""
     return fence is not None and bool(line.strip()) and indent_width(line) < fence[1]
+
+
+def heading_container(line, container_indent=0):
+    """見出しが属する容器の字下げを返す。箇条書きの行で始まる見出しは項目の本文に属する。"""
+    item = LIST_ITEM.match(line)
+    if item:
+        content = list_item_content(line, item)
+        if HEADING.match(content):
+            return list_content_indent(item)
+    return container_indent
 
 
 def match_heading(line, container_indent=0):
@@ -389,7 +400,13 @@ def strip_html_comments(text):
             if text.startswith("-->", i):
                 in_comment = False
                 in_comment_owner = None
-                i += 3
+                end = i + 3
+                line_end = text.find("\n", end)
+                line_end = end_of_text if line_end == -1 else line_end
+                # コメントの後ろに文字がある行では、コメントを外しても新しいブロックにはならない。
+                if text[end:line_end].strip():
+                    out.append("x")
+                i = end
                 at_line_start = False
                 continue
             if at_line_start and in_comment_owner is not None:
@@ -570,6 +587,16 @@ def section_maps(text):
             title, _, buf, direct_buf, _ = open_sections.pop()
             merge(title, "\n".join(buf), direct_buf)
 
+    def close_for_heading(level, container):
+        close_deeper(container)
+        while (
+            open_sections
+            and open_sections[-1][1] >= level
+            and open_sections[-1][4] == container
+        ):
+            title, _, buf, direct_buf, _ = open_sections.pop()
+            merge(title, "\n".join(buf), direct_buf)
+
     # HTMLコメントの中の見出しは表示されないので、欄の判定へ入れない。
     # 行番号を保ったまま外すので、フェンスと字下げコードの判定は除去前の本文で行う。
     # コメントを空白へ置き換えた後に読み直すと、空行でリストや字下げコードが
@@ -584,12 +611,13 @@ def section_maps(text):
         m = match_heading(line, line_containers.get(line_no, 0)) if line_no not in code_lines else None
         if m:
             level = len(m.group(1))
-            close(level)
+            container = heading_container(line, line_containers.get(line_no, 0))
+            close_for_heading(level, container)
             # 見出しの行自体は親の集約本文に残す。小見出しだけが並んだ欄を、
             # is_empty で「見出しだけ」と判定できるようにするため。
             for _, _, parent_buf, _, _ in open_sections:
                 parent_buf.append(line)
-            open_sections.append((m.group(2).strip(), level, [], [], line_containers.get(line_no, 0)))
+            open_sections.append((m.group(2).strip(), level, [], [], container))
         else:
             if line.strip():
                 close_deeper(line_containers.get(line_no, 0))
@@ -651,7 +679,7 @@ def is_empty(body):
     rest = [
         re.sub(r"^\[\s*[xX]?\]\s*", "", ln.strip().lstrip("-*• ")).strip()
         for ln in body.splitlines()
-        if not match_heading(ln)
+        if not match_heading(ln) or indent_width(ln) >= 4
     ]
     return all(r.lower() in EMPTY_WORDS for r in rest)
 

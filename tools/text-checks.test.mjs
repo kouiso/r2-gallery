@@ -218,7 +218,6 @@ describe("upstream format checker regressions", () => {
     expect(r.problems).toContain("「関連Issue」が未記入です");
   });
 
-
   it("does not let an empty exact alias hide a filled partial summary heading", () => {
     const pr =
       "## 背景\nなし\n\n## 概要（必須）\n書いた\n\n## 変更内容\n直した\n\n## 関連 Issue\nCloses #247\n";
@@ -231,13 +230,11 @@ describe("upstream format checker regressions", () => {
     expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
   });
 
-
   it("ends an unclosed list-indented fence when the list ends", () => {
     const pr =
       "## 概要\n書いた\n\n## 変更内容\n- 例\n    ```md\n    閉じない例\n## 関連 Issue\nCloses #247\n";
     expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
   });
-
 
   it("does not count an issue reference inside a tab-indented list fence", () => {
     const pr =
@@ -255,10 +252,8 @@ describe("upstream format checker regressions", () => {
     expect(result.problems.join("\n")).toContain("関連Issue");
   });
 
-
   it("does not treat a tab-indented top-level example as a heading", () => {
-    const pr =
-      "## 概要\n書いた\n\n## 変更内容\n\t```md\n\t## 関連 Issue\n\tRefs #247\n\t```\n";
+    const pr = "## 概要\n書いた\n\n## 変更内容\n\t```md\n\t## 関連 Issue\n\tRefs #247\n\t```\n";
     const result = caller.runFormatCheck(pr, "pr");
     expect(result.ok).toBe(false);
     expect(result.problems.join("\n")).toContain("関連Issue");
@@ -269,7 +264,6 @@ describe("upstream format checker regressions", () => {
       "## 概要\n書いた\n\n## 変更内容\n- 例\n  ```md\n  inside\ncode\n  ## 関連 Issue\n  Refs #247\n";
     expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
   });
-
 
   it("ends the list at a thematic break before an indented code example", () => {
     const pr =
@@ -294,11 +288,9 @@ describe("upstream format checker regressions", () => {
   });
 
   it("treats a tab-indented heading inside a list as visible", () => {
-    const pr =
-      "## 概要\n書いた\n\n## 変更内容\n- 例\n\t## 関連 Issue\n\tRefs #247\n";
+    const pr = "## 概要\n書いた\n\n## 変更内容\n- 例\n\t## 関連 Issue\n\tRefs #247\n";
     expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
   });
-
 
   it("does not count a fence that starts on the list marker line", () => {
     const pr =
@@ -330,7 +322,6 @@ describe("upstream format checker regressions", () => {
     expect(result.problems.join("\n")).toContain("関連Issue");
   });
 
-
   it("keeps a lazy wrapped issue reference inside a list", () => {
     const pr =
       "## 概要\n書いた\n\n## 変更内容\n- item\n  ## 関連 Issue\n  段落の始まり\nRefs #247\n";
@@ -350,17 +341,47 @@ describe("upstream format checker regressions", () => {
   });
 
   it("does not open a fence from indented code on the list marker line", () => {
-    const pr =
-      "## 概要\n書いた\n\n## 変更内容\n-     ```md\n  ## 関連 Issue\n  Refs #247\n";
+    const pr = "## 概要\n書いた\n\n## 変更内容\n-     ```md\n  ## 関連 Issue\n  Refs #247\n";
     expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
   });
 
   it("does not count an issue reference inside a list HTML comment", () => {
-    const pr =
-      "## 概要\n書いた\n\n## 変更内容\n直した\n- ## 関連 Issue\n- <!--\n  Refs #247\n";
+    const pr = "## 概要\n書いた\n\n## 変更内容\n直した\n- ## 関連 Issue\n- <!--\n  Refs #247\n";
     const result = caller.runFormatCheck(pr, "pr");
     expect(result.ok).toBe(false);
     expect(result.problems.join("\n")).toContain("関連Issue");
+  });
+
+  it("keeps an indented lazy wrapped issue reference", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n## 関連 Issue\n段落の始まり\n    Refs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("counts a list subheading body as parent section content", () => {
+    const pr = "## 概要\n書いた\n\n## 変更内容\n- ## API\n  変えた\n## 関連 Issue\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not count a reference outside the list item's related issue section", () => {
+    const pr = "## 概要\n書いた\n\n## 変更内容\n直した\n- ## 関連 Issue\n> Refs #247\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems.join("\n")).toContain("関連Issue");
+  });
+
+  it("counts indented code on a list marker line as section content", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n    - ## 動作確認\n    変えた\n## 関連 Issue\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not make text after an inline comment into a heading", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n- <!-- note --> ## 関連 Issue\n  Refs #247\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain("見出し「関連Issue」がありません");
   });
 
   it("detects an email address followed immediately by dashes", () => {

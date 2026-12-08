@@ -104,6 +104,26 @@ def valid_fence_opening(parsed):
     return parsed
 
 
+def markdown_newlines(text):
+    """CRLF と CR を LF へそろえる。Unicode の行区切りは Markdown の行末にしない。"""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def markdown_lines(text, keepends=False):
+    """Markdown の行だけへ分ける。Python の splitlines とは違い、U+2028 などで割らない。"""
+    text = markdown_newlines(text)
+    if not text:
+        return []
+    parts = text.split("\n")
+    trailing = text.endswith("\n")
+    if trailing:
+        parts = parts[:-1]
+    if not keepends:
+        return parts
+    last = len(parts) - 1
+    return [part + ("\n" if trailing or index < last else "") for index, part in enumerate(parts)]
+
+
 def scan_list_fences(text):
     """リスト内フェンスの位置、行ごとの字下げ、コード行を返す。
 
@@ -112,7 +132,8 @@ def scan_list_fences(text):
     決まるので、前向きに状態だけを読む。段落の遅延連結を考え、段落を
     継続できる行は字下げコードにしない。
     """
-    lines = text.splitlines()
+    text = markdown_newlines(text)
+    lines = markdown_lines(text)
     out = {}
     line_containers = {}
     line_section_containers = {}
@@ -371,13 +392,14 @@ def strip_html_comments(text):
     そこから後続の本文まで消さない。Markdown パーサを持ち込まず、コメント・
     バッククートのコードスパン・フェンスだけを状態機械で読む。
     """
+    text = markdown_newlines(text)
     list_indented, line_containers, code_lines, _ = scan_list_fences(text)
     list_indented_starts = {}
     line_container_starts = {}
     code_line_starts = set()
     list_comment_starts = {}
     position = 0
-    for line_no, line in enumerate(text.splitlines(keepends=True)):
+    for line_no, line in enumerate(markdown_lines(text, keepends=True)):
         if line_no in list_indented:
             list_indented_starts[position] = list_indented[line_no]
         line_container_starts[position] = line_containers.get(line_no, 0)
@@ -619,10 +641,11 @@ def fence_after_line(line, fence, indent_bounds=None):
 
 def strip_fenced_code(text):
     """フェンスの中身を外す。コード例の `#123` を本文の参照と取り違えないため。"""
+    text = markdown_newlines(text)
     out = []
     fence = None
     list_indented = list_indented_fence_lines(text)
-    for line_no, line in enumerate(text.splitlines()):
+    for line_no, line in enumerate(markdown_lines(text)):
         if fence_closed_by_container(line, fence):
             fence = None
         before = fence
@@ -684,10 +707,11 @@ def section_maps(text):
     # 行番号を保ったまま外すので、フェンスと字下げコードの判定は除去前の本文で行う。
     # コメントを空白へ置き換えた後に読み直すと、空行でリストや字下げコードが
     # 本来より早く終わって見えるため。
+    text = markdown_newlines(text)
     list_indented, line_containers, code_lines, line_section_containers = scan_list_fences(text)
-    original_lines = text.splitlines()
+    original_lines = markdown_lines(text)
     text = strip_html_comments(text)
-    stripped_lines = text.splitlines()
+    stripped_lines = markdown_lines(text)
     out = {}
     direct_out = {}
     direct_lines_out = {}
@@ -703,7 +727,10 @@ def section_maps(text):
         )
         if raw_match:
             stripped_match = match_heading(line, line_containers.get(line_no, 0))
-            title = (stripped_match or raw_match).group(2).strip()
+            if not stripped_match:
+                raw_match = None
+        if raw_match:
+            title = stripped_match.group(2).strip()
             level = len(raw_match.group(1))
             container = heading_container(original_line, line_section_containers.get(line_no, line_containers.get(line_no, 0)))
             close_for_heading(level, container)
@@ -767,7 +794,7 @@ def is_empty(body):
     # チェックボックスの印（[ ]・[x]）は中身の有無に関係ないので外す。
     rest = [
         re.sub(r"^\[\s*[xX]?\]\s*", "", ln.strip().lstrip("-*• ")).strip()
-        for ln in body.splitlines()
+        for ln in markdown_lines(body)
     ]
     return all(r.lower() in EMPTY_WORDS for r in rest)
 
@@ -962,7 +989,7 @@ def check(text, kind, config=None):
                     ref_bodies.append(
                         "\n".join(
                             line
-                            for line, line_no in zip(direct_body.splitlines(), line_numbers)
+                            for line, line_no in zip(markdown_lines(direct_body), line_numbers)
                             if line_no not in code_lines
                         )
                     )

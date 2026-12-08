@@ -1326,6 +1326,8 @@ class TransferQueue extends ChangeNotifier {
 
   /// 接続先の切り替えなどで、まだ送る可能性のある行を全部止める。
   /// 失敗の行も接続のたびに自動で積み直されるので一緒に止める。
+  /// content:// や reader だけの失敗は止めない。paused にすると未確定の行が
+  /// 台帳から落ち、再起動後に選び直すべき物が利用者から見えなくなる。
   /// 行と退避したファイルは残すので、同じ送り先へ戻れば再開で続きから送れる
   void pauseUnsent() {
     final touched = <TransferTask>[];
@@ -1333,7 +1335,11 @@ class TransferQueue extends ChangeNotifier {
       if (t.active) {
         pause(t.id);
         touched.add(t);
-      } else if (t.status == TransferStatus.error) {
+      } else if (t.status == TransferStatus.error &&
+          (!t.isUpload ||
+              t.stagedPath != null ||
+              t.memory != null ||
+              t.sourcePath != null)) {
         t.status = TransferStatus.paused;
         _waits.remove(t.id)?.cancel();
         touched.add(t);

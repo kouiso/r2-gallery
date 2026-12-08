@@ -707,6 +707,59 @@ void main() {
       expect(q2.tasks.single.error, contains('もう一度ファイルを選んでください'));
     });
 
+    test('退避失敗の content:// 行は接続切り替えの一時停止で消えない', () async {
+      final q = make(uriStager: (uri, dest) async {
+        throw const FileSystemException('permission lost');
+      });
+      await q.restore();
+      await q.enqueueUploads('lib', [
+        UploadSource(
+            name: 'a.jpg',
+            size: 500,
+            mime: 'image/jpeg',
+            uri: 'content://media/1'),
+      ]);
+      await until(() => q.tasks.single.status == TransferStatus.error);
+      q.pauseUnsent();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(q.tasks.single.status, TransferStatus.error);
+      expect(ledger.rows['u1'], contains('"status":"error"'));
+      q.dispose();
+      queues.remove(q);
+
+      final q2 = make();
+      await q2.restore();
+      await until(() => q2.tasks.isNotEmpty);
+      expect(q2.tasks.single.status, TransferStatus.error);
+      expect(q2.tasks.single.error, contains('もう一度ファイルを選んでください'));
+    });
+
+    test('退避失敗の reader 行は接続切り替えの一時停止で消えない', () async {
+      final q = make();
+      await q.restore();
+      await q.enqueueUploads('lib', [
+        UploadSource(
+            name: 'a.jpg',
+            size: 500,
+            mime: 'image/jpeg',
+            reader: () => Stream<List<int>>.error(
+                const FileSystemException('permission lost'))),
+      ]);
+      await until(() => q.tasks.single.status == TransferStatus.error);
+      q.pauseUnsent();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(q.tasks.single.status, TransferStatus.error);
+      expect(ledger.rows['u1'], contains('"status":"error"'));
+      q.dispose();
+      queues.remove(q);
+
+      final q2 = make();
+      await q2.restore();
+      await until(() => q2.tasks.isNotEmpty);
+      expect(q2.tasks.single.status, TransferStatus.error);
+      expect(q2.tasks.single.error, contains('もう一度ファイルを選んでください'));
+    });
+
     test('アルバムを選んで上げると、確定したキーがそのアルバムに入る', () async {
       final q = make();
       await q.restore();

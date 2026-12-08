@@ -255,6 +255,21 @@ describe("upstream format checker regressions", () => {
     expect(result.problems.join("\n")).toContain("関連Issue");
   });
 
+
+  it("does not treat a tab-indented top-level example as a heading", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n\t```md\n\t## 関連 Issue\n\tRefs #247\n\t```\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems.join("\n")).toContain("関連Issue");
+  });
+
+  it("ends a shallow list fence at an unindented line", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n- 例\n  ```md\n  inside\ncode\n  ## 関連 Issue\n  Refs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
   it("detects an email address followed immediately by dashes", () => {
     const r = caller.runPublicCheck("連絡先は user@example.com----");
     expect(r.ok).toBe(false);

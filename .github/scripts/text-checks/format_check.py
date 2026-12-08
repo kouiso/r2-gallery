@@ -40,7 +40,7 @@ PR_SECTIONS = [
 LINK = re.compile(r"(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?)\s+([\w.\-]+/[\w.\-]+)?#\d+")
 ISSUE_URL = re.compile(r"https?://github\.com/[\w.\-]+/[\w.\-]+/issues/\d+", re.I)
 HASH_ISSUE = re.compile(r"(^|[^A-Za-z0-9_])#\d+\b")
-HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
+HEADING = re.compile(r"^\s*(#{1,6})\s+(.*?)\s*#*\s*$")
 LIST_ITEM = re.compile(r"^(?P<indent>[ \t]*)(?P<marker>[-+*]|\d{1,9}[.)])(?P<space>[ \t]+|$)")
 FENCE_START = re.compile(r"^[^\S\n]*(`{3,}|~{3,})")
 EMPTY_WORDS = {"", "-", "ー", "なし", "未記入", "tbd", "todo", "n/a"}
@@ -78,45 +78,88 @@ def list_content_indent(item):
 
 
 def list_indented_fence_lines(text):
-    """リストの中にあるため、4字以上の字下げでもフェンスになりうる行を返す。
+    """リストの中で開くフェンスの行ごとに、親リストの字下げ範囲を返す。
 
-    字下げだけのコードブロックをフェンスと取り違えると、閉じ印のない例が後の本文まで
-    飲み込む。リスト項目の内容として置ける字下げの時だけ広く認める。
+    逆順に親らしき箇条書きを探すと、直前のコード例の中の箇条書きを親と
+    取り違える。フェンスとリストはどちらも前から終わりが決まるので、
+    ここでは前向きに両方の状態だけを読む。段落の遅延連結以外の容器は
+    扱わず、字下げが足りない行でリストを終える簡易な読み方に留める。
     """
     lines = text.splitlines()
     out = {}
+    containers = []
+    fence = None
+    can_lazy_continue = False
+
     for line_no, line in enumerate(lines):
         indent = indent_width(line)
-        if indent <= 3 or not FENCE_START.match(line):
+        parsed = parse_fence_line(line)
+
+        if fence is not None:
+            open_marker, low, high = fence
+            is_closer = (
+                parsed
+                and low <= indent <= high
+                and parsed[1][0] == open_marker[0]
+                and len(parsed[1]) >= len(open_marker)
+                and not parsed[2].strip()
+            )
+            if is_closer:
+                fence = None
+                can_lazy_continue = False
+                continue
+            if line.strip() and indent < low:
+                fence = None
+                containers = [content_indent for content_indent in containers if content_indent <= indent]
+            else:
+                continue
+
+        if not line.strip():
+            can_lazy_continue = False
             continue
-        skipping_prior_fence = False
-        for prev_no in range(line_no - 1, -1, -1):
-            prev = lines[prev_no]
-            if skipping_prior_fence:
-                # 逆順では、先に見つかるフェンス行は直前のコード例の閉じ印と見る。
-                # その中の箇条書きを、このコード例の親リストと取り違えない。
-                if parse_fence_line(prev):
-                    skipping_prior_fence = False
-                continue
-            if parse_fence_line(prev):
-                skipping_prior_fence = True
-                continue
-            if not prev.strip():
-                continue
-            item = LIST_ITEM.match(prev)
-            if item:
-                content_indent = list_content_indent(item)
-                if content_indent <= indent <= content_indent + 3:
-                    out[line_no] = (content_indent, content_indent + 3)
-                break
-            if indent_width(prev) == 0:
-                break
+
+        item = LIST_ITEM.match(line)
+        structural = bool(parsed or item or HEADING.match(line))
+        if can_lazy_continue and not structural:
+            continue
+
+        containers = [content_indent for content_indent in containers if content_indent <= indent]
+
+        if item:
+            content_indent = list_content_indent(item)
+            if content_indent not in containers:
+                containers.append(content_indent)
+            can_lazy_continue = True
+            continue
+
+        if parsed:
+            parent_indents = [content_indent for content_indent in containers if content_indent <= indent]
+            low = max(parent_indents) if parent_indents else 0
+            high = low + 3
+            in_list = bool(parent_indents) and low <= indent <= low + 3
+            if in_list:
+                out[line_no] = (low, high)
+            if indent <= 3 or in_list:
+                fence = (parsed[1], low, high)
+            can_lazy_continue = False
+            continue
+
+        can_lazy_continue = not HEADING.match(line)
+
     return out
 
 
 def fence_closed_by_container(line, fence):
     """開いているフェンスのリストより浅い行なら、フェンスがそこで終わる。"""
     return fence is not None and bool(line.strip()) and indent_width(line) < fence[1]
+
+
+def match_heading(line):
+    """Markdown の見出しだけを返す。タブは4桁なので見出しの字下げに数えない。"""
+    m = HEADING.match(line)
+    if not m or indent_width(line[:m.start(1)]) > 3:
+        return None
+    return m
 
 
 def strip_html_comments(text):
@@ -155,14 +198,13 @@ def strip_html_comments(text):
                 if fence is None:
                     # バッククートの開きフェンスの info string に ` は入らない。
                     if marker[0] != "`" or "`" not in rest:
-                        if indent <= 3:
+                        bounds = list_indented_starts.get(i)
+                        if bounds and bounds[0] <= indent <= bounds[1]:
+                            fence = (marker, bounds[0], bounds[1])
+                            is_fence_line = True
+                        elif indent <= 3:
                             fence = (marker, 0, 3)
                             is_fence_line = True
-                        else:
-                            bounds = list_indented_starts.get(i)
-                            if bounds and bounds[0] <= indent <= bounds[1]:
-                                fence = (marker, bounds[0], bounds[1])
-                                is_fence_line = True
                 else:
                     _, low, high = fence
                     # 閉じフェンスに説明文字は付かない。付いた行はコードの中身。
@@ -271,12 +313,12 @@ def fence_after_line(line, fence, indent_bounds=None):
         # バッククートの開きフェンスの info string に ` は入らない。
         if marker[0] == "`" and "`" in rest:
             return fence
-        if indent <= 3:
-            return (marker, 0, 3)
         if indent_bounds:
             low, high = indent_bounds
             if low <= indent <= high:
                 return (marker, low, high)
+        if indent <= 3:
+            return (marker, 0, 3)
         return fence
     _, low, high = fence
     if low <= indent <= high and marker[0] == fence[0][0] and len(marker) >= len(fence[0]) and not rest.strip():
@@ -342,7 +384,7 @@ def section_maps(text):
         if fence_closed_by_container(line, fence):
             fence = None
         fence = fence_after_line(line, fence, list_indented.get(line_no))
-        m = HEADING.match(line) if fence is None else None
+        m = match_heading(line) if fence is None else None
         if m:
             level = len(m.group(1))
             close(level)
@@ -410,7 +452,7 @@ def is_empty(body):
     rest = [
         re.sub(r"^\[\s*[xX]?\]\s*", "", ln.strip().lstrip("-*• ")).strip()
         for ln in body.splitlines()
-        if not HEADING.match(ln)
+        if not match_heading(ln)
     ]
     return all(r.lower() in EMPTY_WORDS for r in rest)
 

@@ -535,6 +535,123 @@ void main() {
       expect(ledger.rows, isEmpty);
     });
 
+    test('content:// の行は退避が済むまで台帳へ確定しない', () async {
+      final copyGate = Completer<void>();
+      w.holdPutKey = 'a.jpg';
+      final q = make(uriStager: (uri, dest) async {
+        await copyGate.future;
+        await File(dest).writeAsBytes(bytesOf(500));
+      });
+      await q.restore();
+      await q.enqueueUploads('lib', [
+        UploadSource(
+            name: 'a.jpg',
+            size: 500,
+            mime: 'image/jpeg',
+            uri: 'content://media/1'),
+      ]);
+      await until(() => q.stagingCount == 1, what: 'staging');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(ledger.rows, isEmpty);
+
+      copyGate.complete();
+      await w.holdPutSeen.future;
+      expect(ledger.rows['u1'], contains('"stagedPath"'));
+      w.holdPutRelease.complete();
+      await until(() => q.tasks.single.status == TransferStatus.done);
+    });
+
+    test('content:// の退避途中で落ちた行は失敗として確定しない', () async {
+      final copyGate = Completer<void>();
+      final first = make(uriStager: (uri, dest) async {
+        await copyGate.future;
+        await File(dest).writeAsBytes(bytesOf(500));
+      });
+      await first.restore();
+      await first.enqueueUploads('lib', [
+        UploadSource(
+            name: 'a.jpg',
+            size: 500,
+            mime: 'image/jpeg',
+            uri: 'content://media/1'),
+      ]);
+      await until(() => first.stagingCount == 1, what: 'staging');
+      first.dispose();
+      queues.remove(first);
+
+      final second = make();
+      await second.restore();
+      expect(second.tasks, isEmpty);
+      expect(ledger.rows, isEmpty);
+    });
+
+    test('content:// の退避中に一時停止しても、退避後は止めたまま台帳へ残る', () async {
+      final copyGate = Completer<void>();
+      final first = make(uriStager: (uri, dest) async {
+        await copyGate.future;
+        await File(dest).writeAsBytes(bytesOf(500));
+      });
+      await first.restore();
+      await first.enqueueUploads('lib', [
+        UploadSource(
+            name: 'a.jpg',
+            size: 500,
+            mime: 'image/jpeg',
+            uri: 'content://media/1'),
+      ]);
+      await until(() => first.stagingCount == 1, what: 'staging');
+      first.pause('u1');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(ledger.rows, isEmpty);
+
+      copyGate.complete();
+      await until(() =>
+          first.tasks.single.status == TransferStatus.paused &&
+          (ledger.rows['u1']?.contains('"stagedPath"') ?? false));
+      first.dispose();
+      queues.remove(first);
+
+      final second = make();
+      await second.restore();
+      expect(second.tasks.single.status, TransferStatus.paused);
+      second.resume('u1');
+      await until(() => second.tasks.single.status == TransferStatus.done);
+      expect(w.objects['a.jpg'], bytesOf(500));
+    });
+
+    test('content:// は退避済みの行だけ再起動後も失われない', () async {
+      final uris = ['content://media/1', 'content://media/2', 'content://media/3'];
+      final first = make(uriStager: (uri, dest) async {
+        final n = uris.indexOf(uri) + 1;
+        await File(dest).writeAsBytes(bytesOf(500, n));
+      });
+      await first.restore();
+      first.setOnline(false);
+      await first.enqueueUploads('lib', [
+        for (var i = 0; i < uris.length; i++)
+          UploadSource(
+              name: 'a$i.jpg',
+              size: 500,
+              mime: 'image/jpeg',
+              uri: uris[i]),
+      ]);
+      await until(() =>
+          first.tasks.every((t) => t.status == TransferStatus.queued) &&
+          ledger.rows.length == 3);
+      first.dispose();
+      queues.remove(first);
+
+      final second = make();
+      await second.restore();
+      await until(() => second.tasks.every((t) => t.status == TransferStatus.done),
+          what: 'restored uploads');
+      expect(second.tasks, hasLength(3));
+      expect(w.objects.keys, containsAll(['a0.jpg', 'a1.jpg', 'a2.jpg']));
+      expect(w.objects['a0.jpg'], bytesOf(500, 1));
+      expect(w.objects['a1.jpg'], bytesOf(500, 2));
+      expect(w.objects['a2.jpg'], bytesOf(500, 3));
+    });
+
     test('content:// の写しに失敗した行は失敗になり、次の起動で再選を促す', () async {
       final q = make(uriStager: (uri, dest) async {
         throw const FileSystemException('permission lost');

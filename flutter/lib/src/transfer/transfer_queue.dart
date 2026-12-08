@@ -408,11 +408,20 @@ class TransferQueue extends ChangeNotifier {
   Future<void> _writeOrDrop(TransferTask t) async {
     try {
       // 完了待ち・done・一覧から外した行・メモリ上の元の行は記録から消す
-      // （メモリ上の元は再起動で消えるので残しても戻せない）
+      // （メモリ上の元は再起動で消えるので残しても戻せない）。
+      // content:// や reader だけの元も退避が済むまで確定しない。
+      // GET_CONTENT の読む権利は起動をまたがず、先に行を残すと再選不能な
+      // 失敗行に化ける。失敗が確定した行だけは利用者へ残す。
+      final transientUnstaged = t.isUpload &&
+          t.stagedPath == null &&
+          t.sourcePath == null &&
+          t.memory == null &&
+          t.status != TransferStatus.error;
       if (t._gone ||
           _completing.contains(t) ||
           t.status == TransferStatus.done ||
-          t.memory != null) {
+          t.memory != null ||
+          transientUnstaged) {
         await _ledger.deleteRow(t.id);
       } else {
         await _ledger.writeRow(t.id, jsonEncode(t.toLedger()));
@@ -702,7 +711,11 @@ class TransferQueue extends ChangeNotifier {
       _tasks.add(t);
       added.add(t);
     }
-    await _persistRows(added);
+    // 端末のファイルパスがある行は再起動後も同じ元から退避し直せるので先に残す。
+    // content:// と reader だけの行は _writeOrDrop でも落とすが、ここで無駄な
+    // 書き込み依頼を積まない。退避が済んだ時点で _stageOne が確定する。
+    final durableSources = [for (final t in added) if (t.sourcePath != null) t];
+    if (durableSources.isNotEmpty) await _persistRows(durableSources);
     _pumpStage();
     _changed();
     _pump();
@@ -819,7 +832,9 @@ class TransferQueue extends ChangeNotifier {
             : 'ファイルを端末に退避できませんでした（${e is FileSystemException ? e.message : e}）';
       }
     }
-    _persist(t);
+    // _pump は _stagers に残る行を送らない。ここで台帳へ書き終えるまで
+    // 退避の future を終えず、復帰の足掛かりが無いまま送信だけが進むのを止める。
+    await _persist(t);
   }
 
   // ---------- 実行 ----------
@@ -838,6 +853,9 @@ class TransferQueue extends ChangeNotifier {
     for (final t in _tasks) {
       if (_workers.length >= parallel) break;
       if (t.status != TransferStatus.queued || _workers.containsKey(t.id)) continue;
+      // 退避の最後に台帳へ書く間は status だけ先に queued になることがある。
+      // 記録に stagedPath が残る前に送り始めると、落ちた時に元へ戻せない。
+      if (_stagers.containsKey(t.id)) continue;
       if (_waits.containsKey(t.id)) continue;
       if (!_forThisConn(t)) continue;
       if (!t.isUpload && !_canSaveOffline(t)) continue;

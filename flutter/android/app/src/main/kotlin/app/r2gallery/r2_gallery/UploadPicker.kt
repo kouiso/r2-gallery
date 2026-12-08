@@ -37,14 +37,8 @@ class UploadPicker(private val activity: MainActivity) {
                 for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri)
             }
             res.data?.data?.let { uris.add(it) }
-            // 持続権利を取れる環境では取っておく（再起動後も退避の写しが効く）
-            for (u in uris) {
-                try {
-                    activity.contentResolver.takePersistableUriPermission(
-                        u, Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                    )
-                } catch (_: Exception) {}
-            }
+            // GET_CONTENT では持続権利を取れない。ここで失敗を飲んで試し続けるより、
+            // 退避が済むまで行を確定しない転送キュー側の決まりを正本にする。
             val items = uris.map { describe(it) }
             Handler_main().post { out.success(items) }
         }

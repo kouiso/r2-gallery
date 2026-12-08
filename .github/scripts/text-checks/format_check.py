@@ -40,7 +40,7 @@ PR_SECTIONS = [
 LINK = re.compile(r"(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?)\s+([\w.\-]+/[\w.\-]+)?#\d+")
 ISSUE_URL = re.compile(r"https?://github\.com/[\w.\-]+/[\w.\-]+/issues/\d+", re.I)
 HASH_ISSUE = re.compile(r"(^|[^A-Za-z0-9_])#\d+\b")
-HEADING = re.compile(r"^\s*(#{1,6})\s+(.*?)\s*#*\s*$")
+HEADING = re.compile(r"^[ \t]*(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$")
 LIST_ITEM = re.compile(r"^(?P<indent>[ \t]*)(?P<marker>[-+*]|\d{1,9}[.)])(?P<space>[ \t]+|$)")
 FENCE_START = re.compile(r"^[^\S\n]*(`{3,}|~{3,})")
 THEMATIC_BREAK = re.compile(r"^[ \t]*(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$")
@@ -353,38 +353,6 @@ def match_heading(line, container_indent=0):
     return m
 
 
-def prefix_visible_remainder(prefix):
-    """行の前側から、箇条書き・引用・コメントの印を外した残りを返す。"""
-    rest = prefix
-    while True:
-        rest = rest.lstrip()
-        if rest.startswith(">"):
-            rest = rest[1:]
-            continue
-        item = re.match(r"(?:[-+*]|\d{1,9}[.)])(?:\s+|$)", rest)
-        if item:
-            rest = rest[item.end():]
-            continue
-        if rest.startswith("<!--"):
-            end = rest.find("-->", 4)
-            if end != -1:
-                rest = rest[end + 3:]
-                continue
-        break
-    return rest
-
-
-def prefix_has_visible_text(prefix):
-    """行の前側に、箇条書き・引用・コメントの印以外の文字があるか。"""
-    return bool(prefix_visible_remainder(prefix).strip())
-
-
-def prefix_ends_with_heading_marker(prefix):
-    """見出しの印に空白を挟まずコメントが続く行頭か。"""
-    m = re.fullmatch(r"(#{1,6})([ \t]*)", prefix_visible_remainder(prefix))
-    return bool(m and not m.group(2))
-
-
 def strip_html_comments(text):
     """Markdown で表示されない HTML コメントだけを外す。
 
@@ -429,7 +397,6 @@ def strip_html_comments(text):
     i = 0
     in_comment = False
     in_comment_owner = None
-    comment_needs_placeholder = False
     code_ticks = 0
     fence = None
     at_line_start = True
@@ -486,23 +453,16 @@ def strip_html_comments(text):
 
         ch = text[i]
         if in_comment:
+            if at_line_start and in_comment_owner is None and heading_starts_block(i):
+                # 段落の中で始まったコメントは、見出しなど次のブロックをまたがない。
+                # 閉じ記号が見出しの中にあっても、見出しの印は表示される本文として残す。
+                in_comment = False
+                in_comment_owner = None
+                continue
             if text.startswith("-->", i):
                 in_comment = False
                 in_comment_owner = None
-                end = i + 3
-                line_end = text.find("\n", end)
-                line_end = end_of_text if line_end == -1 else line_end
-                # 行頭側に本文の無いコメントの後ろへ文字が続く時だけ、コメントを外しても
-                # 新しいブロックが生えないよう占位文字を残す。連続するコメントでは残さない。
-                trailing = text[end:line_end]
-                if (
-                    comment_needs_placeholder
-                    and trailing.strip()
-                    and not trailing.lstrip().startswith("<!--")
-                ):
-                    out.append("x")
-                comment_needs_placeholder = False
-                i = end
+                i = i + 3
                 at_line_start = False
                 continue
             if at_line_start and in_comment_owner is not None:
@@ -560,10 +520,6 @@ def strip_html_comments(text):
         if text.startswith("<!--", i) and backslashes % 2 == 0 and i in list_comment_starts:
             in_comment = True
             in_comment_owner = list_comment_starts[i]
-            comment_needs_placeholder = (
-                not prefix_has_visible_text(comment_prefix)
-                or prefix_ends_with_heading_marker(comment_prefix)
-            )
             i += 4
             at_line_start = False
             continue
@@ -572,10 +528,6 @@ def strip_html_comments(text):
         ):
             in_comment = True
             in_comment_owner = container if block_comment_start else None
-            comment_needs_placeholder = (
-                not prefix_has_visible_text(comment_prefix)
-                or prefix_ends_with_heading_marker(comment_prefix)
-            )
             i += 4
             at_line_start = False
             continue
@@ -792,10 +744,10 @@ def is_empty(body):
     # ここで抜き出した本文へもう一度 strip_html_comments を掛けると、リストの
     # 入れ子や字下げの文脈が失われ、字下げコードとして表示される例まで消える。
     # チェックボックスの印（[ ]・[x]）は中身の有無に関係ないので外す。
-    rest = [
-        re.sub(r"^\[\s*[xX]?\]\s*", "", ln.strip().lstrip("-*• ")).strip()
-        for ln in markdown_lines(body)
-    ]
+    rest = []
+    for ln in markdown_lines(body):
+        line = re.sub(r"^\[\s*[xX]?\]\s*", "", ln.strip().lstrip("-*• ")).strip()
+        rest.extend(part.strip() for part in re.split(r"\s+", line))
     return all(r.lower() in EMPTY_WORDS for r in rest)
 
 

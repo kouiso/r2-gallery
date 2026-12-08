@@ -436,6 +436,36 @@ describe("upstream format checker regressions", () => {
     expect(result.problems).toContain("見出し「関連Issue」がありません");
   });
 
+  it("does not swallow a heading that interrupts a paragraph comment", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\nfoo <!--\n## 関連 Issue --> tail\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not treat a Unicode line separator after a heading marker as whitespace", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n直した\n##\u2028関連 Issue\nRefs #247\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain("見出し「関連Issue」がありません");
+  });
+
+  it("keeps repeated empty markers separated by Unicode whitespace empty", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\nなし\u2028未記入\n## 関連 Issue\nRefs #247\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain("「変更内容」が未記入です");
+  });
+
+  it("keeps an empty marker after a multiline comment close empty", () => {
+    const pr =
+      "## 概要\n書いた\n## 変更内容\n<!--\n## fake --> なし\n## 関連 Issue\nRefs #247\n";
+    const result = caller.runFormatCheck(pr, "pr");
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain("「変更内容」が未記入です");
+  });
+
   it("preserves a valid heading when a comment follows the heading marker space", () => {
     const pr = "## 概要\n書いた\n## 変更内容\n直した\n## <!-- メモ --> 関連 Issue\nRefs #247\n";
     expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });

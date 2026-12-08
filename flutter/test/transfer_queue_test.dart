@@ -561,6 +561,40 @@ void main() {
       await until(() => q.tasks.single.status == TransferStatus.done);
     });
 
+    test('content:// は退避後の台帳確定が終わるまで送信を始めない', () async {
+      final gate = GateLedger();
+      ledger = gate;
+      gate.holdWhen = (all) =>
+          all.contains('"id":"u2"') && all.contains('"stagedPath"');
+      w.holdPutKey = 'a.jpg';
+      final q = make(uriStager: (uri, dest) async {
+        await File(dest).writeAsBytes(bytesOf(500));
+      });
+      await q.restore();
+      await q.enqueueUploads('lib', [
+        UploadSource(
+            name: 'a.jpg', size: 1, mime: 'image/jpeg', bytes: bytesOf(1)),
+        UploadSource(
+            name: 'b.jpg',
+            size: 500,
+            mime: 'image/jpeg',
+            uri: 'content://media/1'),
+      ]);
+      await w.holdPutSeen.future;
+      await gate.held.future;
+
+      w.holdPutRelease.complete();
+      await until(() => q.tasks.first.status == TransferStatus.done,
+          what: 'first upload');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(w.objects.containsKey('b.jpg'), isFalse);
+
+      gate.release.complete();
+      await until(() => q.tasks[1].status == TransferStatus.done,
+          what: 'staged upload');
+      expect(w.objects['b.jpg'], bytesOf(500));
+    });
+
     test('content:// の退避途中で落ちた行は失敗として確定しない', () async {
       final copyGate = Completer<void>();
       final first = make(uriStager: (uri, dest) async {
@@ -620,7 +654,7 @@ void main() {
     });
 
     test('content:// は退避済みの行だけ再起動後も失われない', () async {
-      final uris = ['content://media/1', 'content://media/2', 'content://media/3'];
+      final uris = [for (var i = 0; i < 50; i++) 'content://media/$i'];
       final first = make(uriStager: (uri, dest) async {
         final n = uris.indexOf(uri) + 1;
         await File(dest).writeAsBytes(bytesOf(500, n));
@@ -637,7 +671,7 @@ void main() {
       ]);
       await until(() =>
           first.tasks.every((t) => t.status == TransferStatus.queued) &&
-          ledger.rows.length == 3);
+          ledger.rows.length == uris.length);
       first.dispose();
       queues.remove(first);
 
@@ -645,11 +679,11 @@ void main() {
       await second.restore();
       await until(() => second.tasks.every((t) => t.status == TransferStatus.done),
           what: 'restored uploads');
-      expect(second.tasks, hasLength(3));
-      expect(w.objects.keys, containsAll(['a0.jpg', 'a1.jpg', 'a2.jpg']));
-      expect(w.objects['a0.jpg'], bytesOf(500, 1));
-      expect(w.objects['a1.jpg'], bytesOf(500, 2));
-      expect(w.objects['a2.jpg'], bytesOf(500, 3));
+      expect(second.tasks, hasLength(uris.length));
+      expect(w.objects, hasLength(uris.length));
+      for (var i = 0; i < uris.length; i++) {
+        expect(w.objects['a$i.jpg'], bytesOf(500, i + 1));
+      }
     });
 
     test('content:// の写しに失敗した行は失敗になり、次の起動で再選を促す', () async {

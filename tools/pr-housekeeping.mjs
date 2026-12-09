@@ -1,0 +1,173 @@
+// PR の担当者とラベルを付ける（#11）。既存ラベルは外さず、Bot の担当者付け失敗で後続を止めない。
+import { pathToFileURL } from "node:url";
+import { gh, ghPaged, readEvent } from "./gh-api.mjs";
+
+export const LABELS = Object.freeze({
+  feature: { color: "1d76db", description: "新しい機能" },
+  bugfix: { color: "d73a4a", description: "不具合の直し" },
+  hotfix: { color: "b60205", description: "急ぎの直し" },
+  chore: { color: "cfd3d7", description: "整理と保守" },
+  documentation: { color: "0075ca", description: "文書" },
+  release: { color: "5319e7", description: "配布" },
+  app: { color: "0e8a16", description: "Flutter のアプリ" },
+  worker: { color: "fbca04", description: "Worker" },
+  ci: { color: "bfdadc", description: "CI と自動化" },
+  dependencies: { color: "0366d6", description: "依存の更新" },
+});
+
+const LABEL_ORDER = Object.keys(LABELS);
+const BRANCH_LABELS = [
+  { prefixes: ["feature/", "feat/"], label: "feature" },
+  { prefixes: ["bugfix/", "fix/"], label: "bugfix" },
+  { prefixes: ["hotfix/"], label: "hotfix" },
+  { prefixes: ["chore/", "refactor/"], label: "chore" },
+  { prefixes: ["docs/"], label: "documentation" },
+  { prefixes: ["release/"], label: "release" },
+  { prefixes: ["ci/"], label: "ci" },
+];
+const DEPENDENCY_FILES = new Set([
+  "package.json",
+  "pnpm-lock.yaml",
+  "flutter/pubspec.yaml",
+  "flutter/pubspec.lock",
+]);
+
+function fileName(file) {
+  return typeof file === "string" ? file : file?.filename || "";
+}
+
+export function labelsFor(branch, files) {
+  const found = new Set();
+  for (const rule of BRANCH_LABELS) {
+    if (rule.prefixes.some((prefix) => branch.startsWith(prefix))) {
+      found.add(rule.label);
+      break;
+    }
+  }
+  for (const file of files || []) {
+    const name = fileName(file);
+    if (!name) continue;
+    if (name.startsWith("flutter/") && name !== "flutter/pubspec.lock") found.add("app");
+    if (name.startsWith("worker/")) found.add("worker");
+    if (name.startsWith(".github/")) found.add("ci");
+    if (name.startsWith("doc/") || name.endsWith(".md")) found.add("documentation");
+    if (DEPENDENCY_FILES.has(name)) found.add("dependencies");
+  }
+  return LABEL_ORDER.filter((label) => found.has(label));
+}
+
+export async function ensureLabels(
+  repo,
+  names,
+  { ghImpl = gh, ghPagedImpl = ghPaged, env = process.env } = {},
+) {
+  const wanted = [...new Set(names)].filter((name) => LABELS[name]);
+  const existing = await ghPagedImpl(`/repos/${repo}/labels?per_page=100`, { env });
+  const existingNames = new Set(existing.map((label) => label.name));
+  const created = [];
+  for (const name of wanted) {
+    if (existingNames.has(name)) continue;
+    try {
+      await ghImpl(
+        "POST",
+        `/repos/${repo}/labels`,
+        { name, color: LABELS[name].color, description: LABELS[name].description },
+        { env },
+      );
+      created.push(name);
+    } catch (error) {
+      // 同じ時刻に別 PR の workflow が先に作ることがある。422 の時だけ存在を読み直し、
+      // 権限不足や入力違いまで成功扱いにしない。
+      if (error.status !== 422) throw error;
+      await ghImpl("GET", `/repos/${repo}/labels/${encodeURIComponent(name)}`, undefined, { env });
+    }
+  }
+  return created;
+}
+
+export function isExcludedBot(login) {
+  return ["dependabot[bot]", "renovate[bot]", "github-actions[bot]"].includes(
+    (login || "").toLowerCase(),
+  );
+}
+
+function isBotUser(user) {
+  const login = user?.login || "";
+  return user?.type === "Bot" || login.endsWith("[bot]");
+}
+
+function labelName(label) {
+  return typeof label === "string" ? label : label?.name || "";
+}
+
+export async function run({
+  event = readEvent(),
+  env = process.env,
+  ghImpl = gh,
+  ghPagedImpl = ghPaged,
+  warn = console.warn,
+} = {}) {
+  const pullRequest = event.pull_request;
+  if (!pullRequest) return { skipped: "not-pull-request", labelsCreated: [], labels: [] };
+  const repo = env.GITHUB_REPOSITORY || event.repository?.full_name;
+  if (!repo) throw new Error("GITHUB_REPOSITORY is required");
+
+  const labelsCreated = await ensureLabels(repo, Object.keys(LABELS), { ghImpl, ghPagedImpl, env });
+  const author = pullRequest.user?.login || "";
+  if (isExcludedBot(author)) {
+    return { skipped: "excluded-bot", labelsCreated, labels: [], author };
+  }
+
+  const files = await ghPagedImpl(`/repos/${repo}/pulls/${pullRequest.number}/files?per_page=100`, {
+    env,
+  });
+  const labels = labelsFor(pullRequest.head?.ref || "", files);
+  const issue = await ghImpl("GET", `/repos/${repo}/issues/${pullRequest.number}`, undefined, {
+    env,
+  });
+  const currentLabels = new Set((issue.labels || []).map(labelName));
+  const labelsToAdd = labels.filter((label) => !currentLabels.has(label));
+  if (labelsToAdd.length > 0) {
+    await ghImpl(
+      "POST",
+      `/repos/${repo}/issues/${pullRequest.number}/labels`,
+      { labels: labelsToAdd },
+      { env },
+    );
+  }
+
+  let assigned = false;
+  let assignFailed = false;
+  const alreadyAssigned = (issue.assignees || []).some((user) => user.login === author);
+  if (author && !isBotUser(pullRequest.user) && !alreadyAssigned) {
+    try {
+      await ghImpl(
+        "POST",
+        `/repos/${repo}/issues/${pullRequest.number}/assignees`,
+        { assignees: [author] },
+        { env },
+      );
+      assigned = true;
+    } catch (error) {
+      // 担当者の付与だけでラベル付け全体を止めない。失敗の事実は workflow のログへ残す。
+      warn(`assigning ${author} failed: ${error.message}`);
+      assignFailed = true;
+    }
+  }
+  return {
+    skipped: false,
+    labelsCreated,
+    labels,
+    addedLabels: labelsToAdd,
+    author,
+    assigned,
+    assignFailed,
+  };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  run().catch((error) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  });
+}

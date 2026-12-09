@@ -1,0 +1,33 @@
+# 依存の更新 PR は月1回（月初・日本時間）だけ。軽い更新（minor・patch）は1本にまとめ、
+# 後の項目で自動マージの対象にする。大きい更新は手動。
+# 公開から3日たっていない版は待つ。GitHub の上限は項目ごとに数えられるため、
+# npm と pub を1本ずつに絞り、合計2本を超えないようにする。GitHub Actions は対象に入れない。
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+      time: "09:00"
+      timezone: "Asia/Tokyo"
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 1
+    groups:
+      minor-patch:
+        applies-to: version-updates
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "pub"
+    directory: "/flutter"
+    schedule:
+      interval: "monthly"
+      time: "09:00"
+      timezone: "Asia/Tokyo"
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 1
+    groups:
+      minor-patch:
+        applies-to: version-updates
+        update-types: ["minor", "patch"]

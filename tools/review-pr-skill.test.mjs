@@ -174,7 +174,7 @@ describe('review-pr skill の投稿契約', () => {
   })
 
   it('公開リポジトリでは現 head の Devin Review 完了と bot 指摘の解決をマージ条件にする', () => {
-    const rule = section('- **公開リポジトリの Devin Review**:', '## 文句が出たら')
+    const rule = section('### 公開リポジトリの Devin Review', '## 文句が出たら')
     expect(rule).toContain('`PUBLIC` かで決める')
     expect(rule).toContain('GET https://api.devin.ai/pr-review/jobs?pr_path=')
     expect(rule).toContain('`commit_sha` が今の head')

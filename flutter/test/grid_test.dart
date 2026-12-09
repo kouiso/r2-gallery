@@ -272,13 +272,13 @@ void main() {
 
     testWidgets('選択中は見出しが「N件を選択」になり、すべて選択/すべて解除を切り替えられる', (tester) async {
       await _pumpShell(tester, _app(_threeDays()));
-      expect(find.text('B'), findsOneWidget);
+      expect(find.byKey(const ValueKey('libraryMenu')), findsOneWidget);
       await tester.longPress(_tile('t1.jpg'));
       await tester.pumpAndSettle();
 
       expect(find.text('1件を選択'), findsOneWidget);
       // 選択中はライブラリ切替と下のタブを出さない
-      expect(find.text('B'), findsNothing);
+      expect(find.byKey(const ValueKey('libraryMenu')), findsNothing);
       expect(find.byType(NavigationBar), findsNothing);
 
       await tester.tap(find.text('すべて選択'));
@@ -287,7 +287,7 @@ void main() {
 
       await tester.tap(find.text('すべて解除'));
       await tester.pumpAndSettle();
-      expect(find.text('R2 Gallery'), findsOneWidget);
+      expect(find.byKey(const ValueKey('libraryMenu')), findsOneWidget);
       expect(find.byType(NavigationBar), findsOneWidget);
     });
 
@@ -299,7 +299,7 @@ void main() {
 
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      expect(find.text('R2 Gallery'), findsOneWidget);
+      expect(find.byKey(const ValueKey('libraryMenu')), findsOneWidget);
       expect(
           tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
           HomeShell.photosTab);
@@ -311,7 +311,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('選択を解除'));
       await tester.pumpAndSettle();
-      expect(find.text('R2 Gallery'), findsOneWidget);
+      expect(find.byKey(const ValueKey('libraryMenu')), findsOneWidget);
     });
   });
 
@@ -511,7 +511,7 @@ void main() {
       expect(api.added.single.$2, 'al1');
       expect(api.added.single.$3.toSet(), {'t1.jpg', 't2.jpg'});
       expect(find.text('2件をアルバムに追加しました'), findsOneWidget);
-      expect(find.text('R2 Gallery'), findsOneWidget);
+      expect(find.byKey(const ValueKey('libraryMenu')), findsOneWidget);
     });
 
     testWidgets('新しい名前を入れると作成してから追加する', (tester) async {

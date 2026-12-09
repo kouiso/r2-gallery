@@ -89,7 +89,16 @@ describe('review-pr skill の公開レビュー条件', () => {
     expect(gate).toContain('この 3e では返信も resolve もしない')
     expect(gate).toContain('返信が要るものは Phase 4 の承認経路へ載せ')
     expect(gate).toContain('resolve は skill の外で作成者か監督が行う')
+    expect(gate).toContain('返信済みでも「未対応」に数える')
+    expect(gate).toContain('仕様どおりと分かるものだけ')
     expect(gate).not.toContain('直っているものは返信して resolve し')
+  })
+
+  it('4c は実害が無いという返信だけでは未対応から外さない', () => {
+    const evidence = section('### Phase 4c', '止める仕組みを探す3手')
+    expect(evidence).toContain('実害が無い・影響が小さいという理由だけでは未対応から外さない')
+    expect(evidence).toContain('仕様の根拠')
+    expect(evidence).toContain('現物が返信どおり仕様であること')
   })
 
   it('マージ可否表と運用条件も現 head で成り立つ bug 0件を使う', () => {

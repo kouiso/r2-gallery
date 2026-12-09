@@ -1336,7 +1336,7 @@ Mechanical branch on counts (no AI judgment):
 | `[MUST] = 0` AND `[SHOULD] = 0` AND cross-review unresolved W = 0 | 3-option AskUserQuestion to kouiso: (1) Approve / (2) Post SUGGEST 以下 only / (3) Skip everything |
 | `[MUST] = 0` AND `[SHOULD] = 0` AND cross-review unresolved W ≥ 1 | NO Approve option — present the unresolved reviewer objections to kouiso for arbitration first (2d step 8) |
 
-公開リポジトリでは、Approve の選択肢の説明に、head を問わない Devin Review と CodeRabbit の open スレッド数を文脈として書く。W = 0 は「2d の異議が無い」という意味だけで、「bot の指摘が解決済み」という意味ではない。open が1件以上でも、件数だけで未対応と決めず、Phase 4c と同じく今の head の現物を確かめる。直っているものは「直っている」と帳票へ書くだけで、この 3e では返信も resolve もしない。返信が要るものは Phase 4 の承認経路へ載せ、resolve は skill の外で作成者か監督が行う。今の head で未対応なものが残る時だけ「未対応 N 件。無くなるまでマージしない」と添える。今の head で Devin Review が未実施・実行中なら、未対応が 0 件でも「Devin Review が今の head で完了するまでマージしない」と添える。ただし残高切れで走らない間は、公開リポジトリの Devin Review の項に書いた代わりの決まり（今の head の監督の must 0件）を満たせば、この添え書きは要らない。
+公開リポジトリでは、Approve の選択肢の説明に、head を問わない Devin Review と CodeRabbit の open スレッド数を文脈として書く。W = 0 は「2d の異議が無い」という意味だけで、「bot の指摘が解決済み」という意味ではない。open が1件以上でも、件数だけで未対応と決めず、Phase 4c と同じく今の head の現物を確かめる。返信の有無ではなく、今の head で指摘された動作が残るかで数える。今の head で残るものは、返信済みでも「未対応」に数える。仕様どおりと分かるものだけを未対応から外し、外した根拠を帳票へ書く。直っているものは「直っている」と帳票へ書くだけで、この 3e では返信も resolve もしない。返信が要るものは Phase 4 の承認経路へ載せ、resolve は skill の外で作成者か監督が行う。今の head で未対応なものが残る時だけ「未対応 N 件。無くなるまでマージしない」と添える。今の head で Devin Review が未実施・実行中なら、未対応が 0 件でも「Devin Review が今の head で完了するまでマージしない」と添える。ただし残高切れで走らない間は、公開リポジトリの Devin Review の項に書いた代わりの決まり（今の head の監督の must 0件）を満たせば、この添え書きは要らない。
 
 **UI unseen = not Claude's call.** WHEN the diff touches anything rendered (component, style,
 copy, layout) AND the changed screen has not been looked at on a device / dev env at this head
@@ -1970,7 +1970,7 @@ For every unresolved thread, produce one row:
 - 返信で「直した」と言っている項目は、`git show <head>:<path>` か実行結果でその変更を目で見る。
   見ていない項目を「対応済み」と書かない。
 - 返信が無く現物も変わっていない項目だけが「未対応」。
-- コード変更を伴わない仕様確認の返信は、その旨を書いて未対応に数えない。
+- コード変更を伴わない返信は、仕様の根拠（Issue・設計・依頼者の決定）と、現物が返信どおり仕様であることを確かめた時だけ「仕様確認のみ」とする。実害が無い・影響が小さいという理由だけでは未対応から外さない。
 - bot の指摘も同じ扱い。bot が古い head を見て出した指摘は、現在の head で再確認して落とす。
 - マージ可否は `mergeable` の一語で答えない。GitHub の値とローカルの `git merge-tree` を両方見て、
   食い違ったらその食い違いを報告する。GitHub 側の計算は stale になる。

@@ -189,6 +189,8 @@ describe('review-pr skill の投稿契約', () => {
     expect(rule).toContain('「実施したテスト」に1行書く')
     expect(rule).not.toContain('「マージ前の確かめ」に1行書く')
     expect(rule).toContain('元の条件に戻す')
+    expect(rule).toContain('起動 API の呼び出しもしない')
+    expect(rule).toContain('状態や job-result の読み取りは 2d・4c の手順で行う')
   })
 
   it('bot 指摘の取り直しは 2d を正本にし、Devin API は公開リポジトリだけに使う', () => {

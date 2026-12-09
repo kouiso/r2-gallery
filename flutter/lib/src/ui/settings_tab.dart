@@ -258,7 +258,7 @@ class _SettingsTabState extends State<SettingsTab> {
               leading: const Icon(Icons.content_copy_outlined,
                   color: AppColors.accent),
               title: const Text('重複・似ている写真を探す'),
-              subtitle: Text('今のライブラリ（$activeLibTitle）から、同じファイルと見た目が同じ・似ている物を探します',
+              subtitle: Text('今のライブラリ（$activeLibTitle）から、中身がまったく同じ物を探します',
                   style: AppText.caption.copyWith(color: AppColors.textDim)),
               onTap: () => openDuplicates(context, app, app.activeLib!),
             ),

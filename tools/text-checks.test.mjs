@@ -734,8 +734,15 @@ describe("latest upstream regressions", () => {
   it("keeps a list fence example after blank pre separate from the real reference", () => {
     const pr =
       "## 概要\n書いた\n\n## 変更内容\n直した\n\n## 関連Issue\n" +
-      "- 例\n  <pre>\n  abc\n\n  ```html\n  a ``` b\n  <details>\n  ```\n  </pre>\n\n  Refs #247\n";
+      "- 例\n  <pre>\n  abc\n\n  ```html\n  a ``` b\n  </pre>\n\n  Refs #247\n";
     expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not let pre close inside details end the outer html block", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n" +
+      "<details open>\n<pre>\nx\n</pre>\n## 関連Issue\nRefs #999\n</details>\n";
+    expect(caller.runFormatCheck(pr, "pr").problems).toContain("見出し「関連Issue」がありません");
   });
 
   it("scopes a same-named related-issue child reference to its own section", () => {

@@ -188,7 +188,6 @@ def scan_list_fences(text):
     comment_owner = None
     raw_html_tag = None
     raw_html_container = 0
-    raw_html_saw_blank = False
     html_block_container = None
     html_block_comment = False
     in_indented_code = False
@@ -219,27 +218,15 @@ def scan_list_fences(text):
         # script/pre/style/textarea の中身は HTML ブロックの生文字列で、Markdown の
         # フェンスではない。開始行だけは後段で構造を確かめ、閉じタグまでは構造を変えない。
         if raw_html_tag is not None:
-            opening_after_blank = (
-                raw_html_saw_blank
-                and not blank
-                and raw_html_container > 0
-                and valid_fence_opening(parsed)
-                and indent <= raw_html_container + 3
-            )
-            if opening_after_blank or (not blank and indent < raw_html_container):
-                # リストの項目を出た所では HTML ブロックを続けない。リストの中でも
-                # 空行の後のフェンスは、pre の例としてではなく Markdown のコード例として始まる。
+            if not blank and indent < raw_html_container:
+                # リストの項目を出た所では HTML ブロックを続けない。
                 raw_html_tag = None
                 raw_html_container = 0
-                raw_html_saw_blank = False
             else:
                 line_containers[line_no] = current_container()
-                if blank:
-                    raw_html_saw_blank = True
                 if re.search(r"</" + raw_html_tag + r"\s*>", stripped, re.I):
                     raw_html_tag = None
                     raw_html_container = 0
-                    raw_html_saw_blank = False
                 can_lazy_continue = False
                 continue
 
@@ -579,6 +566,7 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
     html_block_active = False
     html_block_container = 0
     pre_html_block = False
+    pre_started_html_block = False
     pre_close_line = False
     pre_segments = []
     pre_start = None
@@ -619,6 +607,7 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
             if pre_html_block and pre_start is not None:
                 pre_segments.append((pre_start, i))
             pre_html_block = False
+            pre_started_html_block = False
             pre_close_line = False
             pre_start = None
         if at_line_start and not in_comment and code_ticks == 0 and not html_block_active and i in code_line_starts:
@@ -763,6 +752,7 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
                 if pre_html_block and pre_start is not None:
                     pre_segments.append((pre_start, i))
                 pre_html_block = False
+                pre_started_html_block = False
                 pre_close_line = False
                 pre_start = None
         if html_block_active and html_block_container > 0 and not details_depth and top_level_heading_start(i):
@@ -772,6 +762,7 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
             html_block_active = True
             html_block_container = line_container_starts.get(text.rfind("\n", 0, i) + 1, 0)
             pre_html_block = re.match(r"<pre(?=[\s/>])", text[i:], re.I) is not None
+            pre_started_html_block = pre_html_block
             if pre_html_block:
                 pre_start = i
             pre_close_line = False
@@ -787,6 +778,7 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
             ):
                 # details などの HTML ブロックの内側でも、pre の中身は本文ではなく例として扱う。
                 pre_html_block = True
+                pre_started_html_block = False
                 pre_start = i
                 pre_close_line = False
         if pre_html_block and PRE_CLOSE_TAG.match(text, i):
@@ -883,8 +875,10 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
             if line_blank and not pre_html_block:
                 html_block_active = False
             if pre_close_line:
-                html_block_active = False
+                if pre_started_html_block:
+                    html_block_active = False
                 pre_html_block = False
+                pre_started_html_block = False
                 pre_close_line = False
                 if pre_start is not None:
                     pre_segments.append((pre_start, i))

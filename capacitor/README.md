@@ -10,10 +10,12 @@ npm ci
 npm run build
 ```
 
-Kotlin/JVM の根拠試験はこの枝にある `poc/d2` と `poc/d5` を使う。kotlinc 2.1.21 と JDK が要る。
+Kotlin/JVM の根拠試験はこの枝にある `poc/d2`・`poc/d4`・`poc/d5` を使う。kotlinc 2.1.21 と JDK が要る。
 
 ```sh
 cd capacitor/poc/d2
+sh run-jvm-tests.sh
+cd ../d4
 sh run-jvm-tests.sh
 cd ../d5
 sh run-jvm-tests.sh

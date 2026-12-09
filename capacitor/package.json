@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "vite build"
+    "test": "npm run build && node scripts/run-poc-tests.mjs"
   },
   "dependencies": {
     "@capacitor/android": "8.6.0",

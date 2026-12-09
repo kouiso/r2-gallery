@@ -27,6 +27,16 @@ argument-hint: "<PR番号またはURL>"
   Codex は `.claude/skills/` を自動で読まんので、貼らんと投稿の決まりが効かん。
   貼る範囲は「## 投稿」から「### 配布」の直前まで。
 
+### 公開リポジトリの Devin Review
+
+- 対象: 公開かどうかは `gh repo view <owner/repo> --json visibility --jq .visibility` が `PUBLIC` かで決める。公開なら全 PR で Devin Review（devin-ai-integration の bot）を使う。
+- 起動: Devin Review は PR 作成時に自動で走るとは限らない。今の head（`headRefOid`）にレビューが無ければ、PR の作成者か監督が、この skill の外で別の操作として `/devin review` とコメントして起動する。コメントが使えない時は `POST https://api.devin.ai/pr-review/maybe-launch` に `{"pr_path":"github.com/<owner>/<repo>/pull/<number>","surface":"webapp"}` を送る。この skill を実行している間は、起動のコメントも起動 API の呼び出しもしない。状態や job-result の読み取りは 2d・4c の手順で行う。
+- 完了の判定: GitHub の check ではなく公開 API を使う。`GET https://api.devin.ai/pr-review/jobs?pr_path=github.com/<owner>/<repo>/pull/<number>` で `commit_sha` が今の head（`headRefOid`）と一致し、`status` が `completed`、最終 version の `metadata.is_finished` が true の job だけを完了とする。最終 version の `job-result` は `curl --compressed 'https://api.devin.ai/pr-review/job-result/<job_id>/<version_id>?pr_path=github.com/<owner>/<repo>/pull/<number>'` で読む。GitHub check の `status: COMPLETED` は実行が止まった意味で、キャンセルを成功と区別しないので完了の根拠に使わない。
+- bug の仕分け: `lifeguard_result.bugs` は配列の件数だけで判定せず、1件ずつ今の head の diff と照合する。`resolved_by_devin` が true のもの・現在の head で直っているもの・誤検知と分かったものは、理由を帳票へ1行ずつ残して残存 bug から外す。判断できないものは残存 bug に残す。残存 bug が0件なら指摘なしとする。`analyses` や `needs_investigation` の memo はマージを止めないが、読んで判断を残す。
+- マージの条件: 公開リポジトリの PR は、マージする head で Devin Review が完了し、今の head で成り立つ bug 指摘が0件であることを、ほかのマージ条件に追加で満たす。job が無い、別の head のものだけがある、`completed` でない、最終 version が unfinished、または結果を取れない間は未実施・実行中としてマージしない。CodeRabbit が出ている PR は、その指摘も Devin Review と同じく今の head で解決済みであることをマージ条件にする。
+- 残高切れの代わり: Devin Review が残高切れ（HTTP 402 `trial_expired_no_balance` など）で走らない間は、今の head（修正を入れた後はその修正後の head）の監督の「判定: must 0件」（レビュー役と反証役つき）で代える。代える時も、監督・Devin Review・CodeRabbit の指摘には severity を問わず全部、直した commit か直さない理由の返信があることをマージ条件にする。代えたことは PR の「実施したテスト」に1行書く。走れる状態に戻ったら元の条件に戻す。
+- 位置づけ: レビュー担当は2つの bot の指摘を入力として読み、判断は自分で書く。2つは補助で、マージに要る別のレビュー担当のレビューの代わりにはならない。ただし上の公開リポジトリの完了条件は満たす（kouiso 2026-11-30「公開リポジトリはDevinReviewをガンガン使ってください」「PublicPRはDevinレビューに全て合格するのを必須要件とします。（無料なので）Coderabbitが出ている場合はcoderabbitの指摘も解決が必要です」）。
+
 ## 文句が出たら、その場でこのファイルを直す（/bad を待たへん）
 
 WHEN `/review-pr` が走っとる最中に、磯貝さんが不満を示した — 次の語のどれかが来たら
@@ -934,6 +944,14 @@ Gate requirements:
 
 #### 2d — Codex adversarial cross-review (Claude subagent fallback) (mandatory — ALL scales, including Trivial)
 
+公開リポジトリでも、この 2d は省略しない。
+
+- Devin Review と CodeRabbit の指摘は、Phase 2 の候補と同じ扱いで読み、この 2d の相互確認にかける。Devin Review は入力であって、2d を走らせる engine でも、2d の代わりでもない。
+- bot の指摘の取り直しはこの節の手順だけを正本にする。2d の手順 3 の前・Phase 3e の判定の直前・投稿の直前に、`gh api graphql` の query（mutation は使わない）で `reviewThreads` を取り直し、Devin Review は、visibility が `PUBLIC` の時だけ公開 API の jobs と最終 version の job-result を取り直す。
+- 数える対象は、head を問わず isResolved=false の全スレッドで、isOutdated のものは別に数を書く。W は 2d の異議の数なので、bot のスレッド自体は W に入れない。bot の指摘への 2d の異議が R3 を通って残った時だけ、その異議を W に数える。
+- Devin Review が実行中か未実施なら、手元にある分で 2d を回し、帳票に「未完了」と書く。2d の開始後に届いた bot の指摘があれば、それを 2d の相互確認にかけてから 3a に戻してトリアージし直す。取り直したスレッドは、Phase 3b.5 の重複判定でも Phase 1 の取得結果に加えて照合する（同じ指摘を別スレッドの下書きにしない）。
+- 2d を回せない時（Fallback の「両方使えない」）も、`reviewThreads` の取り直しと Phase 3e 用の未解決数の取得はする。2d の出力行は `Cross-review @<sha>` か `Cross-review unavailable:` のままで、`Cross-review skipped` の行は作らない。
+
 After the unified Coverage Matrix exists (2c for Small/Medium/Large; the parent's directly-produced matrix for Trivial), cross-examine the candidate findings with Codex (a second, independent engine) BEFORE Phase 3 triage; if Codex is unavailable, a fresh read-only Claude subagent that has not seen this review runs the same rounds. Purpose: (1) refute Claude-side false positives, (2) surface misses that Claude's systematic blind spots hide. Never Devin or Grok (kouiso 2026-11-10: 「devinは点検であんまりやくにたたないから君たちのチームで動いたほうがいいよ」「1でありつつclaudeかcodex」).
 
 Procedure:
@@ -1478,6 +1496,8 @@ if none remain, the new Phase 3e table decides (no findings → the Approve bran
 
 If SHA matches → proceed.
 
+Before posting, run the bot-finding refresh whose canonical procedure is in 2d. If a Devin Review or CodeRabbit finding arrived after the last cross-review refresh (a new `reviewThreads` thread, or an item in the current head's Devin `job-result` that no GitHub thread carries yet), do not post yet: send that finding back through 2d and Phase 3a, re-run Phase 3e with the finding included, then rebuild the affected comments.
+
 **Step 1 — Return the review text.** Step build-v のコードブロックをそのまま返事に書く（開示部分も丸番号ごとの指摘もまとめて）。
 
 **Step 2 — Post.**
@@ -1531,8 +1551,8 @@ For every unresolved thread, produce one row:
 
 - 返信で「直した」と言っている項目は、`git show <head>:<path>` か実行結果でその変更を目で見る。
   見ていない項目を「対応済み」と書かない。
-- 返信が無く現物も変わっていない項目だけが「未対応」。
-- コード変更を伴わない仕様確認の返信は、その旨を書いて未対応に数えない。
+- 現物が変わっていない項目は、次の「仕様確認のみ」の条件を満たさない限り「未対応」。返信の有無だけでは未対応から外さない。
+- コード変更を伴わない返信は、仕様の根拠（Issue・設計・依頼者の決定）と、現物が返信どおり仕様であることを確かめた時だけ「仕様確認のみ」とする。実害が無い・影響が小さいという理由だけでは未対応から外さない。
 - bot の指摘も同じ扱い。bot が古い head を見て出した指摘は、現在の head で再確認して落とす。
 - マージ可否は `mergeable` の一語で答えない。GitHub の値とローカルの `git merge-tree` を両方見て、
   食い違ったらその食い違いを報告する。GitHub 側の計算は stale になる。
@@ -1542,6 +1562,8 @@ For every unresolved thread, produce one row:
 マージを止める条件かどうかは別に確かめて初めて分かる。値を見て「通らん」と書くのは、
 `isResolved` を見て「未対応」と書くのと同じ誤りや。確かめる前に「詰まり」「ブロッカー」
 「マージへの一手」と呼ぶな。
+
+公開リポジトリの運用条件（現 head の Devin Review の完了と、Devin Review・CodeRabbit の指摘の解決）は、GitHub が強制しなくてもマージ条件として残る。下の3手は GitHub 側の強制を調べる手順なので、この運用条件を消さず、可否欄では両方を分けて書く。残高切れで Devin Review が走らない間の代わりの決まり（今の head の監督の must 0件）もここに含める。
 
 止める仕組みを探す3手（3つとも走らせてから可否を言う）:
 

@@ -173,6 +173,55 @@ describe('review-pr skill の投稿契約', () => {
     expect(audit).toContain('gh api user --jq .login')
   })
 
+  it('公開リポジトリでは現 head の Devin Review 完了と bot 指摘の解決をマージ条件にする', () => {
+    const rule = section('### 公開リポジトリの Devin Review', '## 文句が出たら')
+    expect(rule).toContain('`PUBLIC` かで決める')
+    expect(rule).toContain('GET https://api.devin.ai/pr-review/jobs?pr_path=')
+    expect(rule).toContain('`commit_sha` が今の head')
+    expect(rule).toContain('`status` が `completed`')
+    expect(rule).toContain('`metadata.is_finished` が true')
+    expect(rule).toContain('配列の件数だけで判定せず')
+    expect(rule).toContain('理由を帳票へ1行ずつ残して残存 bug から外す')
+    expect(rule).toContain('CodeRabbit が出ている PR は、その指摘も Devin Review と同じく今の head で解決済みであることをマージ条件にする')
+    expect(rule).toContain('`trial_expired_no_balance`')
+    expect(rule).toContain('severity を問わず全部')
+    expect(rule).toContain('修正を入れた後はその修正後の head')
+    expect(rule).toContain('直した commit か直さない理由')
+    expect(rule).toContain('「実施したテスト」に1行書く')
+    expect(rule).not.toContain('「マージ前の確かめ」に1行書く')
+    expect(rule).toContain('元の条件に戻す')
+    expect(rule).toContain('起動 API の呼び出しもしない')
+    expect(rule).toContain('状態や job-result の読み取りは 2d・4c の手順で行う')
+  })
+
+  it('bot 指摘の取り直しは 2d を正本にし、Devin API は公開リポジトリだけに使う', () => {
+    const cross = section('#### 2d', '#### 2e')
+    expect(cross).toContain('bot の指摘の取り直しはこの節の手順だけを正本にする')
+    expect(cross).toContain('Phase 3e の判定の直前')
+    expect(cross).toContain('投稿の直前')
+    expect(cross).toContain('jobs と最終 version の job-result を取り直す')
+    expect(cross).toContain('visibility が `PUBLIC` の時だけ')
+    expect(cross).toContain('`Cross-review skipped` の行は作らない')
+  })
+
+  it('投稿直前は GitHub に無い Devin job-result の指摘も差し戻す', () => {
+    const prePost = section('If SHA matches → proceed.', '**Step 1')
+    expect(prePost).toContain('canonical procedure is in 2d')
+    expect(prePost).toContain('no GitHub thread carries yet')
+  expect(prePost).toContain('re-run Phase 3e with the finding included')
+    expect(prePost).not.toContain('re-run the same `reviewThreads` query used in 2d')
+  })
+
+  it('4c は実害が無いという返信だけでは未対応から外さない', () => {
+    const evidence = section('### Phase 4c', '止める仕組みを探す3手')
+    expect(evidence).toContain('実害が無い・影響が小さいという理由だけでは未対応から外さない')
+  expect(evidence).toContain('返信の有無だけでは未対応から外さない')
+    expect(evidence).toContain('仕様の根拠')
+    expect(evidence).toContain('現物が返信どおり仕様であること')
+    expect(evidence).toContain('現 head の Devin Review の完了と、Devin Review・CodeRabbit の指摘の解決')
+    expect(evidence).toContain('GitHub が強制しなくてもマージ条件として残る')
+  })
+
   it('.claude 側の SKILL.md は正本と同じ', () => {
     expect(claudeBody).toBe(body)
   })

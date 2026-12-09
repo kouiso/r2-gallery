@@ -173,7 +173,7 @@ export async function handleAlbum(
   ctx?: Pick<ExecutionContext, "waitUntil">,
 ): Promise<Response> {
   if (!bucketFor(env, lib)) return json({ error: "unknown_library" }, 404);
-  let album: IndexAlbum | GlobalAlbum | null = null;
+  let album: IndexAlbum | GlobalAlbum | null;
   let readOnly = true;
   if (id === OTHER_ALBUM_ID) {
     const index = await loadIndex(env, lib);

@@ -20,14 +20,16 @@ function scalar(section, key, indent) {
 }
 
 describe("dependabot config", () => {
-  it("uses version 2 and covers npm and Flutter pub", () => {
+  it("uses version 2 and covers npm, Flutter pub, and GitHub Actions", () => {
     expect(text).toMatch(/^version: 2$/m);
     const sections = updateSections();
-    expect(sections).toHaveLength(2);
+    expect(sections).toHaveLength(3);
     expect(sections[0]).toMatch(/^ {2}- package-ecosystem: "npm"/);
     expect(scalar(sections[0], "directory", 4)).toBe("/");
     expect(sections[1]).toMatch(/^ {2}- package-ecosystem: "pub"/);
     expect(scalar(sections[1], "directory", 4)).toBe("/flutter");
+    expect(sections[2]).toMatch(/^ {2}- package-ecosystem: "github-actions"/);
+    expect(scalar(sections[2], "directory", 4)).toBe("/");
   });
 
   it("runs monthly at 09:00 in Japan and waits three days", () => {
@@ -39,14 +41,12 @@ describe("dependabot config", () => {
     }
   });
 
-  it("groups minor and patch updates and keeps the total PR cap at two", () => {
-    let totalLimit = 0;
+  it("groups minor and patch updates and caps each ecosystem at two", () => {
     for (const section of updateSections()) {
-      totalLimit += Number(scalar(section, "open-pull-requests-limit", 4));
+      expect(Number(scalar(section, "open-pull-requests-limit", 4))).toBe(2);
       expect(section).toContain("minor-patch:");
       expect(section).toContain("applies-to: version-updates");
       expect(section).toContain('update-types: ["minor", "patch"]');
     }
-    expect(totalLimit).toBe(2);
   });
 });

@@ -26,7 +26,9 @@ argument-hint: "<PR番号またはURL>"
 - Codex へ渡す時は、「## 投稿」の節を prompt に**そのまま貼る**（レビューは Devin へ渡さん、kouiso 2026-11-10）。
   Codex は `.claude/skills/` を自動で読まんので、貼らんと投稿の決まりが効かん。
   貼る範囲は「## 投稿」から「### 配布」の直前まで。
+
 ### 公開リポジトリの Devin Review
+
 - 対象: 公開かどうかは `gh repo view <owner/repo> --json visibility --jq .visibility` が `PUBLIC` かで決める。公開なら全 PR で Devin Review（devin-ai-integration の bot）を使う。
 - 起動: Devin Review は PR 作成時に自動で走るとは限らない。今の head（`headRefOid`）にレビューが無ければ、PR の作成者か監督が、この skill の外で別の操作として `/devin review` とコメントして起動する。コメントが使えない時は `POST https://api.devin.ai/pr-review/maybe-launch` に `{"pr_path":"github.com/<owner>/<repo>/pull/<number>","surface":"webapp"}` を送る。この skill を実行している間は、起動のコメントも API の呼び出しもしない。
 - 完了の判定: GitHub の check ではなく公開 API を使う。`GET https://api.devin.ai/pr-review/jobs?pr_path=github.com/<owner>/<repo>/pull/<number>` で `commit_sha` が今の head（`headRefOid`）と一致し、`status` が `completed`、最終 version の `metadata.is_finished` が true の job だけを完了とする。最終 version の `job-result` は `curl --compressed 'https://api.devin.ai/pr-review/job-result/<job_id>/<version_id>?pr_path=github.com/<owner>/<repo>/pull/<number>'` で読む。GitHub check の `status: COMPLETED` は実行が止まった意味で、キャンセルを成功と区別しないので完了の根拠に使わない。
@@ -34,6 +36,7 @@ argument-hint: "<PR番号またはURL>"
 - マージの条件: 公開リポジトリの PR は、マージする head で Devin Review が完了し、今の head で成り立つ bug 指摘が0件であることを、ほかのマージ条件に追加で満たす。job が無い、別の head のものだけがある、`completed` でない、最終 version が unfinished、または結果を取れない間は未実施・実行中としてマージしない。CodeRabbit が出ている PR は、その指摘も Devin Review と同じく今の head で解決済みであることをマージ条件にする。
 - 残高切れの代わり: Devin Review が残高切れ（HTTP 402 `trial_expired_no_balance` など）で走らない間は、今の head の監督の「判定: must 0件」（レビュー役と反証役つき）で代える。代える時も、監督・Devin Review・CodeRabbit の指摘には severity を問わず全部、直した commit か直さない理由の返信があることをマージ条件にする。代えたことは PR の「実施したテスト」に1行書く。走れる状態に戻ったら元の条件に戻す。
 - 位置づけ: レビュー担当は2つの bot の指摘を入力として読み、判断は自分で書く。2つは補助で、マージに要る別のレビュー担当のレビューの代わりにはならない。ただし上の公開リポジトリの完了条件は満たす（kouiso 2026-11-30「公開リポジトリはDevinReviewをガンガン使ってください」「PublicPRはDevinレビューに全て合格するのを必須要件とします。（無料なので）Coderabbitが出ている場合はcoderabbitの指摘も解決が必要です」）。
+
 ## 文句が出たら、その場でこのファイルを直す（/bad を待たへん）
 
 WHEN `/review-pr` が走っとる最中に、磯貝さんが不満を示した — 次の語のどれかが来たら

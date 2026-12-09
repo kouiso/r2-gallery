@@ -299,7 +299,7 @@ void main() {
     await tester.pumpWidget(
         MaterialApp(home: Scaffold(body: SettingsTab(app: _app(api)))));
     await tester.pump();
-    expect(find.text('同じファイルと、見た目が同じ・似ている写真を今のライブラリから探します'),
+    expect(find.text('今のライブラリ（L）から、中身がまったく同じ物を探します'),
         findsOneWidget);
     await tester.tap(find.text('重複・似ている写真を探す'));
     await tester.pumpAndSettle();

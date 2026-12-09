@@ -15,6 +15,7 @@ import 'package:r2_gallery/src/store/lock_platform.dart';
 import 'package:r2_gallery/src/ui/connect_screen.dart';
 import 'package:r2_gallery/src/ui/gallery_tab.dart';
 import 'package:r2_gallery/src/ui/home_shell.dart';
+import 'package:r2_gallery/src/ui/library_parts.dart';
 import 'package:r2_gallery/src/ui/import_browser_tab.dart';
 import 'package:r2_gallery/src/ui/settings_tab.dart';
 import 'package:r2_gallery/src/ui/trash_tab.dart';
@@ -602,35 +603,42 @@ void main() {
       await tester.pumpWidget(_shell(app));
       await app.init();
       await tester.pumpAndSettle();
-      expect(
-        find.byWidgetPredicate((w) => w is Icon && w.semanticLabel == '読み取り専用'),
-        findsOneWidget,
+      await tester.tap(find.byKey(const ValueKey('libraryMenu')));
+      await tester.pumpAndSettle();
+
+      final sharedItem = find.ancestor(
+        of: find.text('Shared'),
+        matching: find.byType(PopupMenuItem<String>),
       );
+      final personalItem = find.ancestor(
+        of: find.text('Personal'),
+        matching: find.byType(PopupMenuItem<String>),
+      );
+      final sharedLabel = find.descendant(
+        of: sharedItem,
+        matching: find.byType(LibraryLabel),
+      );
+      final personalLabel = find.descendant(
+        of: personalItem,
+        matching: find.byType(LibraryLabel),
+      );
+      expect(sharedLabel, findsOneWidget);
+      expect(personalLabel, findsOneWidget);
       expect(
-        find.ancestor(
-          of: find.text('Shared'),
-          matching: find.byType(ChoiceChip),
-        ),
+        find.descendant(of: sharedLabel, matching: find.byIcon(Icons.lock)),
         findsOneWidget,
       );
       expect(
         find.descendant(
-          of: find.ancestor(
-            of: find.text('Shared'),
-            matching: find.byType(ChoiceChip),
+          of: sharedLabel,
+          matching: find.byWidgetPredicate(
+            (w) => w is Icon && w.semanticLabel == '読み取り専用',
           ),
-          matching: find.byIcon(Icons.lock),
         ),
         findsOneWidget,
       );
       expect(
-        find.descendant(
-          of: find.ancestor(
-            of: find.text('Personal'),
-            matching: find.byType(ChoiceChip),
-          ),
-          matching: find.byIcon(Icons.lock),
-        ),
+        find.descendant(of: personalLabel, matching: find.byIcon(Icons.lock)),
         findsNothing,
       );
     });

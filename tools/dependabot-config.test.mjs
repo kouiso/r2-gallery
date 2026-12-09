@@ -49,4 +49,12 @@ describe("dependabot config", () => {
       expect(section).toContain('update-types: ["minor", "patch"]');
     }
   });
+
+  it("does not propose versions that need a newer test or Flutter toolchain", () => {
+    const [npm, pub] = updateSections();
+    expect(npm).toContain('dependency-name: "@cloudflare/vitest-pool-workers"');
+    expect(npm).toContain('versions: [">= 0.13.0"]');
+    expect(pub).toContain('dependency-name: "cached_network_image"');
+    expect(pub).toContain('versions: [">= 4.0.4"]');
+  });
 });

@@ -650,6 +650,166 @@ describe("noreply exception is limited to the email rule", () => {
   });
 });
 
+describe("latest upstream regressions", () => {
+  it("reads a matching related-issue child reference before a blank line or comment", () => {
+    const base =
+      "## 概要\n書いた\n## 変更内容\n直した\n## 3, Issue リンク\n説明\n### 関連Issue（実装）\nRefs #247\n\n";
+    expect(caller.runFormatCheck(`${base}## スクリーンショット\nなし\n`, "pr")).toEqual({
+      ok: true,
+      problems: [],
+    });
+    expect(
+      caller.runFormatCheck(`${base}<!-- 内線メモ -->\n\n## スクリーンショット\nなし\n`, "pr"),
+    ).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not read an unrelated child reference under the related-issue alias parent", () => {
+    const body =
+      "## 概要\n書いた\n## 変更内容\n直した\n## 3, Issue リンク\n説明\n### メモ\nRefs #247\n";
+    expect(caller.runFormatCheck(body, "pr").problems).toContain(
+      "「関連Issue」に #番号 か issue の URL がありません",
+    );
+  });
+
+  it("counts a closed details summary as visible section content", () => {
+    const pr =
+      "## 概要\n<details>\n<summary>画面の違いを直した</summary>\n詳細\n</details>\n\n" +
+      "## 変更内容\n直した\n\n## 関連Issue\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not treat backticks inside pre as a Markdown fence", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n<pre>\n```\nexample\n</pre>\n" + "## 関連Issue\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not treat pre inside a fenced example as an HTML block", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n```html\n<pre>\n```\n" + "## 関連Issue\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not count a nested closed details summary as a visible reference", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n\n## 関連Issue\n" +
+      "<details>\n<summary>外</summary>\n<details>\n<summary>Refs #247</summary>\n内側\n</details>\n</details>\n";
+    expect(caller.runFormatCheck(pr, "pr").problems).toContain(
+      "「関連Issue」に #番号 か issue の URL がありません",
+    );
+  });
+
+  it("does not keep indented code after pre inside the preceding list", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n\n## 関連Issue\n" +
+      "- item\n\n<pre>\ncode\n</pre>\n    Refs #247\n";
+    expect(caller.runFormatCheck(pr, "pr").problems).toContain(
+      "「関連Issue」に #番号 か issue の URL がありません",
+    );
+  });
+
+  it("treats pre inside open details as an example", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n\n## 関連Issue\n" +
+      "<details open>\n<summary>例</summary>\n<pre>\nRefs #247\n</pre>\n</details>\n";
+    expect(caller.runFormatCheck(pr, "pr").problems).toContain(
+      "「関連Issue」に #番号 か issue の URL がありません",
+    );
+  });
+
+  it("does not let a heading inside pre hide the real reference", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n\n## 関連Issue\n" +
+      "<details open>\n<summary>例</summary>\n<pre>\nabc\n\n## 関連Issue\nRefs #999\n</pre>\n</details>\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not let a commented pre swallow the following fence", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n" +
+      "<div>\n説明 <!-- HTMLで転記する際のタグ：\n<pre>\n-->\n</div>\n\n```md\n## 関連Issue\nRefs #999\n```\n";
+    expect(caller.runFormatCheck(pr, "pr").problems).toContain("見出し「関連Issue」がありません");
+  });
+
+  it("keeps a list fence example after blank pre separate from the real reference", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n\n## 関連Issue\n" +
+      "- 例\n  <pre>\n  abc\n\n  ```html\n  a ``` b\n  </pre>\n\n  Refs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not let pre close inside details end the outer html block", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n" +
+      "<details open>\n<pre>\nx\n</pre>\n## 関連Issue\nRefs #999\n</details>\n";
+    expect(caller.runFormatCheck(pr, "pr").problems).toContain("見出し「関連Issue」がありません");
+  });
+
+  it("scopes a same-named related-issue child reference to its own section", () => {
+    const valid =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n" +
+      "## 関連Issue\n説明\n### 関連Issue（実装）\nRefs #247\n" +
+      "## 補足\n### 関連Issue（実装）\n関連メモ\n";
+    expect(caller.runFormatCheck(valid, "pr")).toEqual({ ok: true, problems: [] });
+
+    const outsideOnly =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n" +
+      "## 関連Issue\n説明\n### 関連Issue（実装）\n関連メモ\n" +
+      "## 補足\n### 関連Issue（実装）\nRefs #247\n";
+    expect(caller.runFormatCheck(outsideOnly, "pr").problems).toContain(
+      "「関連Issue」に #番号 か issue の URL がありません",
+    );
+  });
+
+  it("keeps meaningful digits in required section names distinct", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "text-checks-headings-"));
+    try {
+      const configFile = path.join(dir, "headings.json");
+      writeFileSync(
+        configFile,
+        JSON.stringify({
+          issue: {
+            optional: ["背景", "今どこまで", "次にやること", "誰の判断待ち", "完了条件"],
+            extra_sections: ["2 系の動作確認"],
+          },
+        }),
+      );
+      for (const body of [
+        "## 12 系の動作確認\n書いた\n",
+        "## 🔍 1、2 系の動作確認\n書いた\n",
+        "## １２ 系の動作確認\n書いた\n",
+      ]) {
+        expect(caller.runFormatCheck(body, "issue", { configFile }).problems).toContain(
+          "見出し「2 系の動作確認」がありません",
+        );
+      }
+      for (const body of [
+        "## 2 系の動作確認\n書いた\n",
+        "## 🔍 2 系の動作確認\n書いた\n",
+        "## ２ 系の動作確認\n書いた\n",
+      ]) {
+        expect(caller.runFormatCheck(body, "issue", { configFile })).toEqual({
+          ok: true,
+          problems: [],
+        });
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("detects multiline secrets without mistaking the next YAML key for the value", () => {
+    const secret = caller.runPublicCheck(join("api_key:", "\n", "abcdef0123456789:abcdef"));
+    expect(secret.hits).toContainEqual({
+      rule: "秘密の値(秘密の言葉のすぐ後ろの長い並び)",
+      line: 1,
+      count: 1,
+    });
+    const yamlKey = caller.runPublicCheck(join("api_key:", "\n", "artifact_v2_digest: sample"));
+    expect(yamlKey.hits).toEqual([]);
+  });
+});
+
 describe("workflow wiring", () => {
   const workflow = readFileSync(path.join(ROOT, ".github/workflows/text-checks.yml"), "utf8");
 

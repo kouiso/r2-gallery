@@ -42,6 +42,26 @@ npx wrangler secret put SIGNING_SECRET
 npx wrangler deploy
 ```
 
+### 写真・動画の名前と AI の案（DeepSeek）
+
+名前は key（ファイル名）を書き換えず、META の `.system/titles-<lib>.json` に持つ。一覧・アルバムの応答の
+各項目に `title` が付き、アプリは `title` があればそれを、無ければ key の末尾を名前として出す。
+`PUT /v1/:lib/title`（保存・`title: null` で外す）と `POST /v1/:lib/title/suggest`（案を返すだけで保存しない）を使う。
+どちらも書き込み側の口なので、読み取り専用のライブラリは 403 で断る。
+
+名前の案は Worker から DeepSeek（既定のモデル `deepseek-flash`）を呼んで作る。API キーはアプリに持たせず、Worker の secret に置く。
+
+```sh
+cd worker
+npx wrangler secret put DEEPSEEK_API_KEY      # DeepSeek の API キー（値はここに書かない）
+# 任意: wrangler.toml の [vars] で DEEPSEEK_MODEL（既定 deepseek-flash）を替えられる
+```
+
+- キーが無い Worker では案の口が `503 ai_not_configured` を返す。アプリはエラーを出し、手入力で名前を付けられる。
+- 画像はサムネ（縮小済みの WebP か JPEG）を送る。動画も代表のコマ（サムネ）だけを送る。サムネが無い画像は原本を縮小せずに送る（JPEG・PNG・GIF・WebP、4 MiB まで・1 辺 8192 画素まで。超える物は `413 image_too_large`・`422 image_dimensions_too_large`）。原本には位置情報などの Exif が入っている場合がある。
+- サムネが無い HEIC は JPEG へ縮小変換してから送る。この変換には Cloudflare Images の binding（`IMAGES`）が要る。`wrangler.example.toml` では `[images]` がコメントアウトされており、有効にしないとサムネの無い HEIC は `422 image_not_convertible` になる（サムネがあればそれを送るので変換は要らない）。変換できる原本は 20 MiB まで。Cloudflare Images は課金があるため、使う時だけ有効にする。
+- 送る前にアプリが利用者へ確認し（サムネが無い写真は原本を送る事も文面に書く）、`consent: true` が無い要求は Worker が 403 で断る。
+
 ## 手元で動かす
 
 `worker/wrangler.toml` は git 管理の外なので、手元ではテスト用の設定 `worker/wrangler.test.toml`
@@ -144,18 +164,28 @@ Both files are derived data: deleting them only costs one rebuild.
 
 ### Content hashes (duplicate detection)
 
-`META/.system/hashes-<library id>.json` records SHA-256 digests used to find byte-identical media:
+`META/.system/hashes-<library id>.json` is the compacted base of SHA-256 digests used to find
+byte-identical media. New digests are first appended as small JSON objects under
+`META/.system/hashes-<library id>/log/` in the same shape. A removal may add a small tombstone
+naming the exact record it removed (`deleted: { "path/to/item.jpg": { ... } }`), so an uncompacted
+addition cannot bring the removed record back while log cleanup is still in flight, and a digest
+recorded for a same-name replacement is not removed with the trashed object:
 
 ```json
-{ "version": 1, "items": { "path/to/item.jpg": { "size": 12345, "etag": "…", "sha256": "…" } } }
+{
+  "version": 1,
+  "items": { "path/to/item.jpg": { "size": 12345, "etag": "…", "sha256": "…" } },
+  "deleted": { "path/to/old.jpg": { "size": 12345, "etag": "…", "sha256": "…" } }
+}
 ```
 
-Only the Worker writes it — digests it computed itself, or that R2 verified on upload
+Only the Worker writes them — digests it computed itself, or that R2 verified on upload
 (`x-content-sha256` on `PUT /v1/:lib/objects`). A record counts only while the object still has the
 same `etag`. Digests are computed lazily, only for objects that share a byte size with another one
 (`POST /v1/:lib/duplicates/scan`, bounded by `DUP_SCAN_BYTES` and `DUP_SCAN_OBJECTS` per call; objects above
-`DUP_MAX_OBJECT_BYTES` are skipped). Each call reads the hashes file once and writes it once per 32 MB
-or 10 s of hashing (plus once at the end), not once per object batch. To fill the digests of an existing library
+`DUP_MAX_OBJECT_BYTES` are skipped). Scan calls append one log per 32 MB or 10 s of hashing (plus one at the end),
+so they do not rewrite the large base for every batch. Logs are folded into the base when a scan completes,
+when records are removed, or when 32 logs have accumulated. To fill the digests of an existing library
 from a PC instead of keeping the app's "中身を確認中…" screen open, run
 `R2G_ENDPOINT=... R2G_TOKEN=... node tools/duplicate-scan.mjs --lib <id>` (it only calls the scan
 endpoint until `pending` is 0; the Worker still does the hashing). If objects were written directly to R2,

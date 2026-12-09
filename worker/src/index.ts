@@ -34,6 +34,8 @@
  * - PUT  /v1/:lib/thumb?key=                 -> write META thumbnail (body = JPEG or WEBP bytes)
  * - POST /v1/:lib/objects/import  {url, prefix?}                   -> import media by URL
  * - POST /v1/:lib/ops/mkdir   {prefix}        -> create an empty folder marker (<prefix>/.keep)
+ * - PUT  /v1/:lib/title {key, title|null}     -> 表示名の保存（key は変えず META/.system/titles-<lib>.json に持つ）。null で外す
+ * - POST /v1/:lib/title/suggest {key, consent:true} -> DeepSeek の名前の案 {key,title}（保存しない。consent が無ければ送らない）
  * - POST /v1/ops/copy   {from:{lib,key}, to:{lib,key}}   -> copy (same or cross library, no overwrite)
  * - POST /v1/ops/move   {from:{lib,key}, to:{lib,key}}   -> copy + verify + remove source (also used for rename)
  * - POST /v1/:lib/ops/trash   {key, duplicateOf?} -> move to .trash/<epoch ms>/<key> (kept 30 days);
@@ -74,6 +76,7 @@ import {
   handleSimilarStatus,
   handleSimilarTodo,
 } from "./routes/similar";
+import { handleTitlePut, handleTitleSuggest } from "./routes/titles";
 import { handleSimilarTrash, handleSimilarUndo } from "./routes/similar-trash";
 import {
   handleAlbum,
@@ -203,7 +206,7 @@ app.get("/v1/:lib/duplicates", (c) => {
   return handleDuplicates(c.env, url.origin, c.req.param("lib"), url, ctxOf(c));
 });
 app.post("/v1/:lib/duplicates/scan", (c) =>
-  handleDuplicateScan(c.env, c.req.param("lib"), ctxOf(c)),
+  handleDuplicateScan(c.env, c.req.param("lib"), c.executionCtx),
 );
 app.post("/v1/:lib/objects/check", (c) =>
   handleObjectsCheck(c.req.raw, c.env, new URL(c.req.url).origin, c.req.param("lib"), ctxOf(c)),
@@ -249,6 +252,8 @@ app.put("/v1/:lib/thumb", (c) =>
   handleThumb(c.req.raw, c.env, c.req.param("lib"), new URL(c.req.url)),
 );
 app.post("/v1/:lib/objects/import", (c) => handleImportRoute(c.req.raw, c.env, c.req.param("lib")));
+app.put("/v1/:lib/title", (c) => handleTitlePut(c.req.raw, c.env, c.req.param("lib")));
+app.post("/v1/:lib/title/suggest", (c) => handleTitleSuggest(c.req.raw, c.env, c.req.param("lib")));
 app.post("/v1/ops/copy", (c) => handleCopyMove(c.req.raw, c.env, "copy"));
 app.post("/v1/ops/move", (c) => handleCopyMove(c.req.raw, c.env, "move"));
 app.post("/v1/:lib/ops/:action{mkdir|trash|restore}", (c) =>

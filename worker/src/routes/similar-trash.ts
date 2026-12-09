@@ -11,6 +11,7 @@ import { similarLimits, writable } from "../lib/env";
 import { dropHashesBestEffort, hashBudget, validHash } from "../lib/hashes";
 import { assertUserKey, HttpError, json, readJson } from "../lib/http";
 import { moveBackFromTrash, moveObject } from "../lib/objects";
+import { renameTitlesBestEffort } from "../lib/titles";
 import { compareSigs, extOf, type Label, type PairMeta } from "../lib/similar/core";
 import { exactRows, exactSide, loadHashesCached, loadShard, shardOf } from "../lib/similar/store";
 import type { Shard } from "../lib/similar/store";
@@ -330,13 +331,25 @@ export async function handleSimilarTrash(
   // 8. 消すと決まってから索引とハッシュの記録から外す（途中で戻した物を外したままにしない）。
   //    戻せずにゴミ箱に残った物も、元の key には無いので外す。見た目の署名は消さない:
   //    ゴミ箱から戻せば etag が同じままなので、そのまま使える
-  const trashed = items.filter((i) => i.phase === "moved" || i.phase === "stuck").map((i) => i.key);
+  const trashed = items.flatMap((i) =>
+    (i.phase === "moved" || i.phase === "stuck") && i.target
+      ? [{ key: i.key, size: i.target.size, etag: i.target.etag }]
+      : [],
+  );
+  const trashedKeys = trashed.map((i) => i.key);
   const entry: JournalEntry = {
-    ...(trashed.length ? { del: trashed } : {}),
+    ...(trashedKeys.length ? { del: trashedKeys } : {}),
     ...(backRows.length ? { put: backRows } : {}),
   };
   if (entry.del || entry.put) await journalBestEffort(env, lib, entry, ctx);
   await dropHashesBestEffort(env, lib, trashed);
+  await renameTitlesBestEffort(
+    env,
+    lib,
+    items.flatMap((i) =>
+      i.phase === "moved" || i.phase === "stuck" ? [{ from: i.key, to: i.trashKey }] : [],
+    ),
+  );
 
   return json({
     results: items.map((it) =>
@@ -353,7 +366,7 @@ export async function handleSimilarTrash(
 /**
  * 残す側と比べ直して種類を決める。合わない物には error を付ける。
  * SHA-256 の記録が両方にあればそれで決め、無ければ sameContent がその場で計算する
- * （sameContent は呼ぶたびに数 MB のハッシュの記録を読み直すので、分かる物は先に済ませる）。
+ * （sameContent でも base と log を確かめるので、分かる物は先に済ませる）。
  */
 async function classify(env: Env, lib: string, bucket: R2Bucket, list: TrashItem[]) {
   if (!list.length) return;
@@ -759,6 +772,11 @@ export async function handleSimilarUndo(
     items.filter((i) => i.ok && i.memberships),
     HEAD_PARALLEL,
     async (it) => deleteSidecarBestEffort(env, trashAlbumsPath(lib, it.trashKey)),
+  );
+  await renameTitlesBestEffort(
+    env,
+    lib,
+    items.filter((i) => i.ok).map((i) => ({ from: i.trashKey, to: i.key })),
   );
 
   return json({

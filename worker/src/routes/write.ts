@@ -24,6 +24,7 @@ import {
   trashAlbumsPath,
   type TrashAlbumMembership,
 } from "../lib/trash-albums";
+import { loadTitlesBestEffort, moveTitleBestEffort, renameTitlesBestEffort } from "../lib/titles";
 import { trashDuplicate } from "./duplicates";
 
 // まとめて消す口の取り消しも、戻した物のサムネの有無をこの置き場で確かめる
@@ -277,6 +278,10 @@ export async function handleCopyMove(
   }
   const src = writable(env, from.lib);
   if (src.lib.id === dst.lib.id && srcKey === dstKey) throw new HttpError(400, "same_key");
+  const srcHead = await src.bucket.head(srcKey);
+  if (!srcHead) throw new HttpError(404, "source_not_found");
+  // 名前は移す前、元の key に物が居る間に読む（移した後に読むと、空いた key へ上がった別の物の名前を拾う）
+  const movedTitle = (await loadTitlesBestEffort(env, src.lib.id))[srcKey];
   const put = await moveObject(env, src.bucket, srcKey, dst.bucket, dstKey);
   await dropThumbBestEffort(env, dst.lib.id, dstKey);
   if (src.lib.id === dst.lib.id) {
@@ -289,7 +294,8 @@ export async function handleCopyMove(
     await journalBestEffort(env, src.lib.id, { del: [srcKey] });
     await journalCreated(env, dst.lib.id, put);
   }
-  await dropHashBestEffort(env, src.lib.id, srcKey);
+  await dropHashBestEffort(env, src.lib.id, srcKey, srcHead);
+  await moveTitleBestEffort(env, src.lib.id, srcKey, dst.lib.id, dstKey, movedTitle);
   // 元の key は無くなるので、そのサムネは誰からも参照されない。孤児にしない
   await dropThumbBestEffort(env, src.lib.id, srcKey);
   return json({ ok: true, to: { lib: dst.lib.id, key: dstKey }, size: put.size });
@@ -328,6 +334,8 @@ export async function handleLibOps(
         return item ? [{ albumId: a.id, item }] : [];
       });
     const planned = snapshot(await loadAlbums(env));
+    const source = await bucket.head(key);
+    if (!source) throw new HttpError(404, "source_not_found");
     const putSidecar = (m: TrashAlbumMembership[]) =>
       env.META.put(sidecar, JSON.stringify(m), {
         httpMetadata: { contentType: "application/json" },
@@ -358,7 +366,8 @@ export async function handleLibOps(
     }
     // アルバムの更新より先に索引から外す。後ろで失敗しても、一覧に消した物が残らない
     await journalBestEffort(env, lib, { del: [key] });
-    await dropHashBestEffort(env, lib, key);
+    await dropHashBestEffort(env, lib, key, source);
+    await renameTitlesBestEffort(env, lib, [{ from: key, to: trashKey }]);
     // Shared albums must not keep pointing at an object that no longer
     // exists — drop the key from every album that lists it.
     let removed: TrashAlbumMembership[] = [];
@@ -394,6 +403,7 @@ export async function handleLibOps(
   // 前回、ファイルは戻ったのにアルバムの更新で失敗した場合のやり直しも、写しは済んだのに
   // ゴミ箱側を消せなかった場合も、物の在り処で決める（中身が同じ写しが元の key に在れば戻っている）
   const { obj: back } = await moveBackFromTrash(env, bucket, trashKey, original, !!saved);
+  await renameTitlesBestEffort(env, lib, [{ from: trashKey, to: original }]);
   // やり直しでも行を足し直す。前回が索引の追記の前で止まっていると一覧に戻らないため
   // （同じ行を 2 回足しても、一覧は同じになる）
   {

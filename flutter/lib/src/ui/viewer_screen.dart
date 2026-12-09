@@ -17,6 +17,7 @@ import '../viewer/device_export.dart';
 import '../viewer/viewer_format.dart';
 import 'media_tile.dart';
 import 'theme.dart';
+import 'title_edit_dialog.dart';
 import 'trash_undo.dart';
 import 'video_view.dart';
 import 'write_guard_notice.dart';
@@ -292,6 +293,38 @@ class _ViewerScreenState extends State<ViewerScreen>
   }
 
   MediaItem get _item => _items[_index];
+
+  /// 保存した名前。一覧を読み直すまでの間も、情報シートと上バーへ反映する
+  final ValueNotifier<Map<String, String?>> _titles = ValueNotifier({});
+
+  String _nameOf(MediaItem it) {
+    final saved = _titles.value;
+    final id = '${_libOf(it)}:${it.key}';
+    if (saved.containsKey(id)) {
+      return saved[id] ?? it.key.split('/').last;
+    }
+    return it.name;
+  }
+
+  Future<void> _editTitle() async {
+    final it = _item;
+    final l = _libOf(it);
+    if (!ensureWritable(context, widget.app, l, WriteAction.edit)) return;
+    final result = await showTitleEditDialog(
+      context,
+      api: widget.app.api,
+      lib: l,
+      item: it,
+      currentTitle: _titles.value.containsKey('$l:${it.key}')
+          ? _titles.value['$l:${it.key}']
+          : it.title,
+    );
+    if (result == null || !mounted) return;
+    // 上バーは _titles を聞いていないので、setState で描き直す
+    setState(() {
+      _titles.value = {..._titles.value, '$l:${it.key}': result.title};
+    });
+  }
   String _libOf(MediaItem it) => it.lib ?? widget.lib;
 
   bool get _readOnly {
@@ -485,10 +518,13 @@ class _ViewerScreenState extends State<ViewerScreen>
       context: context,
       isScrollControlled: true,
       backgroundColor: AppColors.surface,
-      builder: (_) => ValueListenableBuilder<ReviewLoad>(
+      builder: (_) => ValueListenableBuilder<Map<String, String?>>(
+        valueListenable: _titles,
+        builder: (_, _, _) => ValueListenableBuilder<ReviewLoad>(
         valueListenable: _review,
         builder: (_, r, _) => ViewerInfoSheet(
-          name: it.name,
+          name: _nameOf(it),
+          onEditName: _readOnly ? null : _editTitle,
           isVideo: it.isVideo,
           sizeText: it.size == null ? null : formatBytes(it.size!),
           addedAt: it.createdAt == null
@@ -500,6 +536,7 @@ class _ViewerScreenState extends State<ViewerScreen>
           reviewLoading: r.loading,
           reviewFailed: r.failed,
           onRetryReview: _loadReview,
+        ),
         ),
       ),
     );
@@ -668,7 +705,7 @@ class _ViewerScreenState extends State<ViewerScreen>
 
   Widget _topBar(MediaItem it) {
     final title = it.createdAt == null
-        ? it.name
+        ? _nameOf(it)
         : formatDateTime(it.createdAt!, _now);
     return Container(
       decoration: const BoxDecoration(
@@ -701,7 +738,7 @@ class _ViewerScreenState extends State<ViewerScreen>
                       style: AppText.label.copyWith(color: AppColors.onScrimText),
                     ),
                     Text(
-                      '${_index + 1}件目 · ${it.name}',
+                      '${_index + 1}件目 · ${_nameOf(it)}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: AppText.caption.copyWith(
@@ -812,6 +849,9 @@ class ReviewLoad {
 /// 情報シート。モデルにある値だけ出す（無いものは行ごと出さない）。
 class ViewerInfoSheet extends StatelessWidget {
   final String name;
+
+  /// 渡すと名前の行に「名前を付ける・直す」ボタンが出る。読み取り専用では渡さない。
+  final VoidCallback? onEditName;
   final bool isVideo;
   final String? sizeText;
   final String? addedAt;
@@ -825,6 +865,7 @@ class ViewerInfoSheet extends StatelessWidget {
   const ViewerInfoSheet({
     super.key,
     required this.name,
+    this.onEditName,
     required this.isVideo,
     required this.location,
     this.sizeText,
@@ -867,10 +908,23 @@ class ViewerInfoSheet extends StatelessWidget {
               style: AppText.heading,
             ),
             const SizedBox(height: 8),
-            _row(
-              isVideo ? Icons.videocam_outlined : Icons.image_outlined,
-              name,
-              sizeText,
+            Row(
+              children: [
+                Expanded(
+                  child: _row(
+                    isVideo ? Icons.videocam_outlined : Icons.image_outlined,
+                    name,
+                    sizeText,
+                  ),
+                ),
+                if (onEditName != null)
+                  IconButton(
+                    key: const ValueKey('viewer-edit-title'),
+                    tooltip: '名前を付ける・直す',
+                    icon: const Icon(Icons.edit_outlined),
+                    onPressed: onEditName,
+                  ),
+              ],
             ),
             if (addedAt != null) _row(Icons.schedule, addedAt!, '追加日時'),
             _row(Icons.folder_outlined, location, '保存場所'),

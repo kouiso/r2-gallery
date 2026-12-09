@@ -12,100 +12,165 @@ const section = (startMarker, endMarker) => {
   return body.slice(start, end)
 }
 
-// 公開 PR のマージ判定は、表示や件数ではなく現 head の job-result と現行 diff へ結び付ける。
-// 文言だけの検査では意味の後退を掴めないため、節ごとの構造と写しの一致を見る。
-describe('review-pr skill の公開レビュー条件', () => {
-  it('完了判定は jobs API と job-result API で行い、GitHub check に依存しない', () => {
-    const mergeRule = section('- マージの条件:', '- 位置づけ:')
-    expect(mergeRule).toContain('GET https://api.devin.ai/pr-review/jobs?pr_path=')
-    expect(mergeRule).toContain('curl --compressed')
-    expect(mergeRule).toContain('https://api.devin.ai/pr-review/job-result/<job_id>/<version_id>')
-    expect(mergeRule).toContain('`commit_sha` が今の head')
-    expect(mergeRule).toContain('`status` が `completed`')
-    expect(mergeRule).toContain('`metadata.is_finished` が true')
-    expect(mergeRule).toContain('GitHub check の `status: COMPLETED` は実行が止まった意味')
+// レビュー投稿は、読んだ head と必要な開示を必ず PR へ結び付ける。
+// head drift の修復で本文だけ新しくなり、投稿が古い head や空の body へ行く事故を防ぐ。
+describe('review-pr skill の投稿契約', () => {
+  it('head drift 後は Phase 2 からやり直し、新しい head と gate を使う', () => {
+    expect(body).toContain('re-run Phase 2 for the new or changed files')
+    expect(body).toContain('replace the reviewed head SHA with the new head')
+    expect(body).toContain('The new Phase 3e result decides whether the flow goes to 4a or 4b')
   })
 
-  it('公開の判定・CodeRabbit の解決・取得できない間のマージ停止を条件に持つ', () => {
-    const rule = section('- **公開リポジトリの Devin Review**:', '- 位置づけ:')
-    expect(rule).toContain('`PUBLIC` かで決める')
-    expect(rule).toContain('CodeRabbit が出ている PR は、その指摘も Devin Review と同じく今の head で解決済みであることをマージ条件にする')
-    expect(rule).toContain('job が無い、別の head のものだけがある、`completed` でない、最終 version が unfinished、または結果を取れない間は未実施・実行中としてマージしない')
+  it('event は Phase 3e の表で決まり、4a・4b は選び直さない', () => {
+    const gate = section('#### Phase 3e', '**UI unseen = Approve しない。**')
+    expect(gate).toContain('`[MUST] >= 1` | Phase 4a、`event: REQUEST_CHANGES`')
+    expect(gate).toContain('`[MUST] = 0` AND `[SHOULD] >= 1` | Phase 4a、`event: COMMENT`')
+    expect(gate).toContain('前回の指摘が未対応」の開示が無い | Phase 4b、`event: APPROVE`')
+    expect(gate).toContain('cross-review unresolved W ≥ 1 AND Phase 3c の「前回の指摘が未対応」の開示が無い | Phase 4a、`event: COMMENT`')
+    expect(gate).toContain('自分が作った PR など、GitHub の仕様で `REQUEST_CHANGES` / `APPROVE` が使えない時')
+
+    const posting = section('## 投稿', '### 配布')
+    expect(posting).toContain('自分が作った PR は承認しない（`APPROVE` を出さない）')
+    expect(posting).toContain('この時は `COMMENT` で出し')
+
+    const line4a = body.split('\n').find((entry) => entry.startsWith('- New threads:'))
+    expect(line4a).toContain('`event` は Phase 3e の表で決めた値をそのまま使う')
+    const approve = section('#### Phase 4b', '### Phase 4c')
+    expect(approve).toContain('Phase 3e の表で決めた `event`')
   })
 
-  it('Devin Review が残高切れで走らない間は、監督の must 0件で代える出口が全箇所にある', () => {
-    const rule = section('- マージの条件:', '- 位置づけ:')
-    expect(rule).toContain('`trial_expired_no_balance`')
-    expect(rule).toContain('今の head の監督の「判定: must 0件」')
-    expect(rule).toContain('severity を問わず全部')
-    expect(rule).toContain('直した commit か直さない理由')
-    expect(rule).toContain('「実施したテスト」に1行書く')
-    expect(rule).not.toContain('「マージ前の確かめ」に1行書く')
-    expect(rule).toContain('元の条件に戻す')
-    const gate = section('#### Phase 3e', '**UI unseen')
-    expect(gate).toContain('残高切れで走らない間は')
-    const readiness = section('**Merge-readiness per PR is mandatory', '`いいえ` is for reasons')
-    expect(readiness).toContain('残高切れで走らない間は、今の head の監督の must 0件で代えられる')
-    expect(readiness).toContain('「実施したテスト」に1行書く')
-    expect(readiness).not.toContain('「マージ前の確かめ」に1行書く')
-    const probes = section('公開リポジトリの運用条件', '止める仕組みを探す3手')
-    expect(probes).toContain('今の head の監督の must 0件')
+  it('APPROVE を COMMENT へ落とす時だけ、自分の PR である断りを画像の下へ足す', () => {
+    const approve = section('#### Phase 4b', '### Phase 4c')
+    expect(approve).toContain('この時だけ、画像の下に「自分の PR のため承認は出さない」と1行足す')
+    expect(approve).toContain('例外は `APPROVE` が使えず `COMMENT` で出す時だけ')
   })
 
-  it('bug は配列の件数ではなく現 head で成り立つかで仕分ける', () => {
-    const mergeRule = section('- マージの条件:', '- 位置づけ:')
-    expect(mergeRule).toContain('今の head で成り立つ bug 指摘が0件')
-    expect(mergeRule).toContain('配列の件数だけで判定せず')
-    expect(mergeRule).toContain('`resolved_by_devin` が true')
-    expect(mergeRule).toContain('現在の head で直っているもの')
-    expect(mergeRule).toContain('誤検知と分かったもの')
-    expect(mergeRule).toContain('理由を帳票へ1行ずつ残して残存 bug から外す')
+  it('4a の投稿は commit_id と review body を付ける', () => {
+    const line = body.split('\n').find((entry) => entry.startsWith('- New threads:'))
+    expect(line).toContain('`commit_id`')
+    expect(line).toContain('`body`')
+    expect(line).toContain('Step 0 で確かめたレビュー対象 head')
   })
 
-  it('bot は補助で、レビュー担当の代わりにはならないが公開条件は満たす', () => {
-    const position = section('- 位置づけ:', 'Origin:')
-    expect(position).toContain('2つは補助で、マージに要る別のレビュー担当のレビューの代わりにはならない')
-    expect(position).toContain('ただし上の公開リポジトリの完了条件は満たす')
+  it('4b も投稿前に head を確かめ commit_id を付ける', () => {
+    const approve = section('#### Phase 4b', '### Phase 4c')
+    expect(approve).toContain('Step 0')
+    expect(approve).toContain('`commit_id`')
   })
 
-  it('bot 指摘の取り直し手順は 2d を正本にして jobs と job-result まで読む', () => {
-    const cross = section('公開リポジトリでも、この 2d は省略しない。', 'After the unified Coverage Matrix exists')
-    expect(cross).toContain('bot の指摘の取り直しはこの節の手順だけを正本にする')
-    expect(cross).toContain('Phase 3e の投稿判断の直前')
-    expect(cross).toContain('投稿または Phase 6 引き継ぎの直前')
-    expect(cross).toContain('jobs と最終 version の job-result を取り直す')
-    expect(cross).toContain('visibility が `PUBLIC` の時だけ')
-    expect(cross).toContain('`Cross-review skipped` の行は作らない')
-
-    const prePost = section('If SHA matches → proceed.', '**Step 0.5')
-    expect(prePost).toContain('canonical procedure is in 2d')
-    expect(prePost).toContain('no GitHub thread carries yet')
-    expect(prePost).not.toContain('re-run the same `reviewThreads` query used in 2d')
+  it('4b でも build-v のレビュー本文を返事へ返す', () => {
+    const approve = section('#### Phase 4b', '### Phase 4c')
+    expect(approve).toContain('Step build-v のレビュー本文を作り、返事へ返す')
   })
 
-  it('3e は現物の判定だけで、返信は Phase 4・resolve は skill の外へ分ける', () => {
-    const gate = section('#### Phase 3e', '**UI unseen')
-    expect(gate).toContain('直っているものは「直っている」と帳票へ書くだけ')
-    expect(gate).toContain('この 3e では返信も resolve もしない')
-    expect(gate).toContain('返信が要るものは Phase 4 の承認経路へ載せ')
-    expect(gate).toContain('resolve は skill の外で作成者か監督が行う')
-    expect(gate).toContain('返信済みでも「未対応」に数える')
-    expect(gate).toContain('仕様どおりと分かるものだけ')
-    expect(gate).not.toContain('直っているものは返信して resolve し')
+  it('投稿済み comment の例外は head ずれで行が消えた時だけと各所で同じ', () => {
+    const phase3c = section('#### Phase 3c', '| Existing posted comment matches current finding')
+    expect(phase3c).toContain('例外は Phase 5 だけ')
+    expect(phase3c).toContain('head が動いて行が消えた時')
+    const phase5 = section('### Phase 5', '---')
+    expect(phase5).toContain('例外は head のずれで行が消えた時だけ')
+    expect(body).toContain('削除は Phase 5 で head が動いて行が消えた時だけ')
   })
 
-  it('4c は実害が無いという返信だけでは未対応から外さない', () => {
-    const evidence = section('### Phase 4c', '止める仕組みを探す3手')
-    expect(evidence).toContain('実害が無い・影響が小さいという理由だけでは未対応から外さない')
-    expect(evidence).toContain('仕様の根拠')
-    expect(evidence).toContain('現物が返信どおり仕様であること')
+  it('画面未確認で落とすのは APPROVE だけで、REQUEST_CHANGES は弱めない', () => {
+    const gate = section('#### Phase 3e', '**UI unseen = Approve しない。**')
+    expect(gate).toContain('落とすのは表が `APPROVE` を選んだ時だけ')
+    expect(gate).toContain('`COMMENT` に弱めない')
   })
 
-  it('マージ可否表と運用条件も現 head で成り立つ bug 0件を使う', () => {
-    const readiness = section('**Merge-readiness per PR is mandatory', '`いいえ` is for reasons')
-    expect(readiness).toContain('今の head で成り立つ bug 指摘が0件')
-    const probes = section('公開リポジトリの運用条件', '止める仕組みを探す3手')
-    expect(probes).toContain('現 head の Devin Review の完了と指摘の解決')
+  it('前回の未対応の指摘は再投稿しなくても重さ別の件数に入れる', () => {
+    const phase3c = section('#### Phase 3c', '| Existing posted comment matches current finding')
+    const row = body.split('\n').find((entry) => entry.startsWith('| Existing posted comment matches current finding'))
+    expect(phase3c).toContain('例外は Phase 5 だけ')
+    expect(row).toContain('件数には元の重さのまま数え')
+    expect(section('#### Phase 3e', '| Condition')).toContain('元の重さのまま足した数')
+  })
+
+  it('複数行の指摘は start_line と start_side も送る', () => {
+    const line = body.split('\n').find((entry) => entry.startsWith('- New threads:'))
+    expect(line).toContain('`start_line` と `start_side`')
+    expect(line).toContain('side')
+  })
+
+  it('投稿しない指摘はコードブロックにも body にも入れない', () => {
+    const buildV = section('###### Step build-v', '##### 4a-post')
+    expect(buildV).toContain('コードブロックにも `body` にも入れない')
+    expect(body).toContain('It is not part of the review `body` that gets posted.')
+  })
+
+  it('head drift で落とすのは該当の指摘だけで、全体を止めない', () => {
+    expect(body).toContain('Drop only the findings whose file the new diff no longer')
+    expect(body).toContain('Do not stop the whole review for one dropped finding')
+  })
+
+  it('4b は head を確かめてから報告を返し、ボットスレッドへの返信も出す', () => {
+    const approve = section('#### Phase 4b', '### Phase 4c')
+    expect(approve.indexOf('4a の Step 0')).toBeLessThan(approve.indexOf('Step build-v のレビュー本文を作り'))
+    expect(approve).toContain('既存のボットスレッドへの返信')
+    expect(approve).toContain('/comments/<COMMENT_ID>/replies')
+  })
+
+  it('貼り直す前に新しい head で指摘を見直す', () => {
+    const phase5 = section('### Phase 5', '---')
+    expect(phase5).toContain('re-evaluate each finding against the new head')
+    expect(phase5).toContain('新しい head で指摘を見直して')
+    expect(body).toContain('まだ当てはまる物だけを貼り直す')
+  })
+
+  it('人の reviewer と重なっても現 head で確かめた指摘は重さを件数に入れる', () => {
+    const duplicate = section('#### Phase 3b.5', '#### Phase 3c')
+    expect(duplicate).toContain('count it with its original severity in Phase 3d・3e')
+    expect(section('#### Phase 3e', '| Condition')).toContain('人の reviewer の未解決スレッド')
+  })
+
+  it('gate 表では未解決の異議と前回未対応の開示の有無が重ならない', () => {
+    const gate = section('| Condition | Branch |', '**`event` の決め方はこの表が唯一の正本。**')
+    expect(gate).toContain('cross-review unresolved W ≥ 1 AND Phase 3c の「前回の指摘が未対応」の開示が無い')
+    expect(gate).toContain('cross-review unresolved W = 0 AND Phase 3c の「前回の指摘が未対応」の開示が有る')
+    expect(gate).toContain('cross-review unresolved W ≥ 1 AND Phase 3c の「前回の指摘が未対応」の開示が有る')
+  })
+
+  it('inline comment には投稿する文面だけを入れ、報告項目は chat に残す', () => {
+    const buildV = section('###### Step build-v', '##### 4a-post')
+    expect(buildV).toContain('各項目の `投稿する文面` だけを `comments[]` に載せて')
+    expect(buildV).toContain('題・`どうなる`・`どうする`・確信度は `comments[]` にも入れない')
+    expect(body).toContain("only each finding's `投稿する文面` becomes `comments[]`")
+
+    const line = body.split('\n').find((entry) => entry.startsWith('- New threads:'))
+    expect(line).toContain('`投稿する文面` だけ')
+    expect(line).toContain('題・`どうなる`・`どうする`・確信度は入れない')
+  })
+
+  it('既存スレッドだけの必須指摘は変更依頼の body で参照できる', () => {
+    const buildV = section('###### Step build-v', '##### 4a-post')
+    expect(buildV).toContain('既存スレッドの未対応指摘の参照')
+    expect(buildV).toContain('reviewer・thread URL・題')
+    expect(buildV).toContain('既存スレッドにだけある指摘は、開示部分に')
+    expect(buildV).toContain('`comments[]` には載せない')
+    expect(buildV).toContain('件数に入れた指摘が既存の未解決スレッドにだけある')
+  })
+
+  it('UI 未確認で承認を見送る時は画面と確認の手間を body へ書く', () => {
+    const buildV = section('###### Step build-v', '##### 4a-post')
+    expect(buildV).toContain('UI 未確認時の画面と確認にかかる手間')
+    expect(buildV).toContain('UI 未確認で `APPROVE` を見送った')
+    expect(buildV).toContain('未確認の画面と確認にかかる手間が無い')
+  })
+
+  it('head drift の貼り直し review は COMMENT で、未確認の head を再承認しない', () => {
+    const phase5 = section('### Phase 5', '---')
+    expect(phase5).toContain('貼り直しの review は必ず `event: COMMENT`')
+    expect(phase5).toContain('`APPROVE` を付け直さない')
+    expect(phase5).toContain('元の `REVIEW_ID` と新しい `REVIEW_ID` の両方')
+
+    const approve = section('#### Phase 4b', '### Phase 4c')
+    expect(approve).toContain('新しい差分を全部読み直していない head へ `APPROVE` は出さない')
+  })
+
+  it('再レビュー監査の起動は、実際に投稿する名義で見る', () => {
+    const audit = section('#### 2e', '### Phase 3:')
+    expect(audit).toContain('authored by the posting account')
+    expect(audit).toContain('gh api user --jq .login')
   })
 
   it('.claude 側の SKILL.md は正本と同じ', () => {

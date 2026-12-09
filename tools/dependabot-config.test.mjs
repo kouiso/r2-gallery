@@ -1,0 +1,52 @@
+// dependabot.yml の指定が #11 の決まりから外れないことを確かめる。
+// YAML パッケージを足さずに済むよう、このファイルで必要なscalarだけを読む。
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+const text = readFileSync(new URL("../.github/dependabot.yml", import.meta.url), "utf8");
+
+function updateSections() {
+  const lines = text.split("\n");
+  const starts = lines
+    .map((line, index) => [line, index])
+    .filter(([line]) => line.startsWith('  - package-ecosystem: "'))
+    .map(([, index]) => index);
+  return starts.map((start, index) => lines.slice(start, starts[index + 1]).join("\n"));
+}
+
+function scalar(section, key, indent) {
+  const match = section.match(new RegExp(`^ {${indent}}${key}: (.+)$`, "m"));
+  return match?.[1].replaceAll('"', "");
+}
+
+describe("dependabot config", () => {
+  it("uses version 2 and covers npm and Flutter pub", () => {
+    expect(text).toMatch(/^version: 2$/m);
+    const sections = updateSections();
+    expect(sections).toHaveLength(2);
+    expect(sections[0]).toMatch(/^ {2}- package-ecosystem: "npm"/);
+    expect(scalar(sections[0], "directory", 4)).toBe("/");
+    expect(sections[1]).toMatch(/^ {2}- package-ecosystem: "pub"/);
+    expect(scalar(sections[1], "directory", 4)).toBe("/flutter");
+  });
+
+  it("runs monthly at 09:00 in Japan and waits three days", () => {
+    for (const section of updateSections()) {
+      expect(scalar(section, "interval", 6)).toBe("monthly");
+      expect(scalar(section, "time", 6)).toBe("09:00");
+      expect(scalar(section, "timezone", 6)).toBe("Asia/Tokyo");
+      expect(scalar(section, "default-days", 6)).toBe("3");
+    }
+  });
+
+  it("groups minor and patch updates and keeps the total PR cap at two", () => {
+    let totalLimit = 0;
+    for (const section of updateSections()) {
+      totalLimit += Number(scalar(section, "open-pull-requests-limit", 4));
+      expect(section).toContain("minor-patch:");
+      expect(section).toContain("applies-to: version-updates");
+      expect(section).toContain('update-types: ["minor", "patch"]');
+    }
+    expect(totalLimit).toBe(2);
+  });
+});

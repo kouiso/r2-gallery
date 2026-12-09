@@ -101,6 +101,21 @@ describe("upstream examples (no repo config)", () => {
     expect(r.hits).toEqual([]);
   });
 
+  it("accepts scanner category labels without hiding real procedure lines", () => {
+    for (const body of ["(Privilege Escalation (PE3))", "(Injection (INJ1))"]) {
+      const r = caller.runPublicCheck(body);
+      expect(r.hits.map((h) => h.rule)).not.toContain("弱点・攻撃の手順");
+    }
+    expect(
+      caller.runPublicCheck("手順: privilege escalationする").hits.map((h) => h.rule),
+    ).toContain("弱点・攻撃の手順");
+  });
+
+  it("accepts a quoted checker rule name as a reference", () => {
+    const r = caller.runPublicCheck("ログは「公開内容チェック: 弱点・攻撃の手順」でした");
+    expect(r.hits.map((h) => h.rule)).not.toContain("弱点・攻撃の手順");
+  });
+
   it("turns green after the body is fixed", () => {
     const fixed = example("issue_ng.md")
       .replace("### 今どこまで\n-", "### 今どこまで\n- 作った")

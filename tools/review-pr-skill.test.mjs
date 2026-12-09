@@ -208,12 +208,14 @@ describe('review-pr skill の投稿契約', () => {
     const prePost = section('If SHA matches → proceed.', '**Step 1')
     expect(prePost).toContain('canonical procedure is in 2d')
     expect(prePost).toContain('no GitHub thread carries yet')
+  expect(prePost).toContain('re-run Phase 3e with the finding included')
     expect(prePost).not.toContain('re-run the same `reviewThreads` query used in 2d')
   })
 
   it('4c は実害が無いという返信だけでは未対応から外さない', () => {
     const evidence = section('### Phase 4c', '止める仕組みを探す3手')
     expect(evidence).toContain('実害が無い・影響が小さいという理由だけでは未対応から外さない')
+  expect(evidence).toContain('返信の有無だけでは未対応から外さない')
     expect(evidence).toContain('仕様の根拠')
     expect(evidence).toContain('現物が返信どおり仕様であること')
     expect(evidence).toContain('現 head の Devin Review の完了と、Devin Review・CodeRabbit の指摘の解決')

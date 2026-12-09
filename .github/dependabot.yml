@@ -1,7 +1,7 @@
 # 依存の更新 PR は月1回（月初・日本時間）だけ。軽い更新（minor・patch）は1本にまとめ、
 # 後の項目で自動マージの対象にする。大きい更新は手動。
 # 公開から3日たっていない版は待つ。GitHub の上限は項目ごとに数えられるため、
-# npm と pub を1本ずつに絞り、合計2本を超えないようにする。GitHub Actions はその外に置く。
+# npm と pub を1本ずつに絞り、合計2本を超えないようにする。GitHub Actions は対象に入れない。
 version: 2
 updates:
   - package-ecosystem: "npm"

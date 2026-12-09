@@ -1,5 +1,5 @@
 // dependabot.yml の指定が #11 の決まりから外れないことを確かめる。
-// YAML パッケージを足さずに済むよう、このファイルで必要なscalarだけを読む。
+// YAML パッケージを足さずに済むよう、このファイルで必要なスカラーだけを読む。
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 

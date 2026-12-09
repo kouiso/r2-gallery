@@ -213,7 +213,7 @@ describe('review-pr skill の投稿契約', () => {
     expect(evidence).toContain('実害が無い・影響が小さいという理由だけでは未対応から外さない')
     expect(evidence).toContain('仕様の根拠')
     expect(evidence).toContain('現物が返信どおり仕様であること')
-    expect(evidence).toContain('現 head の Devin Review の完了と指摘の解決')
+    expect(evidence).toContain('現 head の Devin Review の完了と、Devin Review・CodeRabbit の指摘の解決')
     expect(evidence).toContain('GitHub が強制しなくてもマージ条件として残る')
   })
 

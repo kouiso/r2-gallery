@@ -108,6 +108,10 @@ ALLOWED_URL = re.compile(
     r"https://(app\.notion\.com/p/[0-9a-f]{32}|www\.notion\.so/[^\s)]*|github\.com/[\w.\-]+/[\w.\-]+/"
     r"((issues|pull)/\d+(#issuecomment-\d+)?|(blob|tree|commit)/[^\s)]+))(\?pvs=\d+)?")
 URL_SENSITIVE = {"注意: 26字の並び", "注意: 16進の並び(コミット番号などなら問題なし)"}
+# スキャナーの深刻度の分類名だけの行は攻め方の手順ではない。手順が書かれた行は残す。
+SCANNER_CATEGORY_ONLY = re.compile(r"^\((?:[A-Z][A-Za-z]+ )+\([A-Z]{2,}\d+\)\)$")
+# この検査の結果を引用したレビューでは、規則名が判定の対象ではなく引用にすぎない。
+CHECKER_ATTACK_RULE_REFERENCE = re.compile(r"公開内容チェック:\s*弱点・攻撃の手順")
 
 
 def load_extra(path):
@@ -122,13 +126,14 @@ def check(text, extra=()):
     hits, notes = [], []
     for n, line in enumerate(text.splitlines(), 1):
         stripped = ALLOWED_URL.sub(" ", line)
+        rule_line = "" if SCANNER_CATEGORY_ONLY.fullmatch(line.strip()) else CHECKER_ATTACK_RULE_REFERENCE.sub("公開内容チェック", line)
         for name, pat in RULES:
             if name == "金額":
-                c = count_money(line)
+                c = count_money(rule_line)
             elif name == "メールアドレス":
-                c = count_email(line)
+                c = count_email(rule_line)
             else:
-                c = len(re.findall(pat, stripped if name in URL_SENSITIVE else line))
+                c = len(re.findall(pat, stripped if name in URL_SENSITIVE else rule_line))
             if c:
                 hits.append((name, n, c))
         for name, pat in NOTICES:

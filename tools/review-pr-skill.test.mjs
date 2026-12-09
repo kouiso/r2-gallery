@@ -185,6 +185,7 @@ describe('review-pr skill の投稿契約', () => {
     expect(rule).toContain('CodeRabbit が出ている PR は、その指摘も Devin Review と同じく今の head で解決済みであることをマージ条件にする')
     expect(rule).toContain('`trial_expired_no_balance`')
     expect(rule).toContain('severity を問わず全部')
+    expect(rule).toContain('修正を入れた後はその修正後の head')
     expect(rule).toContain('直した commit か直さない理由')
     expect(rule).toContain('「実施したテスト」に1行書く')
     expect(rule).not.toContain('「マージ前の確かめ」に1行書く')

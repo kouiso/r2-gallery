@@ -671,6 +671,35 @@ describe("latest upstream regressions", () => {
     );
   });
 
+  it("counts a closed details summary as visible section content", () => {
+    const pr =
+      "## 概要\n<details>\n<summary>画面の違いを直した</summary>\n詳細\n</details>\n\n" +
+      "## 変更内容\n直した\n\n## 関連Issue\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not treat backticks inside pre as a Markdown fence", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n<pre>\n```\nexample\n</pre>\n" + "## 関連Issue\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("scopes a same-named related-issue child reference to its own section", () => {
+    const valid =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n" +
+      "## 関連Issue\n説明\n### 関連Issue（実装）\nRefs #247\n" +
+      "## 補足\n### 関連Issue（実装）\n関連メモ\n";
+    expect(caller.runFormatCheck(valid, "pr")).toEqual({ ok: true, problems: [] });
+
+    const outsideOnly =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n" +
+      "## 関連Issue\n説明\n### 関連Issue（実装）\n関連メモ\n" +
+      "## 補足\n### 関連Issue（実装）\nRefs #247\n";
+    expect(caller.runFormatCheck(outsideOnly, "pr").problems).toContain(
+      "「関連Issue」に #番号 か issue の URL がありません",
+    );
+  });
+
   it("keeps meaningful digits in required section names distinct", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "text-checks-headings-"));
     try {

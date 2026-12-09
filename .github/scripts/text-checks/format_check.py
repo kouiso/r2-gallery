@@ -186,6 +186,7 @@ def scan_list_fences(text):
     containers = []
     fence = None
     comment_owner = None
+    raw_html_tag = None
     in_indented_code = False
     can_lazy_continue = False
 
@@ -210,6 +211,25 @@ def scan_list_fences(text):
         parsed = parse_fence_line(line)
         stripped = line.lstrip(" \t")
         blank = not line.strip()
+
+        # script/pre/style/textarea の中身は HTML ブロックの生文字列で、Markdown の
+        # フェンスではない。閉じタグまでは字下げやフェンスの構造を変えない。
+        parent_candidate = current_container(indent)
+        relative_indent = indent - parent_candidate
+        raw_open = re.match(r"<(script|pre|style|textarea)(?=[\s/>])", stripped, re.I)
+        if raw_html_tag is not None:
+            line_containers[line_no] = parent_candidate
+            if re.search(r"</" + raw_html_tag + r"\s*>", stripped, re.I):
+                raw_html_tag = None
+            can_lazy_continue = False
+            continue
+        if raw_open and relative_indent <= 3:
+            line_containers[line_no] = parent_candidate
+            tag = raw_open.group(1).lower()
+            if not re.search(r"</" + tag + r"\s*>", stripped, re.I):
+                raw_html_tag = tag
+            can_lazy_continue = False
+            continue
 
         if fence is not None:
             open_marker, low, high = fence
@@ -504,6 +524,7 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
     in_comment_owner = None
     details_depth = 0
     details_stack = []
+    summary_depth = 0
     html_block_active = False
     html_block_container = 0
     pre_html_block = False
@@ -521,8 +542,11 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
     def line_number(pos):
         return bisect.bisect_right(line_starts, pos) - 1
 
+    def visible_html_content():
+        return details_depth == 0 or summary_depth > 0
+
     def emit_chunk(chunk):
-        if details_depth:
+        if not visible_html_content():
             out.append("".join(ch for ch in chunk if ch == "\n"))
         else:
             out.append(chunk)
@@ -545,7 +569,7 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
             i = end
             at_line_start = True
             continue
-        if at_line_start and not in_comment and code_ticks == 0:
+        if at_line_start and not in_comment and code_ticks == 0 and not html_block_active:
             line_end = text.find("\n", i)
             line_end = end_of_text if line_end == -1 else line_end
             line = text[i:line_end]
@@ -622,14 +646,14 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
                 run = 1
                 while i + run < end_of_text and text[i + run] == "`":
                     run += 1
-                if not details_depth:
+                if visible_html_content():
                     out.append(text[i:i + run])
                 line_blank = False
                 if run == code_ticks:
                     code_ticks = 0
                 i += run
             else:
-                if ch == "\n" or not details_depth:
+                if ch == "\n" or visible_html_content():
                     out.append(ch)
                 at_line_start = ch == "\n"
                 if ch == "\n":
@@ -726,15 +750,19 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
         tag_end = html_tag_end(text, i)
         if tag_end is not None and backslashes % 2 == 0 and not angle_link_destination(text, i):
             tag_text = text[i:tag_end]
-            if not details_depth and re.match(r"<br(?=[\s/>])", tag_text, re.I):
+            if re.match(r"</summary(?=[\s/>])", tag_text, re.I):
+                summary_depth = max(0, summary_depth - 1)
+            elif re.match(r"<summary(?=[\s/>])", tag_text, re.I) and not tag_text.rstrip().endswith("/>"):
+                summary_depth += 1
+            if visible_html_content() and re.match(r"<br(?=[\s/>])", tag_text, re.I):
                 out.append(" ")
             attrs = html_attributes(tag_text)
             href = re.match(r"<a(?=[\s/>])", tag_text, re.I) and attrs.get("href")
-            if href and not details_depth and anchor_has_visible_content(text, tag_end):
+            if href and visible_html_content() and anchor_has_visible_content(text, tag_end):
                 href_text = re.sub(r"[\r\n]+", " ", href)
                 out.append(" " + HREF_VALUE_MARK + href_text + HREF_VALUE_MARK + " ")
             image = re.match(r"<img(?=[\s/>])", tag_text, re.I) and (attrs.get("src") or attrs.get("srcset"))
-            if image and not details_depth:
+            if image and visible_html_content():
                 # 画像そのものは読者に見える本文なので、空欄判定へだけ存在を伝える。
                 # URL は関連Issueの参照へ混入させない。
                 out.append(IMAGE_VALUE_MARK)
@@ -756,14 +784,14 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
                 run += 1
             closing = re.search(r"(?<!`)" + "`" * run + r"(?!`)", text[i + run:])
             code_ticks = run if closing and not indented_code_start else 0
-            if not details_depth:
+            if visible_html_content():
                 out.append(text[i:i + run])
             line_blank = False
             i += run
             at_line_start = False
             continue
 
-        if ch == "\n" or not details_depth:
+        if ch == "\n" or visible_html_content():
             out.append(ch)
         at_line_start = ch == "\n"
         if ch == "\n":
@@ -1274,37 +1302,38 @@ def check(text, kind, config=None):
             problems.append(f"見出し「{label}」がありません")
         elif kind == "pr" and label == "関連Issue":
             strict = bool(((cfg or {}).get("pr") or {}).get("require_issue_link_keyword"))
-            reference_titles = list(candidate_titles)
+            reference_title_set = set(candidate_titles)
+            reference_entries = []
+            for title in candidate_titles:
+                for direct_body, line_numbers in zip(direct_found.get(title, []), direct_line_numbers.get(title, [])):
+                    reference_entries.append((direct_body, line_numbers))
             candidate_line_sets = {
                 title: {line_no for line_no in aggregate_line_numbers.get(title, []) if line_no is not None}
                 for title in candidate_titles
             }
             for title in matching_titles:
-                if title in reference_titles:
+                if title in reference_title_set:
                     continue
-                direct_lines = set()
                 for direct_body, line_numbers in zip(direct_found.get(title, []), direct_line_numbers.get(title, [])):
+                    direct_lines = set()
                     # 行番号はコメント除去後の行へ付いている。末尾の空行は親の集約本文から落ちるため、
                     # 所属の比較では空ではない行だけを使う。
                     for line, line_no in zip(direct_body.split("\n"), line_numbers):
                         if line_no is not None and line.strip():
                             direct_lines.add(line_no)
-                # 別名の親欄の下へ、同じ欄を表す小見出しで参照を書く形がある。
-                # 無関係な小見出しの参照は入れないが、同じ欄名に合う子だけは親の一部として読む。
-                if direct_lines and any(direct_lines <= lines for lines in candidate_line_sets.values()):
-                    reference_titles.append(title)
+                    # 同名の小見出しが別欄にもある時は、欄ごとに所属を見る。別欄の行を
+                    # まとめてしまうと、親欄の中にある正しい参照まで外れ扱いになる。
+                    if direct_lines and any(direct_lines <= lines for lines in candidate_line_sets.values()):
+                        reference_entries.append((direct_body, line_numbers))
             ref_bodies = []
-            for title in reference_titles:
-                direct_bodies = direct_found.get(title, [])
-                line_number_groups = direct_line_numbers.get(title, [])
-                for direct_body, line_numbers in zip(direct_bodies, line_number_groups):
-                    ref_bodies.append(
-                        "\n".join(
-                            line
-                            for line, line_no in zip(markdown_lines(direct_body), line_numbers)
-                            if line_no not in code_lines
-                        )
+            for direct_body, line_numbers in reference_entries:
+                ref_bodies.append(
+                    "\n".join(
+                        line
+                        for line, line_no in zip(markdown_lines(direct_body), line_numbers)
+                        if line_no not in code_lines
                     )
+                )
             has_ref = any(
                 has_linking_issue_ref(ref_body) if strict else has_issue_ref(ref_body)
                 for ref_body in ref_bodies

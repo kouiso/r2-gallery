@@ -37,13 +37,13 @@ dependencies:
   shared_preferences: ^2.3.0
   flutter_secure_storage: ^11.2.0
   video_player: ^2.9.2
-  audio_session: 0.2.2
+  audio_session: 0.2.4
   video_player_platform_interface: 6.9.0
   file_picker: ^13.1.0
-  image: ^4.3.0
-  crypto: ^3.0.5
+  image: ^4.13.1
+  crypto: ^3.0.8
   app_links: ^6.3.2
-  cached_network_image: ^4.0.3
+  cached_network_image: ^4.1.1
   get_thumbnail_video: 0.7.3
   flutter_cache_manager: ^3.4.5
   webview_flutter: 4.14.1

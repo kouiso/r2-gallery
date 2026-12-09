@@ -43,7 +43,7 @@ dependencies:
   image: ^4.13.1
   crypto: ^3.0.8
   app_links: ^6.3.2
-  cached_network_image: ^4.1.1
+  cached_network_image: ^4.0.3
   get_thumbnail_video: 0.7.3
   flutter_cache_manager: ^3.4.5
   webview_flutter: 4.14.1

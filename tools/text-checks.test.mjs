@@ -708,6 +708,36 @@ describe("latest upstream regressions", () => {
     );
   });
 
+  it("treats pre inside open details as an example", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n\n## 関連Issue\n" +
+      "<details open>\n<summary>例</summary>\n<pre>\nRefs #247\n</pre>\n</details>\n";
+    expect(caller.runFormatCheck(pr, "pr").problems).toContain(
+      "「関連Issue」に #番号 か issue の URL がありません",
+    );
+  });
+
+  it("does not let a heading inside pre hide the real reference", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n\n## 関連Issue\n" +
+      "<details open>\n<summary>例</summary>\n<pre>\nabc\n\n## 関連Issue\nRefs #999\n</pre>\n</details>\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not let a commented pre swallow the following fence", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n" +
+      "<div>\n説明 <!-- HTMLで転記する際のタグ：\n<pre>\n-->\n</div>\n\n```md\n## 関連Issue\nRefs #999\n```\n";
+    expect(caller.runFormatCheck(pr, "pr").problems).toContain("見出し「関連Issue」がありません");
+  });
+
+  it("keeps a list fence example after blank pre separate from the real reference", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n\n## 関連Issue\n" +
+      "- 例\n  <pre>\n  abc\n\n  ```html\n  a ``` b\n  <details>\n  ```\n  </pre>\n\n  Refs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
   it("scopes a same-named related-issue child reference to its own section", () => {
     const valid =
       "## 概要\n書いた\n\n## 変更内容\n直した\n" +

@@ -188,6 +188,9 @@ def scan_list_fences(text):
     comment_owner = None
     raw_html_tag = None
     raw_html_container = 0
+    raw_html_saw_blank = False
+    html_block_container = None
+    html_block_comment = False
     in_indented_code = False
     can_lazy_continue = False
 
@@ -216,15 +219,50 @@ def scan_list_fences(text):
         # script/pre/style/textarea の中身は HTML ブロックの生文字列で、Markdown の
         # フェンスではない。開始行だけは後段で構造を確かめ、閉じタグまでは構造を変えない。
         if raw_html_tag is not None:
-            if not blank and indent < raw_html_container:
-                # リストの項目を出た所では HTML ブロックを続けない。
+            opening_after_blank = (
+                raw_html_saw_blank
+                and not blank
+                and raw_html_container > 0
+                and valid_fence_opening(parsed)
+                and indent <= raw_html_container + 3
+            )
+            if opening_after_blank or (not blank and indent < raw_html_container):
+                # リストの項目を出た所では HTML ブロックを続けない。リストの中でも
+                # 空行の後のフェンスは、pre の例としてではなく Markdown のコード例として始まる。
                 raw_html_tag = None
                 raw_html_container = 0
+                raw_html_saw_blank = False
             else:
                 line_containers[line_no] = current_container()
+                if blank:
+                    raw_html_saw_blank = True
                 if re.search(r"</" + raw_html_tag + r"\s*>", stripped, re.I):
                     raw_html_tag = None
                     raw_html_container = 0
+                    raw_html_saw_blank = False
+                can_lazy_continue = False
+                continue
+
+        if html_block_container is not None:
+            if html_block_comment:
+                line_containers[line_no] = current_container()
+                if "-->" in stripped:
+                    html_block_comment = False
+                can_lazy_continue = False
+                continue
+            if blank:
+                line_containers[line_no] = current_container()
+                html_block_container = None
+                can_lazy_continue = False
+                continue
+            if indent < html_block_container:
+                html_block_container = None
+                html_block_comment = False
+            else:
+                line_containers[line_no] = current_container()
+                comment_start = stripped.find("<!--")
+                if comment_start != -1 and stripped.find("-->", comment_start + 4) == -1:
+                    html_block_comment = True
                 can_lazy_continue = False
                 continue
 
@@ -269,11 +307,12 @@ def scan_list_fences(text):
         heading = HEADING.match(line)
         opening = valid_fence_opening(parsed)
         raw_open = re.match(r"<(script|pre|style|textarea)(?=[\s/>])", stripped, re.I)
+        html_open = HTML_BLOCK_START.match(stripped)
         block_comment = relative_indent <= 3 and stripped.startswith("<!--")
         blockquote = relative_indent <= 3 and stripped.startswith(">")
         structural = bool(
             relative_indent <= 3
-            and (item or opening or heading or raw_open or blockquote or THEMATIC_BREAK.match(line) or block_comment)
+            and (item or opening or heading or raw_open or html_open or blockquote or THEMATIC_BREAK.match(line) or block_comment)
         )
 
         if in_indented_code:
@@ -309,6 +348,11 @@ def scan_list_fences(text):
             if not re.search(r"</" + tag + r"\s*>", stripped, re.I):
                 raw_html_tag = tag
                 raw_html_container = parent
+            can_lazy_continue = False
+            continue
+
+        if html_open and relative_indent <= 3:
+            html_block_container = parent
             can_lazy_continue = False
             continue
 
@@ -569,6 +613,14 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
         )
 
     while i < end_of_text:
+        if at_line_start and not in_comment and code_ticks == 0 and html_block_active and i in code_line_starts:
+            # 字下げや空行で HTML ブロックを出た後のフェンスは、生 HTML ではなく Markdown のコード。
+            html_block_active = False
+            if pre_html_block and pre_start is not None:
+                pre_segments.append((pre_start, i))
+            pre_html_block = False
+            pre_close_line = False
+            pre_start = None
         if at_line_start and not in_comment and code_ticks == 0 and not html_block_active and i in code_line_starts:
             line_end = text.find("\n", i)
             end = end_of_text if line_end == -1 else line_end + 1
@@ -724,6 +776,19 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
                 pre_start = i
             pre_close_line = False
             code_ticks = 0
+        elif html_block_active and not pre_html_block and at_line_start:
+            line_start = text.rfind("\n", 0, i) + 1
+            leading = text[line_start:i]
+            container = line_container_starts.get(line_start, 0)
+            if (
+                not leading.strip()
+                and visual_width(leading) - container <= 3
+                and re.match(r"<pre(?=[\s/>])", text[i:], re.I)
+            ):
+                # details などの HTML ブロックの内側でも、pre の中身は本文ではなく例として扱う。
+                pre_html_block = True
+                pre_start = i
+                pre_close_line = False
         if pre_html_block and PRE_CLOSE_TAG.match(text, i):
             # pre は空行では終わらず、閉じタグを含む行の終わりで HTML ブロックが終わる。
             pre_close_line = True

@@ -187,6 +187,7 @@ def scan_list_fences(text):
     fence = None
     comment_owner = None
     raw_html_tag = None
+    raw_html_container = 0
     in_indented_code = False
     can_lazy_continue = False
 
@@ -213,23 +214,19 @@ def scan_list_fences(text):
         blank = not line.strip()
 
         # script/pre/style/textarea の中身は HTML ブロックの生文字列で、Markdown の
-        # フェンスではない。閉じタグまでは字下げやフェンスの構造を変えない。
-        parent_candidate = current_container(indent)
-        relative_indent = indent - parent_candidate
-        raw_open = re.match(r"<(script|pre|style|textarea)(?=[\s/>])", stripped, re.I)
+        # フェンスではない。開始行だけは後段で構造を確かめ、閉じタグまでは構造を変えない。
         if raw_html_tag is not None:
-            line_containers[line_no] = parent_candidate
-            if re.search(r"</" + raw_html_tag + r"\s*>", stripped, re.I):
+            if not blank and indent < raw_html_container:
+                # リストの項目を出た所では HTML ブロックを続けない。
                 raw_html_tag = None
-            can_lazy_continue = False
-            continue
-        if raw_open and relative_indent <= 3:
-            line_containers[line_no] = parent_candidate
-            tag = raw_open.group(1).lower()
-            if not re.search(r"</" + tag + r"\s*>", stripped, re.I):
-                raw_html_tag = tag
-            can_lazy_continue = False
-            continue
+                raw_html_container = 0
+            else:
+                line_containers[line_no] = current_container()
+                if re.search(r"</" + raw_html_tag + r"\s*>", stripped, re.I):
+                    raw_html_tag = None
+                    raw_html_container = 0
+                can_lazy_continue = False
+                continue
 
         if fence is not None:
             open_marker, low, high = fence
@@ -271,11 +268,12 @@ def scan_list_fences(text):
         item = LIST_ITEM.match(line)
         heading = HEADING.match(line)
         opening = valid_fence_opening(parsed)
+        raw_open = re.match(r"<(script|pre|style|textarea)(?=[\s/>])", stripped, re.I)
         block_comment = relative_indent <= 3 and stripped.startswith("<!--")
         blockquote = relative_indent <= 3 and stripped.startswith(">")
         structural = bool(
             relative_indent <= 3
-            and (item or opening or heading or blockquote or THEMATIC_BREAK.match(line) or block_comment)
+            and (item or opening or heading or raw_open or blockquote or THEMATIC_BREAK.match(line) or block_comment)
         )
 
         if in_indented_code:
@@ -305,6 +303,14 @@ def scan_list_fences(text):
         relative_indent = indent - parent
         line_containers[line_no] = parent
         line_section_containers[line_no] = current_section_container(indent)
+
+        if raw_open and relative_indent <= 3:
+            tag = raw_open.group(1).lower()
+            if not re.search(r"</" + tag + r"\s*>", stripped, re.I):
+                raw_html_tag = tag
+                raw_html_container = parent
+            can_lazy_continue = False
+            continue
 
         if block_comment:
             if stripped.find("-->", 4) == -1:
@@ -524,7 +530,8 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
     in_comment_owner = None
     details_depth = 0
     details_stack = []
-    summary_depth = 0
+    visible_summary_depth = 0
+    summary_visibility_stack = []
     html_block_active = False
     html_block_container = 0
     pre_html_block = False
@@ -543,7 +550,7 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
         return bisect.bisect_right(line_starts, pos) - 1
 
     def visible_html_content():
-        return details_depth == 0 or summary_depth > 0
+        return details_depth == 0 or visible_summary_depth > 0
 
     def emit_chunk(chunk):
         if not visible_html_content():
@@ -751,9 +758,20 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
         if tag_end is not None and backslashes % 2 == 0 and not angle_link_destination(text, i):
             tag_text = text[i:tag_end]
             if re.match(r"</summary(?=[\s/>])", tag_text, re.I):
-                summary_depth = max(0, summary_depth - 1)
+                if summary_visibility_stack:
+                    if summary_visibility_stack.pop():
+                        visible_summary_depth = max(0, visible_summary_depth - 1)
             elif re.match(r"<summary(?=[\s/>])", tag_text, re.I) and not tag_text.rstrip().endswith("/>"):
-                summary_depth += 1
+                # summary だけは閉じた自分の details からは見える。ただし外側の details が
+                # 閉じている時は、その中の入れ子 details の summary まで見えない。
+                if details_stack:
+                    hidden_outside = details_depth - (1 if details_stack[-1] else 0)
+                else:
+                    hidden_outside = details_depth
+                summary_visible = hidden_outside == 0
+                summary_visibility_stack.append(summary_visible)
+                if summary_visible:
+                    visible_summary_depth += 1
             if visible_html_content() and re.match(r"<br(?=[\s/>])", tag_text, re.I):
                 out.append(" ")
             attrs = html_attributes(tag_text)

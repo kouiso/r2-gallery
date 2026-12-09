@@ -684,6 +684,30 @@ describe("latest upstream regressions", () => {
     expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
   });
 
+  it("does not treat pre inside a fenced example as an HTML block", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n```html\n<pre>\n```\n" + "## 関連Issue\nRefs #247\n";
+    expect(caller.runFormatCheck(pr, "pr")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("does not count a nested closed details summary as a visible reference", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n\n## 関連Issue\n" +
+      "<details>\n<summary>外</summary>\n<details>\n<summary>Refs #247</summary>\n内側\n</details>\n</details>\n";
+    expect(caller.runFormatCheck(pr, "pr").problems).toContain(
+      "「関連Issue」に #番号 か issue の URL がありません",
+    );
+  });
+
+  it("does not keep indented code after pre inside the preceding list", () => {
+    const pr =
+      "## 概要\n書いた\n\n## 変更内容\n直した\n\n## 関連Issue\n" +
+      "- item\n\n<pre>\ncode\n</pre>\n    Refs #247\n";
+    expect(caller.runFormatCheck(pr, "pr").problems).toContain(
+      "「関連Issue」に #番号 か issue の URL がありません",
+    );
+  });
+
   it("scopes a same-named related-issue child reference to its own section", () => {
     const valid =
       "## 概要\n書いた\n\n## 変更内容\n直した\n" +

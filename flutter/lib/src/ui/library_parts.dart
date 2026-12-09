@@ -40,13 +40,7 @@ class LibraryTitleMenu extends StatelessWidget {
     final libs = app.libraries;
     if (libs.isEmpty) return const Text('R2 Gallery');
 
-    Library current = libs.first;
-    for (final l in libs) {
-      if (l.id == app.activeLib) {
-        current = l;
-        break;
-      }
-    }
+    final current = libs.firstWhere((l) => l.id == app.activeLib);
     if (libs.length == 1) {
       return LibraryLabel(
         key: const ValueKey('libraryTitle'),

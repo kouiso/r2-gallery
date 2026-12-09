@@ -205,7 +205,7 @@ export async function handleSimilarTrash(
 
   // 4. ゴミ箱へ移す
   await forEachLimit(open(), MOVE_PARALLEL, async (it) => {
-    let copied = true;
+    let copied: boolean;
     try {
       await moveObject(env, bucket, it.key, bucket, it.trashKey);
       it.phase = "moved";
@@ -260,7 +260,7 @@ export async function handleSimilarTrash(
 
   let real = new Map<TrashItem, TrashAlbumMembership[]>();
   const gone = new Set<string>();
-  let albumsOk = false;
+  let albumsOk: boolean;
   try {
     // 5. 移した後で残す側を確かめ直す。同じ時に別の操作が残す側を消していたら戻す
     //    （互いを残す側にして同時に消しても、少なくとも片方が残る）

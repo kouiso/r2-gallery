@@ -301,6 +301,9 @@ node tools/similar-signatures.mjs --score labels.json   # report.html で付け�
 node tools/similar-signatures.mjs --purge --lib <id>    # 報告を消す
 # 署名を作ってサーバーへ送る（アプリより速い）
 R2G_ENDPOINT=... R2G_TOKEN=... node tools/similar-signatures.mjs write --lib <id> [--check-expected <file>]
+# 何千件もある最初の埋め込みを複数の PC・工程へ分ける時は、重ならないシャードを渡す
+R2G_ENDPOINT=... R2G_TOKEN=... node tools/similar-signatures.mjs write --lib <id> --shards 0-15
+R2G_ENDPOINT=... R2G_TOKEN=... node tools/similar-signatures.mjs write --lib <id> --shards 16-31
 ```
 
   `R2G_ENDPOINT` と `R2G_TOKEN` は表示も保存もしない。report.html には実際の写真の縮小が入るので、commit・

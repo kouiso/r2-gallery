@@ -106,7 +106,7 @@ export async function handleMedia(
       const copy = await jpegCopy(env, orig, THUMB_EDGE);
       if (copy) {
         try {
-          await env.META.put(thumbKey, copy, {
+          const stored = await env.META.put(thumbKey, copy, {
             httpMetadata: { contentType: "image/jpeg" },
           });
           // 原本が作り直されていた時は残した写しが古い原本の物になるので消す
@@ -114,7 +114,7 @@ export async function handleMedia(
           if (!cur || cur.etag !== orig.etag) {
             await dropThumbBestEffort(env, lib, key);
           } else {
-            await journalBestEffort(env, lib, { thumb: [key] });
+            await journalBestEffort(env, lib, { thumb: [key], thumbEtags: { [key]: stored.etag } });
           }
         } catch (e) {
           console.error("thumb_store_failed", lib, key, e);

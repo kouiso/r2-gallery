@@ -301,6 +301,7 @@ export async function handleSimilarTodo(
       etag: row[3],
       size: row[1],
       ext: lowerExt(row[0]),
+      thumbEtag: catalog.thumbEtag(row[0]) ?? undefined,
     })),
   );
   const last = page[page.length - 1];

@@ -341,7 +341,8 @@ function applyEntry(state: CatalogState, e: JournalEntry, journalAt: number): vo
   for (const r of e.put ?? []) state.rows.set(r[0], r);
   for (const k of e.unthumb ?? []) {
     state.thumbs.delete(k);
-    if (journalAt >= state.startedAt) state.thumbEtags.delete(k);
+    // 消す追記は二度当たっても結果が同じなので、作り始めより前でも版まで消す
+    state.thumbEtags.delete(k);
   }
   for (const k of e.thumb ?? []) {
     state.thumbs.add(k);

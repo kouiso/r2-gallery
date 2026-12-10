@@ -433,6 +433,24 @@ describe("署名が無い物の一覧と署名の受け取り", () => {
     expect(page.items.find((i) => i.key === key)?.thumbEtag).toBe(thumb!.etag);
   });
 
+  it("作り始めより前に見える unthumb の追記でも、サムネの版を残さない", async () => {
+    const lib2 = "stu";
+    const e2 = libEnv(lib2);
+    const key = keysInShard(`${lib2}/unthumb/`, 1)[0]!;
+    await put(key, pngBytes(10, 10, 9));
+    await env.META.put(`.system/thumbs/${lib2}/${key}.webp`, new Uint8Array([7, 8, 9]));
+    // 削除の追記が時計のずれで古く見える時でも、列挙に残った版を信用すると
+    // 実際には無いサムネのはずの絵を、古いキャッシュで採寸してしまう
+    await env.META.put(
+      `.system/catalog/${lib2}/j/${String(Date.now() - 10).padStart(15, "0")}-unthumb.json`,
+      JSON.stringify({ unthumb: [key] }),
+    );
+    const page = await todo(e2, lib2, `shard=${shardOf(key)}`);
+    const item = page.items.find((i) => i.key === key);
+    expect(item?.thumbStored).toBe(false);
+    expect(item?.thumbEtag).toBeUndefined();
+  });
+
   it("後から置いたサムネの版も索引の追記から todo が返す", async () => {
     const lib2 = "stj";
     const e2 = libEnv(lib2);

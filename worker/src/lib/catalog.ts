@@ -22,14 +22,16 @@ export type CatalogRow = [key: string, size: number, uploaded: number, etag: str
 interface SnapshotFile {
   version: 1;
   startedAt: number;
-  /** 5 番目はサムネが META に保存済みか */
-  items: [string, number, number, string, 0 | 1][];
+  /** 5 番目はサムネが META に保存済みか。6 番目は分かる時だけサムネの etag */
+  items: [string, number, number, string, 0 | 1, string?][];
 }
 
 export interface JournalEntry {
   put?: CatalogRow[];
   del?: string[];
   thumb?: string[];
+  /** サムネを置いた時に分かっている版。無い追記では端末側が従来どおり HEAD で確かめる */
+  thumbEtags?: Record<string, string>;
   unthumb?: string[];
 }
 
@@ -54,8 +56,10 @@ interface CatalogState {
   startedAt: number;
   base: Map<string, CatalogRow>;
   baseThumbs: Set<string>;
+  baseThumbEtags: Map<string, string>;
   rows: Map<string, CatalogRow>;
   thumbs: Set<string>;
+  thumbEtags: Map<string, string>;
   applied: string[];
   views: Map<string, FolderView>;
   sizes: Map<number, CatalogRow[]> | null;
@@ -72,6 +76,8 @@ export interface Catalog {
   readonly complete: boolean;
   rows: ReadonlyMap<string, CatalogRow>;
   hasThumb(key: string): boolean;
+  /** 索引が版まで分かっているサムネだけ返す。分からなければ null */
+  thumbEtag(key: string): string | null;
   view(prefix: string, recursive: boolean, sort: FolderSort, type?: FolderType): FolderView;
   /** 一覧に出る物（メディアの拡張子を持つ物）をサイズごとに束ねたもの */
   bySize(): ReadonlyMap<number, CatalogRow[]>;
@@ -224,14 +230,14 @@ async function enumerate(bucket: R2Bucket): Promise<CatalogRow[]> {
   return rows;
 }
 
-async function enumerateThumbs(env: Env, lib: string): Promise<Set<string>> {
+async function enumerateThumbs(env: Env, lib: string): Promise<Map<string, string>> {
   const prefix = thumbPrefix(lib);
-  const out = new Set<string>();
+  const out = new Map<string, string>();
   let cursor: string | undefined;
   do {
     const page = await env.META.list({ prefix, cursor, limit: 1000 });
     for (const o of page.objects) {
-      if (o.key.endsWith(".webp")) out.add(o.key.slice(prefix.length, -".webp".length));
+      if (o.key.endsWith(".webp")) out.set(o.key.slice(prefix.length, -".webp".length), o.etag);
     }
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
@@ -259,7 +265,18 @@ async function rebuildOnce(env: Env, lib: string, bucket: R2Bucket): Promise<voi
   const file: SnapshotFile = {
     version: 1,
     startedAt,
-    items: rows.map((r) => [r[0], r[1], r[2], r[3], thumbs.has(r[0]) ? 1 : 0]),
+    items: rows.map((r) => {
+      const thumbEtag = thumbs.get(r[0]);
+      const row: [string, number, number, string, 0 | 1, string?] = [
+        r[0],
+        r[1],
+        r[2],
+        r[3],
+        thumbEtag ? 1 : 0,
+      ];
+      if (thumbEtag) row.push(thumbEtag);
+      return row;
+    }),
   };
   // 遅く終わった古い作り直しが、新しい索引を上書きしないようにする。時計が狂って
   // 「未来に作った」ことになっている索引には負けない（負けると二度と作り直せなくなる）
@@ -319,11 +336,24 @@ export async function rebuildAllCatalogs(env: Env): Promise<void> {
 
 /* ---------------- 読み込み ---------------- */
 
-function applyEntry(state: CatalogState, e: JournalEntry): void {
+function applyEntry(state: CatalogState, e: JournalEntry, journalAt: number): void {
   for (const k of e.del ?? []) state.rows.delete(k);
   for (const r of e.put ?? []) state.rows.set(r[0], r);
-  for (const k of e.unthumb ?? []) state.thumbs.delete(k);
-  for (const k of e.thumb ?? []) state.thumbs.add(k);
+  for (const k of e.unthumb ?? []) {
+    state.thumbs.delete(k);
+    // 消す追記は二度当たっても結果が同じなので、作り始めより前でも版まで消す
+    state.thumbEtags.delete(k);
+  }
+  for (const k of e.thumb ?? []) {
+    state.thumbs.add(k);
+    // 作り始めより前の追記は時計のずれで二度当たることがある。列挙が拾った今の版を、
+    // 版を持たない古い追記で消したり古い版へ戻したりしない
+    if (journalAt < state.startedAt) continue;
+    const etag = e.thumbEtags?.[k];
+    // 版が分からない追記で前の版を残すと、置き換わったサムネを同じ版と誤認する
+    if (etag) state.thumbEtags.set(k, etag);
+    else state.thumbEtags.delete(k);
+  }
 }
 
 async function fetchSnapshot(
@@ -341,17 +371,23 @@ async function fetchSnapshot(
   const file = await (got as R2ObjectBody).json<SnapshotFile>();
   const base = new Map<string, CatalogRow>();
   const baseThumbs = new Set<string>();
-  for (const [key, size, uploaded, etag, thumb] of file.items ?? []) {
+  const baseThumbEtags = new Map<string, string>();
+  for (const [key, size, uploaded, etag, thumb, thumbEtag] of file.items ?? []) {
     base.set(key, [key, size, uploaded, etag]);
-    if (thumb) baseThumbs.add(key);
+    if (thumb) {
+      baseThumbs.add(key);
+      if (thumbEtag) baseThumbEtags.set(key, thumbEtag);
+    }
   }
   return {
     etag: got.etag,
     startedAt: Number(file.startedAt) || 0,
     base,
     baseThumbs,
+    baseThumbEtags,
     rows: new Map(base),
     thumbs: new Set(baseThumbs),
+    thumbEtags: new Map(baseThumbEtags),
     applied: [],
     views: new Map(),
     sizes: null,
@@ -434,9 +470,10 @@ async function compose(
       // 途中に割り込む追記・消えた追記がある。索引から当て直す
       state.rows = new Map(state.base);
       state.thumbs = new Set(state.baseThumbs);
+      state.thumbEtags = new Map(state.baseThumbEtags);
     }
     if (todo.length || !isPrefix) {
-      for (const k of todo) applyEntry(state, journalBodies.get(k) ?? {});
+      for (const k of todo) applyEntry(state, journalBodies.get(k) ?? {}, journalTime(k, prefix));
       state.applied = relevant;
       state.views.clear();
       state.sizes = null;
@@ -519,6 +556,7 @@ function toCatalog(state: CatalogState, complete = true): Catalog {
     stamp: `${state.etag}|${state.applied.length}|${state.applied[state.applied.length - 1] ?? ""}`,
     rows: state.rows,
     hasThumb: (key) => state.thumbs.has(key),
+    thumbEtag: (key) => state.thumbEtags.get(key) ?? null,
     view(prefix, recursive, sort, type) {
       const id = `${recursive ? 1 : 0}\n${sort}\n${type ?? "all"}\n${prefix}`;
       const hit = state.views.get(id);

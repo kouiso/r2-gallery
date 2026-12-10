@@ -277,6 +277,7 @@ interface TodoPage {
     url: string;
     thumbUrl: string;
     thumbStored: boolean;
+    thumbEtag?: string;
   }[];
   next: string | null;
   pendingInShard: number;
@@ -396,6 +397,79 @@ describe("署名が無い物の一覧と署名の受け取り", () => {
     );
     expect(second.items.map((i) => i.key)).toEqual([...keys].sort().slice(2, 4));
     expect(second.pendingInShard).toBe(4);
+  });
+
+  it("索引の列挙で見えたサムネの版を todo が返す", async () => {
+    const lib2 = "ste";
+    const e2 = libEnv(lib2);
+    const key = keysInShard(`${lib2}/snap/`, 1)[0]!;
+    await put(key, pngBytes(10, 10, 6));
+    const thumb = await env.META.put(
+      `.system/thumbs/${lib2}/${key}.webp`,
+      new Uint8Array([1, 2, 3]),
+    );
+    const page = await todo(e2, lib2, `shard=${shardOf(key)}`);
+    const item = page.items.find((i) => i.key === key);
+    expect(item?.thumbStored).toBe(true);
+    expect(item?.thumbEtag).toBe(thumb!.etag);
+  });
+
+  it("索引の作り始めより前の追記で、列挙したサムネの版を古い状態へ戻さない", async () => {
+    const lib2 = "sto";
+    const e2 = libEnv(lib2);
+    const key = keysInShard(`${lib2}/overlap/`, 1)[0]!;
+    await put(key, pngBytes(10, 10, 8));
+    // 索引を作る直前に書かれた追記は、作り始めの時刻のずれで新しい索引へもう一度当たる。
+    // 版を持たない古い追記に、列挙で取れた今の版を消させない
+    await env.META.put(
+      `.system/catalog/${lib2}/j/${String(Date.now() - 10).padStart(15, "0")}-overlap.json`,
+      JSON.stringify({ thumb: [key] }),
+    );
+    const thumb = await env.META.put(
+      `.system/thumbs/${lib2}/${key}.webp`,
+      new Uint8Array([4, 5, 6]),
+    );
+    const page = await todo(e2, lib2, `shard=${shardOf(key)}`);
+    expect(page.items.find((i) => i.key === key)?.thumbEtag).toBe(thumb!.etag);
+  });
+
+  it("作り始めより前に見える unthumb の追記でも、サムネの版を残さない", async () => {
+    const lib2 = "stu";
+    const e2 = libEnv(lib2);
+    const key = keysInShard(`${lib2}/unthumb/`, 1)[0]!;
+    await put(key, pngBytes(10, 10, 9));
+    await env.META.put(`.system/thumbs/${lib2}/${key}.webp`, new Uint8Array([7, 8, 9]));
+    // 削除の追記が時計のずれで古く見える時でも、列挙に残った版を信用すると
+    // 実際には無いサムネのはずの絵を、古いキャッシュで採寸してしまう
+    await env.META.put(
+      `.system/catalog/${lib2}/j/${String(Date.now() - 10).padStart(15, "0")}-unthumb.json`,
+      JSON.stringify({ unthumb: [key] }),
+    );
+    const page = await todo(e2, lib2, `shard=${shardOf(key)}`);
+    const item = page.items.find((i) => i.key === key);
+    expect(item?.thumbStored).toBe(false);
+    expect(item?.thumbEtag).toBeUndefined();
+  });
+
+  it("後から置いたサムネの版も索引の追記から todo が返す", async () => {
+    const lib2 = "stj";
+    const e2 = libEnv(lib2);
+    const key = keysInShard(`${lib2}/journal/`, 1)[0]!;
+    await put(key, pngBytes(10, 10, 7));
+    await todo(e2, lib2, `shard=${shardOf(key)}`);
+    const webp = Uint8Array.from([
+      ...[0x52, 0x49, 0x46, 0x46, 4, 0, 0, 0, 0x57, 0x45, 0x42, 0x50],
+      ...new Array<number>(8).fill(0),
+    ]);
+    const res = await call(e2, `/v1/${lib2}/thumb?key=${encodeURIComponent(key)}`, {
+      method: "PUT",
+      headers: { "content-type": "image/webp", "content-length": String(webp.length) },
+      body: webp,
+    });
+    expect(res.status).toBe(201);
+    const head = await env.META.head(`.system/thumbs/${lib2}/${key}.webp`);
+    const page = await todo(e2, lib2, `shard=${shardOf(key)}`);
+    expect(page.items.find((i) => i.key === key)?.thumbEtag).toBe(head?.etag);
   });
 
   it("置き場の番号が無い・範囲外なら 400", async () => {

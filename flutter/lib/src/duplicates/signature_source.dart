@@ -144,7 +144,7 @@ class ApiSignatureSource implements SignatureSource {
     Uint8List? bytes;
     if (!isWeb) {
       try {
-        bytes = await _cachedIfCurrent(url);
+        bytes = await _cachedIfCurrent(url, t.thumbEtag);
       } on Object catch (e) {
         // 置き場が壊れていても通信で取れば済む
         debugPrint('signature cache read failed: ${t.key}: $e');
@@ -167,19 +167,22 @@ class ApiSignatureSource implements SignatureSource {
   /// 置き場のサムネを、今 Worker が出すサムネと同じ版の時だけ返す。
   /// 置き場はパス（ライブラリと key）だけで引くので、key を使い回すと（ゴミ箱へ送った後に同じ名前で
   /// 上げ直す・名前を変えて重ねる）、前に同じ key に居た別の絵のサムネが残っている。それで作った署名を
-  /// 新しい etag で送ると、Worker は別の絵を「ほぼ同じ」と判定し、まとめてゴミ箱へ送ってしまう
-  Future<Uint8List?> _cachedIfCurrent(String url) async {
+  /// 新しい etag で送ると、Worker は別の絵を「ほぼ同じ」と判定し、まとめてゴミ箱へ送ってしまう。
+  /// [knownVersion] は todo が索引から返した版。古い Worker から返らない時だけ HEAD で確かめる
+  Future<Uint8List?> _cachedIfCurrent(String url, String? knownVersion) async {
     final cached = await _readCache(thumbCacheKey(url));
     if (cached == null || cached.bytes.isEmpty || cached.etag == null) {
       return null;
     }
-    String? current;
-    try {
-      current = await _thumbVersion(url);
-    } on Object catch (e) {
-      // 版を確かめられない時は置き場を使わず取り直す
-      debugPrint('signature thumb version check failed: $url: $e');
-      return null;
+    String? current = knownVersion;
+    if (current == null || current.isEmpty) {
+      try {
+        current = await _thumbVersion(url);
+      } on Object catch (e) {
+        // 版を確かめられない時は置き場を使わず取り直す
+        debugPrint('signature thumb version check failed: $url: $e');
+        return null;
+      }
     }
     return sameThumbVersion(cached.etag, current) ? cached.bytes : null;
   }

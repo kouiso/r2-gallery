@@ -248,7 +248,7 @@ export async function handleThumb(req: Request, env: Env, lib: string, url: URL)
   const obj = await env.META.put(thumbPath(lib, key), bytes, {
     httpMetadata: { contentType: actual },
   });
-  await journalBestEffort(env, lib, { thumb: [key] });
+  await journalBestEffort(env, lib, { thumb: [key], thumbEtags: { [key]: obj.etag } });
   return json({ key: obj.key, size: obj.size, contentType: actual }, 201);
 }
 

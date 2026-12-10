@@ -347,11 +347,15 @@ class SimilarTodoItem {
   final String etag;
   final int size;
   final String ext;
+
+  /// Worker が索引で知っているサムネの版。分かる時は端末が 1 件ずつ HEAD で確かめずに済む
+  final String? thumbEtag;
   const SimilarTodoItem({
     required this.item,
     required this.etag,
     required this.size,
     required this.ext,
+    this.thumbEtag,
   });
 
   /// todo は画像しか返さず type や lib を省くことがあるので、既定をここで補う
@@ -361,6 +365,7 @@ class SimilarTodoItem {
         etag: (j['etag'] as String?) ?? '',
         size: _n(j, 'size'),
         ext: (j['ext'] as String?) ?? '',
+        thumbEtag: j['thumbEtag'] as String?,
       );
 
   String get key => item.key;

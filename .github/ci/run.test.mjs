@@ -35,6 +35,12 @@ if(process.env.FAIL_AT && (name+' '+args.join(' ')).includes(process.env.FAIL_AT
   };
 }
 
+
+test('pull_request ci reruns when a draft becomes ready', () => {
+  const workflow = readFileSync(path.join(repository, '.github/workflows/ci.yml'), 'utf8');
+  assert.match(workflow, /pull_request:\n\s+types:\s*\[[^\]]*ready_for_review/);
+});
+
 test('full executes lint, worker typecheck, tests and security checks exactly once', t => {
   const f = fixture(t), result = f.run('full');
   assert.equal(result.status, 0, result.stderr);

@@ -194,6 +194,38 @@ describe("run", () => {
     expect(h.posts.map(([path]) => path)).toEqual(["/repos/kouiso/r2-gallery/issues/9/labels"]);
   });
 
+  it("does not re-add manually removed labels on an ordinary synchronize", async () => {
+    const h = harness({
+      action: "synchronize",
+      issue: { assignees: [{ login: "kouiso" }] },
+      timeline: [
+        { event: "labeled", label: { name: "feature" } },
+        { event: "unlabeled", label: { name: "feature" } },
+      ],
+    });
+    const result = await run(h.options);
+    expect(result.addedLabels).toEqual(["worker"]);
+    expect(h.posts).toEqual([["/repos/kouiso/r2-gallery/issues/9/labels", { labels: ["worker"] }]]);
+  });
+
+  it("re-adds a label on synchronize when the removal predates the latest reopen", async () => {
+    const h = harness({
+      action: "synchronize",
+      issue: { assignees: [{ login: "kouiso" }] },
+      timeline: [
+        { event: "unlabeled", label: { name: "feature" } },
+        { event: "closed" },
+        { event: "reopened" },
+      ],
+    });
+    const result = await run(h.options);
+    expect(result.addedLabels).toEqual(["feature", "worker"]);
+    expect(h.posts).toContainEqual([
+      "/repos/kouiso/r2-gallery/issues/9/labels",
+      { labels: ["feature", "worker"] },
+    ]);
+  });
+
   it("reassigns on synchronize when the unassignment predates the latest reopen", async () => {
     const h = harness({
       action: "synchronize",
@@ -218,8 +250,8 @@ describe("run", () => {
     expect(result.assigned).toBe(false);
     expect(result.assignmentSkipped).toBe("timeline-unavailable");
     expect(result.assignFailed).toBe(true);
-    expect(result.addedLabels).toEqual(["feature", "worker"]);
-    expect(h.warnings).toEqual(["assignee timeline check failed: timeline forbidden"]);
+    expect(result.addedLabels).toEqual([]);
+    expect(h.warnings).toEqual(["timeline check failed: timeline forbidden"]);
   });
 
   it("skips automation bots before reading files", async () => {

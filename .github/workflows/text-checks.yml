@@ -75,7 +75,13 @@ jobs:
             const config = require('./.github/text-checks.config.json');
             const { owner, repo } = context.repo;
 
-            const target = checks.describeEvent(context.eventName, context.payload);
+            // このPRを検査する時点の既定ブランチの caller は pull_request を知らない。
+            // マージ後の caller は supportsPullRequestTrigger を持つので、古い caller の間だけ
+            // 同じ意味の旧イベント名へ写して実行する。PR 側のコードは実行しない。
+            const eventContext = context.eventName === 'pull_request' && !checks.supportsPullRequestTrigger
+              ? Object.assign(Object.create(Object.getPrototypeOf(context)), context, { eventName: 'pull_request_target' })
+              : context;
+            const target = checks.describeEvent(eventContext.eventName, eventContext.payload);
             if (checks.isOwnComment(target)) {
               core.info('Skip: comment written by this workflow.');
               return;
@@ -90,7 +96,9 @@ jobs:
             }
             if (ownerRules.status === 'unreadable') core.warning('owner rules unreadable');
 
-            const suppressCommentWrites = checks.isForkPullRequestEvent(context.eventName, context.payload);
+            const suppressCommentWrites = typeof checks.isForkPullRequestEvent === 'function'
+              ? checks.isForkPullRequestEvent(context.eventName, context.payload)
+              : Boolean(context.payload.pull_request?.head?.repo?.fork);
             const existing = suppressCommentWrites ? [] : await github.paginate(github.rest.issues.listComments, {
               owner, repo, issue_number: target.number, per_page: 100,
             });

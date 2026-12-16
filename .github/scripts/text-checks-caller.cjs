@@ -319,4 +319,5 @@ module.exports = {
   findMarkerComment,
   upsertComment,
   skippedFormatText,
+  supportsPullRequestTrigger: true,
 };

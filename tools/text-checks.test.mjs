@@ -846,6 +846,12 @@ describe("workflow wiring", () => {
     );
   });
 
+  it("bridges the default-branch caller until it learns pull_request", () => {
+    expect(caller.supportsPullRequestTrigger).toBe(true);
+    expect(workflow).toContain("eventName: 'pull_request_target'");
+    expect(workflow).toContain("typeof checks.isForkPullRequestEvent");
+  });
+
   it("does not write notice comments from fork pull requests", () => {
     expect(
       caller.isForkPullRequestEvent("pull_request", {

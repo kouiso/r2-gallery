@@ -111,6 +111,9 @@ export async function run({
   if (!pullRequest) return { skipped: "not-pull-request", labelsCreated: [], labels: [] };
   const repo = env.GITHUB_REPOSITORY || event.repository?.full_name;
   if (!repo) throw new Error("GITHUB_REPOSITORY is required");
+  // fork の pull_request は token が読み取り専用なので、ラベル・担当者 API へ進むと必ず失敗する。
+  if (pullRequest.head?.repo?.fork)
+    return { skipped: "fork-pull-request", labelsCreated: [], labels: [] };
 
   const labelsCreated = await ensureLabels(repo, Object.keys(LABELS), { ghImpl, ghPagedImpl, env });
   const author = pullRequest.user?.login || "";
@@ -138,8 +141,36 @@ export async function run({
 
   let assigned = false;
   let assignFailed = false;
+  let assignmentSkipped = null;
   const alreadyAssigned = (issue.assignees || []).some((user) => user.login === author);
-  if (author && !isBotUser(pullRequest.user) && !alreadyAssigned) {
+  if (
+    author &&
+    !isBotUser(pullRequest.user) &&
+    !alreadyAssigned &&
+    event.action === "synchronize"
+  ) {
+    try {
+      const timeline = await ghPagedImpl(
+        `/repos/${repo}/issues/${pullRequest.number}/timeline?per_page=100`,
+        { env },
+      );
+      let latestUnassigned = -1;
+      let latestReopened = -1;
+      timeline.forEach((timelineEvent, index) => {
+        if (timelineEvent.event === "unassigned" && timelineEvent.assignee?.login === author)
+          latestUnassigned = index;
+        if (timelineEvent.event === "reopened") latestReopened = index;
+      });
+      // synchronize は競合解消後の初回だけでなく通常の push でも来る。再オープン後に人が外した担当だけは自動化で戻さない。
+      if (latestUnassigned > latestReopened) assignmentSkipped = "manually-unassigned";
+    } catch (error) {
+      // 履歴を読めないまま付け直すと、人が外した担当を自動化が元へ戻すことがある。
+      warn(`assignee timeline check failed: ${error.message}`);
+      assignmentSkipped = "timeline-unavailable";
+      assignFailed = true;
+    }
+  }
+  if (author && !isBotUser(pullRequest.user) && !alreadyAssigned && !assignmentSkipped) {
     try {
       await ghImpl(
         "POST",
@@ -162,6 +193,7 @@ export async function run({
     author,
     assigned,
     assignFailed,
+    assignmentSkipped,
   };
 }
 

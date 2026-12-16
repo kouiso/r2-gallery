@@ -1,14 +1,16 @@
 name: PR Housekeeping
 
 # PR を開いた人を担当者にし、ブランチ名と変更場所からラベルを付ける（#11）。
-# pull_request_target でも PR 側のコードは取り出さず、既定ブランチのこの小さなスクリプトだけを実行する。
+# public repository では pull_request_target が既定で止まるため pull_request で起動する。
+# PR 側のコードは取り出さず、既定ブランチのこの小さなスクリプトだけを実行する。
+# 競合のある PR では opened/reopened が走らないので、解消後の synchronize でも起動する。
 on:
-  pull_request_target:
-    types: [opened, reopened]
+  pull_request:
+    types: [opened, reopened, synchronize]
 
 permissions:
   contents: read
-  issues: write
+  # PR に付けるラベルと担当者は pull request 側の権限が要る（issues: write だけでは 403）。
   pull-requests: write
 
 concurrency:

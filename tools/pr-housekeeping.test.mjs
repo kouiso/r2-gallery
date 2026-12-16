@@ -1,4 +1,6 @@
 // pr-housekeeping.mjs の単体試験（#11）。GitHub へは書かず、REST 呼び出しの写しで確かめる。
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { ensureLabels, isExcludedBot, labelsFor, LABELS, run } from "./pr-housekeeping.mjs";
 
@@ -90,6 +92,10 @@ describe("run", () => {
     user = { login: "kouiso", type: "User" },
     issue = {},
     failAssign = false,
+    action = "opened",
+    fork = false,
+    timeline = [],
+    failTimeline = false,
   } = {}) {
     const posts = [];
     const warnings = [];
@@ -99,13 +105,18 @@ describe("run", () => {
       options: {
         env: { GITHUB_REPOSITORY: "kouiso/r2-gallery" },
         event: {
+          action,
           pull_request: {
             number: 9,
-            head: { ref: "feature/album" },
+            head: { ref: "feature/album", repo: { fork } },
             user,
           },
         },
         ghPagedImpl: async (path) => {
+          if (path.includes("/timeline")) {
+            if (failTimeline) throw errorWithStatus(403, "timeline forbidden");
+            return timeline;
+          }
           if (path.includes("/labels")) return Object.keys(LABELS).map((name) => ({ name }));
           return [{ filename: "worker/src/index.ts" }];
         },
@@ -162,11 +173,78 @@ describe("run", () => {
     expect(h.warnings).toEqual(["assigning kouiso failed: cannot assign"]);
   });
 
+  it("skips fork pull requests before writing labels or assignees", async () => {
+    const h = harness({ fork: true });
+    const result = await run(h.options);
+    expect(result.skipped).toBe("fork-pull-request");
+    expect(h.posts).toEqual([]);
+  });
+
+  it("does not reassign after a manual unassignment on an ordinary synchronize", async () => {
+    const h = harness({
+      action: "synchronize",
+      timeline: [
+        { event: "assigned", assignee: { login: "kouiso" } },
+        { event: "unassigned", assignee: { login: "kouiso" } },
+      ],
+    });
+    const result = await run(h.options);
+    expect(result.assigned).toBe(false);
+    expect(result.assignmentSkipped).toBe("manually-unassigned");
+    expect(h.posts.map(([path]) => path)).toEqual(["/repos/kouiso/r2-gallery/issues/9/labels"]);
+  });
+
+  it("reassigns on synchronize when the unassignment predates the latest reopen", async () => {
+    const h = harness({
+      action: "synchronize",
+      timeline: [
+        { event: "assigned", assignee: { login: "kouiso" } },
+        { event: "unassigned", assignee: { login: "kouiso" } },
+        { event: "closed" },
+        { event: "reopened" },
+      ],
+    });
+    const result = await run(h.options);
+    expect(result.assigned).toBe(true);
+    expect(h.posts).toContainEqual([
+      "/repos/kouiso/r2-gallery/issues/9/assignees",
+      { assignees: ["kouiso"] },
+    ]);
+  });
+
+  it("does not reassign when the assignment timeline cannot be read", async () => {
+    const h = harness({ action: "synchronize", failTimeline: true });
+    const result = await run(h.options);
+    expect(result.assigned).toBe(false);
+    expect(result.assignmentSkipped).toBe("timeline-unavailable");
+    expect(result.assignFailed).toBe(true);
+    expect(result.addedLabels).toEqual(["feature", "worker"]);
+    expect(h.warnings).toEqual(["assignee timeline check failed: timeline forbidden"]);
+  });
+
   it("skips automation bots before reading files", async () => {
     expect(isExcludedBot("dependabot[bot]")).toBe(true);
     const h = harness({ user: { login: "dependabot[bot]", type: "Bot" } });
     const result = await run(h.options);
     expect(result.skipped).toBe("excluded-bot");
     expect(h.posts).toEqual([]);
+  });
+});
+
+describe("workflow wiring", () => {
+  const workflow = readFileSync(
+    path.join(import.meta.dirname, "../.github/workflows/pr-housekeeping.yml"),
+    "utf8",
+  );
+
+  it("runs on pull_request instead of the blocked pull_request_target trigger", () => {
+    expect(workflow).toContain("  pull_request:");
+    expect(workflow).not.toMatch(/^\s+pull_request_target:/m);
+    expect(workflow).toContain("types: [opened, reopened, synchronize]");
+  });
+
+  it("uses the minimum pull request write permission without issue write", () => {
+    expect(workflow).toContain("pull-requests: write");
+    expect(workflow).not.toMatch(/^\s+issues: write$/m);
   });
 });

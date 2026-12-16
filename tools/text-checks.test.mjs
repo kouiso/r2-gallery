@@ -436,7 +436,7 @@ describe("comments and reviews are checked too (#11 decision 12)", () => {
       checksFormat: true,
       labels: ["bug"],
     });
-    const pr = caller.describeEvent("pull_request_target", {
+    const pr = caller.describeEvent("pull_request", {
       action: "edited",
       pull_request: { number: 6, body: "b", user, draft: true },
     });
@@ -831,12 +831,38 @@ describe("workflow wiring", () => {
   it("triggers on comments and reviews as well as issue and PR bodies", () => {
     for (const trigger of [
       "issues:",
-      "pull_request_target:",
+      "pull_request:",
       "issue_comment:",
       "pull_request_review:",
       "pull_request_review_comment:",
     ])
       expect(workflow).toContain(`  ${trigger}`);
+    expect(workflow).not.toMatch(/^\s+pull_request_target:/m);
+  });
+
+  it("runs again for conflict resolution and draft state changes", () => {
+    expect(workflow).toContain(
+      "types: [opened, edited, reopened, synchronize, ready_for_review, converted_to_draft]",
+    );
+  });
+
+  it("does not write notice comments from fork pull requests", () => {
+    expect(
+      caller.isForkPullRequestEvent("pull_request", {
+        pull_request: { head: { repo: { fork: true } } },
+      }),
+    ).toBe(true);
+    expect(
+      caller.isForkPullRequestEvent("pull_request_review_comment", {
+        pull_request: { head: { repo: { fork: true } } },
+      }),
+    ).toBe(true);
+    expect(
+      caller.isForkPullRequestEvent("pull_request", {
+        pull_request: { head: { repo: { fork: false } } },
+      }),
+    ).toBe(false);
+    expect(workflow).toContain("isForkPullRequestEvent");
   });
 
   it("reads both secrets and no longer uses the old PUBLIC_TEXT_EXTRA", () => {

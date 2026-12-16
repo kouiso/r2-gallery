@@ -43,6 +43,7 @@ function describeEvent(eventName, p) {
         labels: (p.issue.labels || []).map((l) => l.name),
         title: p.issue.title || "",
       };
+    case "pull_request":
     case "pull_request_target":
       return {
         ...base,
@@ -87,6 +88,15 @@ function describeEvent(eventName, p) {
     default:
       throw new Error(`未対応のイベントです: ${eventName}`);
   }
+}
+
+// fork の PR 系イベントでは token が読み取り専用で secret も届かない。
+// 通知を書けないことを本文の問題と混ぜないよう、呼び出し側はこの判定でコメント書き込みを止める。
+function isForkPullRequestEvent(eventName, p) {
+  return (
+    ["pull_request", "pull_request_review", "pull_request_review_comment"].includes(eventName) &&
+    Boolean(p.pull_request?.head?.repo?.fork)
+  );
 }
 
 // 自分（Actions）が書いたコメントを検査すると、通知が通知を呼んで回り続ける。
@@ -292,6 +302,7 @@ module.exports = {
   shouldRunFormat,
   describeEvent,
   isOwnComment,
+  isForkPullRequestEvent,
   stripAllowedEmails,
   loadOwnerRules,
   runOwnerRules,

@@ -173,11 +173,15 @@ describe("run", () => {
     expect(h.warnings).toEqual(["assigning kouiso failed: cannot assign"]);
   });
 
-  it("skips fork pull requests before writing labels or assignees", async () => {
+  it("processes fork pull requests because the trusted target event can write labels", async () => {
     const h = harness({ fork: true });
     const result = await run(h.options);
-    expect(result.skipped).toBe("fork-pull-request");
-    expect(h.posts).toEqual([]);
+    expect(result.skipped).toBe(false);
+    expect(result.addedLabels).toEqual(["feature", "worker"]);
+    expect(h.posts.map(([path]) => path)).toEqual([
+      "/repos/kouiso/r2-gallery/issues/9/labels",
+      "/repos/kouiso/r2-gallery/issues/9/assignees",
+    ]);
   });
 
   it("does not reassign after a manual unassignment on an ordinary synchronize", async () => {
@@ -269,14 +273,15 @@ describe("workflow wiring", () => {
     "utf8",
   );
 
-  it("runs on pull_request instead of the blocked pull_request_target trigger", () => {
-    expect(workflow).toContain("  pull_request:");
-    expect(workflow).not.toMatch(/^\s+pull_request_target:/m);
+  it("runs on the trusted pull_request_target trigger", () => {
+    expect(workflow).toContain("  pull_request_target:");
+    expect(workflow).not.toMatch(/^\s+pull_request:/m);
     expect(workflow).toContain("types: [opened, reopened, synchronize]");
   });
 
-  it("uses the minimum pull request write permission without issue write", () => {
+  it("uses only the issue and pull request write permissions needed for labels and assignees", () => {
+    expect(workflow).toContain("issues: write");
     expect(workflow).toContain("pull-requests: write");
-    expect(workflow).not.toMatch(/^\s+issues: write$/m);
+    expect(workflow).not.toContain("write-all");
   });
 });

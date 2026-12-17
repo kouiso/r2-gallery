@@ -436,7 +436,7 @@ describe("comments and reviews are checked too (#11 decision 12)", () => {
       checksFormat: true,
       labels: ["bug"],
     });
-    const pr = caller.describeEvent("pull_request", {
+    const pr = caller.describeEvent("pull_request_target", {
       action: "edited",
       pull_request: { number: 6, body: "b", user, draft: true },
     });
@@ -831,13 +831,13 @@ describe("workflow wiring", () => {
   it("triggers on comments and reviews as well as issue and PR bodies", () => {
     for (const trigger of [
       "issues:",
-      "pull_request:",
+      "pull_request_target:",
       "issue_comment:",
       "pull_request_review:",
       "pull_request_review_comment:",
     ])
       expect(workflow).toContain(`  ${trigger}`);
-    expect(workflow).not.toMatch(/^\s+pull_request_target:/m);
+    expect(workflow).not.toMatch(/^\s+pull_request:/m);
   });
 
   it("runs again for conflict resolution and draft state changes", () => {
@@ -846,29 +846,12 @@ describe("workflow wiring", () => {
     );
   });
 
-  it("bridges the default-branch caller until it learns pull_request", () => {
-    expect(caller.supportsPullRequestTrigger).toBe(true);
-    expect(workflow).toContain("eventName: 'pull_request_target'");
-    expect(workflow).toContain("typeof checks.isForkPullRequestEvent");
-  });
-
-  it("does not write notice comments from fork pull requests", () => {
-    expect(
-      caller.isForkPullRequestEvent("pull_request", {
-        pull_request: { head: { repo: { fork: true } } },
-      }),
-    ).toBe(true);
-    expect(
-      caller.isForkPullRequestEvent("pull_request_review_comment", {
-        pull_request: { head: { repo: { fork: true } } },
-      }),
-    ).toBe(true);
-    expect(
-      caller.isForkPullRequestEvent("pull_request", {
-        pull_request: { head: { repo: { fork: false } } },
-      }),
-    ).toBe(false);
-    expect(workflow).toContain("isForkPullRequestEvent");
+  it("uses the trusted base-branch event directly instead of suppressing fork checks", () => {
+    expect(caller.supportsPullRequestTrigger).not.toBe(true);
+    expect(workflow).toContain("checks.describeEvent(context.eventName, context.payload)");
+    expect(workflow).not.toContain("eventName: 'pull_request_target'");
+    expect(workflow).not.toContain("isForkPullRequestEvent");
+    expect(workflow).not.toContain("fork-skipped");
   });
 
   it("reads both secrets and no longer uses the old PUBLIC_TEXT_EXTRA", () => {

@@ -111,10 +111,6 @@ export async function run({
   if (!pullRequest) return { skipped: "not-pull-request", labelsCreated: [], labels: [] };
   const repo = env.GITHUB_REPOSITORY || event.repository?.full_name;
   if (!repo) throw new Error("GITHUB_REPOSITORY is required");
-  // fork の pull_request は token が読み取り専用なので、ラベル・担当者 API へ進むと必ず失敗する。
-  if (pullRequest.head?.repo?.fork)
-    return { skipped: "fork-pull-request", labelsCreated: [], labels: [] };
-
   const labelsCreated = await ensureLabels(repo, Object.keys(LABELS), { ghImpl, ghPagedImpl, env });
   const author = pullRequest.user?.login || "";
   if (isExcludedBot(author)) {

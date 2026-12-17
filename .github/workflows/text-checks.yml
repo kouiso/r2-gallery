@@ -7,13 +7,14 @@ name: Text Checks
 # 公開内容チェックは起こしたのが誰でも必ず動く（devin-ai-integration[bot] の物も検査する）。書き方チェックは
 # dependabot・renovate・github-actions と [SBI] 件名などの対象外を飛ばし、issue の edited は目印コメントがある時だけ検査する。
 # 秘密の値は secret QN_PUBLIC_TEXT_RULES（持ち主の規則 JSON）と QN_FORBIDDEN_WORDS（禁止語）から読む。
-# public repository では pull_request_target が既定で止まるため pull_request で起動する。
-# PR 側のコードは取り出さない（checkout は既定ブランチのまま）。競合のある PR では開いた時に走らないので、
-# 解消後の synchronize でも検査する。draft へ戻した時も書き方チェックの通知を最新の状態へ直す。
+# PR 本文は pull_request_target で起動する。fork 作者が workflow を書き換えて検査を空にできないようにし、
+# owner rules を fork へも効かせるため。PR 側のコードは取り出さない（checkout は既定ブランチのまま）。
+# public repository では対象 workflow だけ許可する Actions event policy が要る。競合のある PR では開いた時に
+# 走らないので、解消後の synchronize でも検査する。draft へ戻した時も書き方チェックの通知を最新の状態へ直す。
 on:
   issues:
     types: [opened, edited, reopened]
-  pull_request:
+  pull_request_target:
     types: [opened, edited, reopened, synchronize, ready_for_review, converted_to_draft]
   issue_comment:
     types: [created, edited]
@@ -75,13 +76,7 @@ jobs:
             const config = require('./.github/text-checks.config.json');
             const { owner, repo } = context.repo;
 
-            // このPRを検査する時点の既定ブランチの caller は pull_request を知らない。
-            // マージ後の caller は supportsPullRequestTrigger を持つので、古い caller の間だけ
-            // 同じ意味の旧イベント名へ写して実行する。PR 側のコードは実行しない。
-            const eventContext = context.eventName === 'pull_request' && !checks.supportsPullRequestTrigger
-              ? Object.assign(Object.create(Object.getPrototypeOf(context)), context, { eventName: 'pull_request_target' })
-              : context;
-            const target = checks.describeEvent(eventContext.eventName, eventContext.payload);
+            const target = checks.describeEvent(context.eventName, context.payload);
             if (checks.isOwnComment(target)) {
               core.info('Skip: comment written by this workflow.');
               return;
@@ -96,24 +91,14 @@ jobs:
             }
             if (ownerRules.status === 'unreadable') core.warning('owner rules unreadable');
 
-            const suppressCommentWrites = typeof checks.isForkPullRequestEvent === 'function'
-              ? checks.isForkPullRequestEvent(context.eventName, context.payload)
-              : Boolean(context.payload.pull_request?.head?.repo?.fork);
-            const existing = suppressCommentWrites ? [] : await github.paginate(github.rest.issues.listComments, {
+            const existing = await github.paginate(github.rest.issues.listComments, {
               owner, repo, issue_number: target.number, per_page: 100,
             });
-            const upsert = async (key, text, ok) => {
-              if (suppressCommentWrites) {
-                // fork では通知を書こうとしても必ず権限不足になる。規則名と行番号だけ警告へ出し、
-                // 権限不足そのものを本文の問題と誤解させない。
-                if (!ok) core.warning(`fork PR: 通知コメントは書けません。${text.split('\n').slice(1).join(' ')}`);
-                return 'fork-skipped';
-              }
-              return checks.upsertComment({
+            const upsert = (key, text, ok) =>
+              checks.upsertComment({
                 github, owner, repo, number: target.number, existing,
                 marker: `${config.marker}:${key}`, text, ok,
               });
-            };
 
             const failures = [];
 

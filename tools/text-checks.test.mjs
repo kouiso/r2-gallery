@@ -846,12 +846,21 @@ describe("workflow wiring", () => {
     );
   });
 
-  it("uses the trusted base-branch event directly instead of suppressing fork checks", () => {
-    expect(caller.supportsPullRequestTrigger).not.toBe(true);
-    expect(workflow).toContain("checks.describeEvent(context.eventName, context.payload)");
-    expect(workflow).not.toContain("eventName: 'pull_request_target'");
-    expect(workflow).not.toContain("isForkPullRequestEvent");
-    expect(workflow).not.toContain("fork-skipped");
+  it("describes synchronize and converted_to_draft pull_request_target events as pull request body checks", () => {
+    for (const action of ["synchronize", "converted_to_draft"]) {
+      const info = caller.describeEvent("pull_request_target", {
+        action,
+        pull_request: { number: 5, body: "本文", user: { login: "someone" }, draft: action === "converted_to_draft" },
+      });
+      expect(info).toMatchObject({
+        kind: "pull_request",
+        number: 5,
+        action,
+        key: "public-body",
+        checksFormat: true,
+        draft: action === "converted_to_draft",
+      });
+    }
   });
 
   it("reads both secrets and no longer uses the old PUBLIC_TEXT_EXTRA", () => {

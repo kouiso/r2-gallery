@@ -173,7 +173,7 @@ describe("run", () => {
     expect(h.warnings).toEqual(["assigning kouiso failed: cannot assign"]);
   });
 
-  it("processes fork pull requests because the trusted target event can write labels", async () => {
+  it("treats a fork pull request like any other and does not skip it", async () => {
     const h = harness({ fork: true });
     const result = await run(h.options);
     expect(result.skipped).toBe(false);
@@ -182,6 +182,53 @@ describe("run", () => {
       "/repos/kouiso/r2-gallery/issues/9/labels",
       "/repos/kouiso/r2-gallery/issues/9/assignees",
     ]);
+  });
+
+  it("keeps the latest event when a label is removed, re-added and removed again", async () => {
+    const h = harness({
+      action: "synchronize",
+      issue: { assignees: [{ login: "kouiso" }] },
+      timeline: [
+        { event: "unlabeled", label: { name: "feature" } },
+        { event: "labeled", label: { name: "feature" } },
+        { event: "unlabeled", label: { name: "feature" } },
+      ],
+    });
+    const result = await run(h.options);
+    expect(result.addedLabels).toEqual(["worker"]);
+  });
+
+  it("adds a label again on synchronize when a person re-added it after removing it", async () => {
+    // 付け直された直後に一覧が追い付いていない形。最新の事象が labeled なら外した扱いにしない。
+    const h = harness({
+      action: "synchronize",
+      issue: { assignees: [{ login: "kouiso" }] },
+      timeline: [
+        { event: "unlabeled", label: { name: "feature" } },
+        { event: "labeled", label: { name: "feature" } },
+      ],
+    });
+    const result = await run(h.options);
+    expect(result.addedLabels).toEqual(["feature", "worker"]);
+  });
+
+  it("adds every label on opened without reading the timeline", async () => {
+    const h = harness({
+      action: "opened",
+      timeline: [{ event: "unlabeled", label: { name: "feature" } }],
+    });
+    const result = await run(h.options);
+    expect(result.addedLabels).toEqual(["feature", "worker"]);
+  });
+
+  it("still adds the other label when only one was removed by hand", async () => {
+    const h = harness({
+      action: "synchronize",
+      issue: { assignees: [{ login: "kouiso" }] },
+      timeline: [{ event: "unlabeled", label: { name: "worker" } }],
+    });
+    const result = await run(h.options);
+    expect(result.addedLabels).toEqual(["feature"]);
   });
 
   it("does not reassign after a manual unassignment on an ordinary synchronize", async () => {
@@ -277,6 +324,10 @@ describe("workflow wiring", () => {
     expect(workflow).toContain("  pull_request_target:");
     expect(workflow).not.toMatch(/^\s+pull_request:/m);
     expect(workflow).toContain("types: [opened, reopened, synchronize]");
+  });
+
+  it("checks out only the default branch so no pull request code runs", () => {
+    expect(workflow).toContain("ref: ${{ github.event.repository.default_branch }}");
   });
 
   it("uses only the issue and pull request write permissions needed for labels and assignees", () => {

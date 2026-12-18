@@ -1,0 +1,31 @@
+// renovate.json の指定が #11 の決まりから外れないことを確かめる。
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+const config = JSON.parse(readFileSync(new URL("../renovate.json", import.meta.url), "utf8"));
+
+function rule(packageName) {
+  return config.packageRules.find((r) => r.matchPackageNames?.includes(packageName));
+}
+
+describe("renovate config", () => {
+  it("covers npm, Flutter pub, and GitHub Actions only", () => {
+    expect(config.enabledManagers).toEqual(["npm", "pub", "github-actions"]);
+  });
+
+  it("runs monthly before 09:00 in Japan and waits three days", () => {
+    expect(config.timezone).toBe("Asia/Tokyo");
+    expect(config.schedule).toEqual(["before 9am on the first day of the month"]);
+    expect(config.minimumReleaseAge).toBe("3 days");
+  });
+
+  it("groups minor and patch updates into one PR", () => {
+    const group = config.packageRules.find((r) => r.groupName === "minor-patch");
+    expect(group.matchUpdateTypes).toEqual(["minor", "patch"]);
+  });
+
+  it("does not propose versions that need a newer test or Flutter toolchain", () => {
+    expect(rule("@cloudflare/vitest-pool-workers").allowedVersions).toBe("<0.13.0");
+    expect(rule("cached_network_image").allowedVersions).toBe("<4.0.4");
+  });
+});

@@ -111,7 +111,6 @@ export async function run({
   if (!pullRequest) return { skipped: "not-pull-request", labelsCreated: [], labels: [] };
   const repo = env.GITHUB_REPOSITORY || event.repository?.full_name;
   if (!repo) throw new Error("GITHUB_REPOSITORY is required");
-
   const labelsCreated = await ensureLabels(repo, Object.keys(LABELS), { ghImpl, ghPagedImpl, env });
   const author = pullRequest.user?.login || "";
   if (isExcludedBot(author)) {
@@ -125,8 +124,48 @@ export async function run({
   const issue = await ghImpl("GET", `/repos/${repo}/issues/${pullRequest.number}`, undefined, {
     env,
   });
+  let timeline = null;
+  let timelineFailed = false;
+  if (event.action === "synchronize") {
+    try {
+      timeline = await ghPagedImpl(
+        `/repos/${repo}/issues/${pullRequest.number}/timeline?per_page=100`,
+        { env },
+      );
+    } catch (error) {
+      // 履歴を読めないまま付け直すと、人が外したラベルや担当を自動化が元へ戻すことがある。
+      warn(`timeline check failed: ${error.message}`);
+      timelineFailed = true;
+    }
+  }
+  let latestReopened = -1;
+  let latestAssigned = -1;
+  let latestUnassigned = -1;
+  const latestLabeled = new Map();
+  const latestUnlabeled = new Map();
+  for (const [index, timelineEvent] of (timeline || []).entries()) {
+    if (timelineEvent.event === "reopened") latestReopened = index;
+    if (timelineEvent.assignee?.login === author) {
+      if (timelineEvent.event === "assigned") latestAssigned = index;
+      if (timelineEvent.event === "unassigned") latestUnassigned = index;
+    }
+    const label = timelineEvent.label?.name;
+    if (label) {
+      if (timelineEvent.event === "labeled") latestLabeled.set(label, index);
+      if (timelineEvent.event === "unlabeled") latestUnlabeled.set(label, index);
+    }
+  }
+
   const currentLabels = new Set((issue.labels || []).map(labelName));
-  const labelsToAdd = labels.filter((label) => !currentLabels.has(label));
+  // synchronize は競合解消後の初回だけでなく通常の push でも来る。再オープン後に人が外したラベルは自動化で戻さない。
+  const labelsToAdd = timelineFailed
+    ? []
+    : labels.filter((label) => {
+        if (currentLabels.has(label)) return false;
+        const unlabeled = latestUnlabeled.get(label) ?? -1;
+        const labeled = latestLabeled.get(label) ?? -1;
+        return !(unlabeled > labeled && unlabeled > latestReopened);
+      });
   if (labelsToAdd.length > 0) {
     await ghImpl(
       "POST",
@@ -137,9 +176,21 @@ export async function run({
   }
 
   let assigned = false;
-  let assignFailed = false;
+  let assignFailed = timelineFailed;
+  let assignmentSkipped = timelineFailed ? "timeline-unavailable" : null;
   const alreadyAssigned = (issue.assignees || []).some((user) => user.login === author);
-  if (author && !isBotUser(pullRequest.user) && !alreadyAssigned) {
+  if (
+    author &&
+    !isBotUser(pullRequest.user) &&
+    !alreadyAssigned &&
+    event.action === "synchronize" &&
+    !timelineFailed
+  ) {
+    // 再オープン前の付け外しは再オープンで仕切り直すが、再オープン後に人が外した担当は自動化で戻さない。
+    if (latestUnassigned > latestAssigned && latestUnassigned > latestReopened)
+      assignmentSkipped = "manually-unassigned";
+  }
+  if (author && !isBotUser(pullRequest.user) && !alreadyAssigned && !assignmentSkipped) {
     try {
       await ghImpl(
         "POST",
@@ -162,6 +213,7 @@ export async function run({
     author,
     assigned,
     assignFailed,
+    assignmentSkipped,
   };
 }
 

@@ -7,12 +7,16 @@ name: Text Checks
 # 公開内容チェックは起こしたのが誰でも必ず動く（devin-ai-integration[bot] の物も検査する）。書き方チェックは
 # dependabot・renovate・github-actions と [SBI] 件名などの対象外を飛ばし、issue の edited は目印コメントがある時だけ検査する。
 # 秘密の値は secret QN_PUBLIC_TEXT_RULES（持ち主の規則 JSON）と QN_FORBIDDEN_WORDS（禁止語）から読む。
-# pull_request_target でも PR 側のコードは取り出さない（checkout は既定ブランチのまま）。
+# PR 本文は pull_request_target で起動する。本文の検査だけは、fork 作者が workflow を書き換えて空にできず、
+# owner rules も fork へ効く。PR 側のコードは取り出さない（checkout は既定ブランチのまま）。
+# レビュー・コメント系の起動は PR の枝の workflow で動くため、fork 作者が書き換えられる穴が残る（下の注記）。
+# public repository では対象 workflow だけ許可する Actions event policy が要る。競合のある PR では開いた時に
+# 走らないので、解消後の synchronize でも検査する。draft へ戻した時も書き方チェックの通知を最新の状態へ直す。
 on:
   issues:
     types: [opened, edited, reopened]
   pull_request_target:
-    types: [opened, edited, reopened, ready_for_review]
+    types: [opened, edited, reopened, synchronize, ready_for_review, converted_to_draft]
   issue_comment:
     types: [created, edited]
   pull_request_review:

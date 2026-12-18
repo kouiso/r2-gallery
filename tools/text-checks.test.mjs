@@ -837,6 +837,30 @@ describe("workflow wiring", () => {
       "pull_request_review_comment:",
     ])
       expect(workflow).toContain(`  ${trigger}`);
+    expect(workflow).not.toMatch(/^\s+pull_request:/m);
+  });
+
+  it("runs again for conflict resolution and draft state changes", () => {
+    expect(workflow).toContain(
+      "types: [opened, edited, reopened, synchronize, ready_for_review, converted_to_draft]",
+    );
+  });
+
+  it("describes synchronize and converted_to_draft pull_request_target events as pull request body checks", () => {
+    for (const action of ["synchronize", "converted_to_draft"]) {
+      const info = caller.describeEvent("pull_request_target", {
+        action,
+        pull_request: { number: 5, body: "本文", user: { login: "someone" }, draft: action === "converted_to_draft" },
+      });
+      expect(info).toMatchObject({
+        kind: "pull_request",
+        number: 5,
+        action,
+        key: "public-body",
+        checksFormat: true,
+        draft: action === "converted_to_draft",
+      });
+    }
   });
 
   it("reads both secrets and no longer uses the old PUBLIC_TEXT_EXTRA", () => {

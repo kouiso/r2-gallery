@@ -2,12 +2,16 @@ name: PR Housekeeping
 
 # PR を開いた人を担当者にし、ブランチ名と変更場所からラベルを付ける（#11）。
 # pull_request_target でも PR 側のコードは取り出さず、既定ブランチのこの小さなスクリプトだけを実行する。
+# fork の作者が workflow を書き換えて自動付けを止められないようにするため target を使う。
+# public repository では対象 workflow だけ許可する Actions event policy が要る。
+# 競合のある PR では opened/reopened が走らないので、解消後の synchronize でも起動する。
 on:
   pull_request_target:
-    types: [opened, reopened]
+    types: [opened, reopened, synchronize]
 
 permissions:
   contents: read
+  # PR のラベルと担当者は issue 側 API で付ける。pull request 側の権限も無いと PR 宛ての付与が 403 になる。
   issues: write
   pull-requests: write
 

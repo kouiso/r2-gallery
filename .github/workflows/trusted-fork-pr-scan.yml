@@ -50,5 +50,8 @@ jobs:
           QN_PUBLIC_TEXT_RULES: ${{ secrets.QN_PUBLIC_TEXT_RULES }}
         with:
           script: |
-            const scan = await import('./.github/scripts/trusted-pr-scan.mjs');
+            const { resolve } = await import('node:path');
+            const { pathToFileURL } = await import('node:url');
+            const scanPath = resolve(process.env.GITHUB_WORKSPACE, '.github/scripts/trusted-pr-scan.mjs');
+            const scan = await import(pathToFileURL(scanPath).href);
             await scan.runTrustedScan({ github, core, context, env: process.env });

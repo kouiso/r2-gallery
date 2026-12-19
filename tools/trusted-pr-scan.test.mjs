@@ -194,4 +194,10 @@ describe("trusted workflow wiring", () => {
     expect(workflow).toContain("QN_PUBLIC_TEXT_RULES: ${{ secrets.QN_PUBLIC_TEXT_RULES }}");
     expect(workflow).toContain("QN_FORBIDDEN_WORDS: ${{ secrets.QN_FORBIDDEN_WORDS }}");
   });
+
+  it("loads the scanner from the checked-out workspace instead of the action install directory", () => {
+    expect(workflow).toContain("pathToFileURL");
+    expect(workflow).toContain("GITHUB_WORKSPACE");
+    expect(workflow).not.toContain("import('./.github/scripts/trusted-pr-scan.mjs')");
+  });
 });

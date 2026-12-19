@@ -74,14 +74,16 @@ describe("pull request discovery", () => {
     ).resolves.toEqual([9]);
   });
 
-  it("lists only fork pull requests for the scheduled fallback", async () => {
+  it("lists only fork or unknown-repository pull requests for the scheduled fallback", async () => {
     const fork = pullRequest(9, { fork: true });
     const same = pullRequest(10, { fork: false });
+    const deletedFork = pullRequest(11, { fork: true });
+    deletedFork.head.repo = null;
     const h = githubHarness(fork);
-    h.github.rest.pulls.list = async () => ({ data: [fork, same] });
+    h.github.rest.pulls.list = async () => ({ data: [fork, same, deletedFork] });
     await expect(
       openForkPullRequestNumbers({ github: h.github, owner: "o", repo: "r" }),
-    ).resolves.toEqual([9]);
+    ).resolves.toEqual([9, 11]);
   });
 });
 
@@ -149,6 +151,22 @@ describe("scanPullRequest", () => {
     });
     expect(result.skipped).toBe("not-fork");
     expect(h.writes).toEqual([]);
+  });
+
+  it("treats a missing head repository as untrusted instead of skipping the scan", async () => {
+    const pr = pullRequest(9, { fork: true });
+    pr.head.repo = null;
+    const h = githubHarness(pr);
+    const result = await scanPullRequest({
+      github: h.github,
+      owner: "o",
+      repo: "r",
+      number: 9,
+      env: { RUNNER_TEMP: "/tmp" },
+      runHousekeepingImpl: async () => ({ skipped: false }),
+    });
+    expect(result.skipped).toBe(false);
+    expect(h.writes.length).toBeGreaterThan(0);
   });
 });
 

@@ -11,6 +11,11 @@ function uniqueNumbers(numbers) {
   return [...new Set(numbers.filter((n) => Number.isInteger(n) && n > 0))];
 }
 
+// fork を消した PR では head.repo が null になる。同じ repository と断定できない限り信頼側へ回さない。
+export function isUntrustedPullRequestHead(pr) {
+  return pr.head?.repo?.fork !== false;
+}
+
 export async function pullRequestsForWorkflowRun({ github, owner, repo, workflowRun }) {
   const direct = uniqueNumbers((workflowRun.pull_requests || []).map((pr) => pr.number));
   if (direct.length > 0) return direct;
@@ -33,7 +38,7 @@ export async function openForkPullRequestNumbers({ github, owner, repo }) {
     state: "open",
     per_page: 100,
   });
-  return uniqueNumbers(openPulls.filter((pr) => pr.head?.repo?.fork).map((pr) => pr.number));
+  return uniqueNumbers(openPulls.filter(isUntrustedPullRequestHead).map((pr) => pr.number));
 }
 
 export async function scanPullRequest({
@@ -46,7 +51,7 @@ export async function scanPullRequest({
   checksImpl = checks,
 }) {
   const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
-  if (!pr.head?.repo?.fork) return { skipped: "not-fork", failures: [] };
+  if (!isUntrustedPullRequestHead(pr)) return { skipped: "not-fork", failures: [] };
 
   const extraFile = checksImpl.writeExtraFile(env.QN_FORBIDDEN_WORDS, env.RUNNER_TEMP);
   const ownerRules = checksImpl.loadOwnerRules(env.QN_PUBLIC_TEXT_RULES);

@@ -32,6 +32,5 @@ cd android
 - 実機での背景再生・画面OFF・ロック画面操作・通知操作・音声フォーカス・PiP・FLAG_SECURE の確認
 - Media3 の MediaSession・フォアグラウンドサービス・音声フォーカス制御
 - 保存済み暗号化動画を使った確認
-- Android APK のビルド確認（この作業環境には Android SDK が無い）
 
 Kotlin/JVM の根拠試験は SBI ごとの枝にある `poc/` を使う。

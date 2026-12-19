@@ -9,6 +9,7 @@ const appBuildGradle = read("../android/app/build.gradle");
 const playerPlugin = read(
   "../android/app/src/main/java/app/r2gallery/plugins/R2PlayerPlugin.kt",
 );
+const eslintConfig = read("../../eslint.config.js");
 
 test("network video playback declares INTERNET permission", () => {
   assert.match(
@@ -25,4 +26,8 @@ test("android build applies the generated Capacitor plugin wiring", () => {
 test("native player is released when the activity is destroyed", () => {
   assert.match(playerPlugin, /override fun handleOnDestroy\(\)/);
   assert.match(playerPlugin, /player\?\.release\(\)/);
+});
+
+test("root lint ignores generated android build output", () => {
+  assert.match(eslintConfig, /capacitor\/android\/\*\*\/build/);
 });

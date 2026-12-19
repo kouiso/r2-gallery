@@ -6,7 +6,14 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default defineConfig([
-  globalIgnores(["dist", "worker/.wrangler", ".work", "node_modules", "flutter"]),
+  globalIgnores([
+    "dist",
+    "worker/.wrangler",
+    ".work",
+    "node_modules",
+    "flutter",
+    "capacitor/android/**/build",
+  ]),
   {
     files: ["**/*.{ts,tsx}"],
     extends: [js.configs.recommended, tseslint.configs.recommended],

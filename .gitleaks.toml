@@ -16,5 +16,5 @@ regexes = [
     # e2e-181 検証 lane のダミートークン（dart-define 焼き込み・本物の鍵ではない）
     '''live-token''',
     # flutter_secure_storage が互換のために使う公開の SharedPreferences キー名。秘密値ではない。
-    '''AESVGhpcyBpcyB0aGUga2V5IGZvciBhIHNlY3VyZSBzdG9yYWdlIEFFUyBLZXkK''',
+    '''^AESVGhpcyBpcyB0aGUga2V5IGZvciBhIHNlY3VyZSBzdG9yYWdlIEFFUyBLZXkK$''',
 ]

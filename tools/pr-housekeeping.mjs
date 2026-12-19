@@ -106,11 +106,15 @@ export async function run({
   ghImpl = gh,
   ghPagedImpl = ghPaged,
   warn = console.warn,
+  allowForkWrite = false,
 } = {}) {
   const pullRequest = event.pull_request;
   if (!pullRequest) return { skipped: "not-pull-request", labelsCreated: [], labels: [] };
   const repo = env.GITHUB_REPOSITORY || event.repository?.full_name;
   if (!repo) throw new Error("GITHUB_REPOSITORY is required");
+  if (pullRequest.head?.repo?.fork && !allowForkWrite) {
+    return { skipped: "fork-read-only", labelsCreated: [], labels: [], addedLabels: [] };
+  }
   const labelsCreated = await ensureLabels(repo, Object.keys(LABELS), { ghImpl, ghPagedImpl, env });
   const author = pullRequest.user?.login || "";
   if (isExcludedBot(author)) {

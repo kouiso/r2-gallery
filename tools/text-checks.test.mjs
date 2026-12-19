@@ -828,16 +828,16 @@ describe("latest upstream regressions", () => {
 describe("workflow wiring", () => {
   const workflow = readFileSync(path.join(ROOT, ".github/workflows/text-checks.yml"), "utf8");
 
-  it("triggers on comments and reviews as well as issue and PR bodies", () => {
+  it("triggers on comments and reviews as well as issue and PR bodies without pull_request_target", () => {
     for (const trigger of [
       "issues:",
-      "pull_request_target:",
+      "pull_request:",
       "issue_comment:",
       "pull_request_review:",
       "pull_request_review_comment:",
     ])
       expect(workflow).toContain(`  ${trigger}`);
-    expect(workflow).not.toMatch(/^\s+pull_request:/m);
+    expect(workflow).not.toMatch(/^\s+pull_request_target:/m);
   });
 
   it("runs again for conflict resolution and draft state changes", () => {
@@ -846,11 +846,16 @@ describe("workflow wiring", () => {
     );
   });
 
-  it("describes synchronize and converted_to_draft pull_request_target events as pull request body checks", () => {
+  it("describes synchronize and converted_to_draft pull_request events as pull request body checks", () => {
     for (const action of ["synchronize", "converted_to_draft"]) {
-      const info = caller.describeEvent("pull_request_target", {
+      const info = caller.describeEvent("pull_request", {
         action,
-        pull_request: { number: 5, body: "本文", user: { login: "someone" }, draft: action === "converted_to_draft" },
+        pull_request: {
+          number: 5,
+          body: "本文",
+          user: { login: "someone" },
+          draft: action === "converted_to_draft",
+        },
       });
       expect(info).toMatchObject({
         kind: "pull_request",
@@ -867,6 +872,22 @@ describe("workflow wiring", () => {
     expect(workflow).toContain("secrets.QN_PUBLIC_TEXT_RULES");
     expect(workflow).toContain("secrets.QN_FORBIDDEN_WORDS");
     expect(workflow).not.toContain("secrets.PUBLIC_TEXT_EXTRA");
+  });
+
+  it("detects fork pull request events so writes are deferred to the trusted scan", () => {
+    const payload = {
+      pull_request: { number: 5, head: { repo: { fork: true } } },
+    };
+    expect(caller.isForkPullRequestEvent("pull_request", payload)).toBe(true);
+    expect(caller.isForkPullRequestEvent("pull_request_review", payload)).toBe(true);
+    expect(caller.isForkPullRequestEvent("pull_request_review_comment", payload)).toBe(true);
+    expect(
+      caller.isForkPullRequestEvent("pull_request", {
+        pull_request: { number: 5, head: { repo: { fork: false } } },
+      }),
+    ).toBe(false);
+    expect(caller.isForkPullRequestEvent("issues", { issue: { number: 5 } })).toBe(false);
+    expect(workflow).toContain("trusted scan handles comment writes");
   });
 
   it("keeps the PR code out of the runner and separates concurrency per checked object", () => {

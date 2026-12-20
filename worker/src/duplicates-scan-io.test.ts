@@ -22,13 +22,32 @@ interface HashesIo {
   getBytes: number;
   puts: number;
   putBytes: number;
+  logGets: number;
+  logGetBytes: number;
+  logPuts: number;
+  logPutBytes: number;
+  logLists: number;
 }
 
 const hashesPath = (lib: string) => `.system/hashes-${lib}.json`;
+const hashLogPrefix = (lib: string) => `.system/hashes-${lib}/log/`;
+const zeroIo = (): HashesIo => ({
+  gets: 0,
+  getBytes: 0,
+  puts: 0,
+  putBytes: 0,
+  logGets: 0,
+  logGetBytes: 0,
+  logPuts: 0,
+  logPutBytes: 0,
+  logLists: 0,
+});
 
 interface IoHooks {
-  /** etag の競合で読み直す場面を作るため、書く直前に別の書き込みを挟む */
+  /** base の etag の競合で読み直す場面を作るため、書く直前に別の書き込みを挟む */
   beforePut?: () => Promise<void>;
+  /** log の書き込みを落とす場面を作る */
+  beforeLogPut?: () => Promise<void>;
   /** 実時間に左右されず途中保存を発火させるため、読む口から時計を進める */
   beforeObjectGet?: () => void;
 }
@@ -74,8 +93,17 @@ function countedMeta(lib: string, io: HashesIo, hooks: IoHooks = {}): R2Bucket {
           if (k === path) {
             io.gets++;
             if (got && "body" in got && got.body) io.getBytes += got.size;
+          } else if (k.startsWith(hashLogPrefix(lib))) {
+            io.logGets++;
+            if (got && "body" in got && got.body) io.logGetBytes += got.size;
           }
           return got;
+        };
+      }
+      if (prop === "list") {
+        return async (o: R2ListOptions = {}) => {
+          if ((o.prefix ?? "").startsWith(hashLogPrefix(lib))) io.logLists++;
+          return target.list(o);
         };
       }
       if (prop === "put") {
@@ -84,6 +112,10 @@ function countedMeta(lib: string, io: HashesIo, hooks: IoHooks = {}): R2Bucket {
             io.puts++;
             io.putBytes += v.length;
             await hooks.beforePut?.();
+          } else if (k.startsWith(hashLogPrefix(lib))) {
+            io.logPuts++;
+            io.logPutBytes += v.length;
+            await hooks.beforeLogPut?.();
           }
           return target.put(k, v, o);
         };
@@ -192,9 +224,9 @@ async function withControlledDate<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-async function scanUntilDone(id: string) {
-  const io: HashesIo = { gets: 0, getBytes: 0, puts: 0, putBytes: 0 };
-  const e = libEnv(id, io);
+async function scanUntilDone(id: string, extra: Partial<Env> = {}) {
+  const io = zeroIo();
+  const e = { ...libEnv(id, io), ...extra } as Env;
   const perCall: HashesIo[] = [];
   let hashed = 0;
   const t = performance.now();
@@ -207,6 +239,11 @@ async function scanUntilDone(id: string) {
       getBytes: io.getBytes - before.getBytes,
       puts: io.puts - before.puts,
       putBytes: io.putBytes - before.putBytes,
+      logGets: io.logGets - before.logGets,
+      logGetBytes: io.logGetBytes - before.logGetBytes,
+      logPuts: io.logPuts - before.logPuts,
+      logPutBytes: io.logPutBytes - before.logPutBytes,
+      logLists: io.logLists - before.logLists,
     });
     if (r.pending === 0) break;
   }
@@ -222,20 +259,23 @@ describe("重複の走査が記録ファイルを読み書きする回数", () =
     async () => {
       const id = "hio1";
       const gone = `${id}/gone.jpg`;
-      // 200 組 = 400 件。既定の予算（1 回 200 件）で 2 回の呼び出しに分かれる
+      // 200 組 = 400 件。1 回 40 件に絞り、10 回の呼び出しに分かれる形にする
       await seedLibrary(id, { recorded: 3000, pairs: 200, gone: [gone] });
-      const r = await withControlledDate(() => scanUntilDone(id));
+      const r = await withControlledDate(() => scanUntilDone(id, { DUP_SCAN_OBJECTS: "40" }));
       console.log("hashes-io", id, JSON.stringify({ ...r, perCall: undefined }), r.perCall);
 
       expect(r.hashed).toBe(400);
-      // 読むのは呼び出しの頭の 1 回だけ（書いた後に読み直さない）。書くのは計算し終えた時の
-      // 1 回だけで、走査を終える回だけ掃除の 1 回が足される（以前は 1 回の呼び出しで 6〜7 回読み、5 回書いた）
+      expect(r.perCall).toHaveLength(10);
+      // 走査の途中は大きな base を書かず、小さな log を 1 個ずつ足す。2 回目以降は base の
+      // 条件付き GET が中身を返さず、最後の掃除でだけ base を 1 回書き直す。消えた物を落とす
+      // 最後だけ、削除の印の log がもう 1 個増える
       expect(r.perCall.map((c) => [c.gets, c.puts])).toEqual([
-        [1, 1],
-        [1, 2],
+        ...Array.from({ length: 9 }, () => [1, 0]),
+        [2, 1],
       ]);
-      // 掃除は直前に書いた時の etag を条件にして書けた（読み直していない）。消えた物の記録は落ち、
-      // 計算した記録と元からの記録は残る
+      expect(r.perCall.slice(1, 9).every((c) => c.getBytes === 0)).toBe(true);
+      expect(r.perCall.map((c) => c.logPuts)).toEqual([...Array.from({ length: 9 }, () => 1), 2]);
+      // 掃除で消えた物の記録は落ち、計算した記録と元からの記録は残る
       const items = (
         (await (await env.META.get(hashesPath(id)))!.json()) as {
           items: Record<string, unknown>;
@@ -244,13 +284,14 @@ describe("重複の走査が記録ファイルを読み書きする回数", () =
       expect(items[gone]).toBeUndefined();
       expect(Object.keys(items).filter((k) => k.startsWith(`${id}/dup/`))).toHaveLength(400);
       expect(Object.keys(items).filter((k) => k.startsWith(`${id}/rec/`))).toHaveLength(3000);
+      expect((await env.META.list({ prefix: hashLogPrefix(id) })).objects).toHaveLength(0);
     },
   );
 
   it("10 秒経った所では途中の記録を書く", async () => {
     const id = "hio3";
     await seedLibrary(id, { recorded: 0, pairs: 3 });
-    const io: HashesIo = { gets: 0, getBytes: 0, puts: 0, putBytes: 0 };
+    const io = zeroIo();
     let advanced = false;
     const r = await withControlledDate(async () => {
       const e = libEnv(id, io, {
@@ -265,16 +306,18 @@ describe("重複の走査が記録ファイルを読み書きする回数", () =
 
     expect(advanced).toBe(true);
     expect(r).toMatchObject({ pending: 0, hashed: 6 });
-    // 最初の 4 件を読み終えた所で 1 回書き、残りを終わりで書く
-    expect([io.gets, io.puts]).toEqual([1, 2]);
+    // 最初の 4 件を読み終えた所で log を 1 個書き、残りを終わりでもう 1 個書く。
+    // 走査が終わるので、最後に base へ畳む
+    expect(io.logPuts).toBe(2);
+    expect([io.gets, io.puts]).toEqual([2, 1]);
   });
 
   it("記録を書けなかった分は計算済みに数えず、残りに残す", async () => {
     const id = "hio4";
     await seedLibrary(id, { recorded: 0, pairs: 3 });
-    const io: HashesIo = { gets: 0, getBytes: 0, puts: 0, putBytes: 0 };
+    const io = zeroIo();
     const base = libEnv(id, io, {
-      beforePut: async () => {
+      beforeLogPut: async () => {
         throw new Error("meta_down");
       },
     });
@@ -306,7 +349,7 @@ describe("重複の走査が記録ファイルを読み書きする回数", () =
     const put = await env.LIB_B.put(other, body);
     const rec = { size: put!.size, etag: put!.etag, sha256: await sha256Hex(body) };
     let raced = false;
-    const io: HashesIo = { gets: 0, getBytes: 0, puts: 0, putBytes: 0 };
+    const io = zeroIo();
     const e = libEnv(id, io, {
       beforePut: async () => {
         if (raced) return;
@@ -329,7 +372,7 @@ describe("重複の走査が記録ファイルを読み書きする回数", () =
     ).items;
     expect(items[other]).toEqual(rec);
     expect(Object.keys(items).filter((k) => k.startsWith(`${id}/dup/`))).toHaveLength(4);
-    // 1 回目の書き込みが etag で負け、読み直して書き直した
-    expect(io.gets).toBe(2);
+    // base へ畳む 1 回目の書き込みが etag で負け、読み直して書き直した
+    expect(io.gets).toBe(3);
   });
 });

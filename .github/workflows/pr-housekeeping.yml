@@ -1,0 +1,43 @@
+name: PR Housekeeping
+
+# PR を開いた人を担当者にし、ブランチ名と変更場所からラベルを付ける（#11）。
+# PR 側のコードは取り出さず、既定ブランチのこの小さなスクリプトだけを実行する。
+# fork では token が読み取り専用なので、この workflow では書き込まず Trusted Fork PR Scan へ回す。
+# 競合のある PR では opened/reopened が走らないので、解消後の synchronize でも起動する。
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: read
+  # PR のラベルと担当者は issue 側 API で付ける。pull request 側の権限も無いと PR 宛ての付与が 403 になる。
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: pr-housekeeping-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  housekeeping:
+    name: Assign author and labels
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout default branch scripts (no PR code)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: |
+            tools/gh-api.mjs
+            tools/pr-housekeeping.mjs
+          sparse-checkout-cone-mode: false
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Assign author and labels
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node tools/pr-housekeeping.mjs

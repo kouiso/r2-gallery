@@ -1,0 +1,26 @@
+{
+  "secureStorage": {
+    "keyCount": 8,
+    "roundTripped": 8,
+    "oaepSha256Mgf1Sha1RoundTrip": true,
+    "oaepSha256Mgf1Sha256Rejected": true,
+    "mgf1Sha256Failure": "InvalidKeyException",
+    "storedValueShape": "base64(iv12|ciphertext|gcmTag16)",
+    "encodedLengths": [ "r2g.endpoint=72", "r2g.token=68", "r2g.pin.hash=124", "r2g.pin.salt=64", "r2g.deviceLock=44", "r2g.offline.dek=96", "r2g.offline.manifest=96", "r2g.transferQueue=80" ]
+  },
+  "offlineCrypto": {
+    "plainBytes": 314572800,
+    "storedBytes": 314572828,
+    "storedShapeIvCipherTag": true,
+    "plainSha256": "a6b50cbfc0c6e8c76d71c674ba2f8f60740c644f7f7d3a2bff73af072d45a451",
+    "wholeCtrDecryptSha256": "a6b50cbfc0c6e8c76d71c674ba2f8f60740c644f7f7d3a2bff73af072d45a451",
+    "wholeCtrDecryptMatches": true,
+    "rangeCount": 1010,
+    "rangeMatches": 1010,
+    "rangeMaxFirstByteMicros": 7218,
+    "heapMegabytesLimit": 24,
+    "encryptSeconds": 4.481,
+    "rangeSeconds": 0.041,
+    "wholeSeconds": 2.594
+  }
+}

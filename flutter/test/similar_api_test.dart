@@ -150,6 +150,7 @@ void main() {
               'url': 'https://w.example/m/a/x.jpg',
               'thumbUrl': 'https://w.example/t/a/x.jpg',
               'thumbStored': true,
+              'thumbEtag': 'te1',
             },
             {
               'key': 'a/y.png',
@@ -181,6 +182,7 @@ void main() {
       expect((first.type, first.lib, first.size), ('image', 'lib', 2048));
       expect(first.thumbUrl, 'https://w.example/t/a/x.jpg');
       expect(p.items.map((i) => i.item.thumbStored), [true, false]);
+      expect(p.items.map((i) => i.thumbEtag), ['te1', null]);
     });
 
     test('after と limit を省くと付けず、読み切った shard は next が null', () async {

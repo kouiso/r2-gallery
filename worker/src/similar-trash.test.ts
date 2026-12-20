@@ -2,6 +2,7 @@ import { createExecutionContext, env, SELF, waitOnExecutionContext } from "cloud
 import { describe, expect, it, vi } from "vitest";
 
 import worker, { type Env } from "./index";
+import { loadHashes } from "./lib/hashes";
 import { purgeTrash } from "./lib/objects";
 import { encodeSig, SIG_BYTES } from "./lib/similar/core";
 import { shardOf } from "./lib/similar/store";
@@ -603,12 +604,7 @@ describe("まとめて書く", () => {
       const r = await ok<{ pending: number }>(post(e, `/v1/${lib}/duplicates/scan`, {}));
       if (r.pending === 0) break;
     }
-    const hashes = async () =>
-      (
-        (await (await env.META.get(`.system/hashes-${lib}.json`))!.json()) as {
-          items: Record<string, unknown>;
-        }
-      ).items;
+    const hashes = async () => (await loadHashes(e, lib)).items;
     expect(Object.keys(await hashes()).sort()).toEqual([K, ...dups].sort());
     const listing = async () =>
       (
@@ -1115,7 +1111,8 @@ describe("取り消しでアルバムを書けない", () => {
     expect(await undo(e, lib, [tk])).toEqual([{ trashKey: tk, ok: true, key: X }]);
     expect(await albumJson(album)).toBe(before);
     expect((await sidecars(lib)).filter((s) => s.includes("/tb/2/"))).toEqual([]);
-  });
+    // 100 回連続で失敗させるので、重い index.test.ts と並ぶ環境では既定の 5 秒を超える
+  }, 15000);
 });
 
 describe("まとめて消す時に戻すのも失敗する", () => {

@@ -147,6 +147,8 @@ export async function mediaFor(
   // 一覧の索引がサムネの有無を知っている時に渡す。渡すと 1 件ずつの head を省ける
   // （200 件のページで head が 200 回走っていた）
   thumbKnown?: boolean,
+  // 利用者が付けた表示名。無ければ載せない（アプリは key の末尾を名前にする）
+  title?: string,
 ) {
   const type = mediaType(item.key);
   const thumbKey = item.thumb ?? item.key;
@@ -183,5 +185,6 @@ export async function mediaFor(
     viewUrl,
     note: item.note ?? null,
     createdAt: item.createdAt ?? null,
+    ...(title ? { title } : {}),
   };
 }

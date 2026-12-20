@@ -8,6 +8,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # draft では job を飛ばすので、Ready にした時にも走らせる（ci.yml と同じ）。
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - flutter/**
       - worker/**
@@ -34,8 +36,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm

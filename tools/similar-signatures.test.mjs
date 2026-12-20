@@ -13,6 +13,7 @@ import {
 import {
   checkExpected,
   main,
+  parseShardSelection,
   pickSamples,
   reportHtml,
   scoreLabels,
@@ -627,6 +628,22 @@ describe("report mode end to end (fake Worker)", () => {
   });
 });
 
+describe("parseShardSelection", () => {
+  it("default walks every shard", () => {
+    expect(parseShardSelection(undefined)).toHaveLength(32);
+    expect(parseShardSelection(undefined)[0]).toBe(0);
+    expect(parseShardSelection(undefined)[31]).toBe(31);
+  });
+
+  it("accepts comma-separated shard numbers and ranges", () => {
+    expect(parseShardSelection("3,8-10,0")).toEqual([0, 3, 8, 9, 10]);
+  });
+
+  it.each(["", "x", "1-", "2-1", "32", "-1", "1,,2"])("rejects %j", (value) => {
+    expect(() => parseShardSelection(value)).toThrow(/--shards/);
+  });
+});
+
 describe("write mode (fake Worker)", () => {
   async function setup({ conflict = false } = {}) {
     const v = await variants();
@@ -752,6 +769,38 @@ describe("write mode (fake Worker)", () => {
     // 大きすぎる原本は落とさない
     expect(calls.some((c) => c.path.includes("huge"))).toBe(false);
   }, 60_000);
+
+  it("walks only the selected shards", async () => {
+    const { posts, calls, fetchImpl } = await setup();
+    const out = [];
+    const code = await main(["write", "--lib", "a", "--shards", "3"], {
+      env: { R2G_ENDPOINT: ENDPOINT, R2G_TOKEN: TOKEN },
+      fetchImpl,
+      log: (m) => out.push(m),
+      warn: (m) => out.push(m),
+    });
+    expect(code, out.join("\n")).toBe(2);
+    expect(out.join("\n")).toContain("対象シャード 3");
+    const shards = calls
+      .filter((c) => c.path.endsWith("/similar/todo"))
+      .map((c) => new URL(ENDPOINT + c.path + c.search).searchParams.get("shard"));
+    expect(new Set(shards)).toEqual(new Set(["3"]));
+    expect(posts).toHaveLength(2);
+  }, 60_000);
+
+  it("rejects a bad shard selection before calling the server", async () => {
+    const { calls, fetchImpl } = await setup();
+    const out = [];
+    const code = await main(["write", "--lib", "a", "--shards", "32"], {
+      env: { R2G_ENDPOINT: ENDPOINT, R2G_TOKEN: TOKEN },
+      fetchImpl,
+      log: (m) => out.push(m),
+      warn: (m) => out.push(m),
+    });
+    expect(code).toBe(1);
+    expect(out.join("\n")).toContain("--shards");
+    expect(calls).toEqual([]);
+  });
 
   it("stops on 409 alg_mismatch", async () => {
     const { fetchImpl } = await setup({ conflict: true });

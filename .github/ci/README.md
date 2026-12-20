@@ -1,6 +1,6 @@
 # Shared CI entry
 
-Prepare Node 22.12+, pnpm 9.15.9 and the locked dependencies with
+Prepare Node 22.12+, Python 3 (`python3` on PATH; `tools/text-checks.test.mjs` runs the vendored checker), pnpm 9.15.9 and the locked dependencies with
 `pnpm install --frozen-lockfile`. Then use:
 
 - `task ci:fast`: runs `node --test .github/ci/run.test.mjs` and then every phase below

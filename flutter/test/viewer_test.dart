@@ -698,6 +698,16 @@ void main() {
     expect(PlatformMediaStore().supported, isTrue);
   });
 
+  test('X1: 表示名（title）が付いていても、形式と保存名は key から決める', () async {
+    final api = _Api();
+    final store = _Store();
+    final app = _app(api, store: store);
+    await app.exportToDevice(const MediaItem(key: 'trip/a.jpg', type: 'image',
+        url: 'https://w.example/m/a', title: '海辺の朝'));
+    expect(store.saved.single.name, 'a.jpg');
+    expect(store.saved.single.mime, 'image/jpeg');
+  });
+
   test('X1: HEIC は image/heic で端末のギャラリーへ登録する', () async {
     final api = _Api();
     final store = _Store();

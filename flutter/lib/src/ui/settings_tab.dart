@@ -155,6 +155,10 @@ class _SettingsTabState extends State<SettingsTab> {
     // 長い URL をそのまま出さず、ホスト名だけにする。トークンは決して出さない
     final conn = app.api.conn;
     final host = app.connected && conn != null ? hostOf(conn.endpoint) : null;
+    var activeLibTitle = app.activeLib ?? '';
+    for (final l in app.libraries) {
+      if (l.id == app.activeLib) activeLibTitle = l.title;
+    }
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -254,7 +258,7 @@ class _SettingsTabState extends State<SettingsTab> {
               leading: const Icon(Icons.content_copy_outlined,
                   color: AppColors.accent),
               title: const Text('重複・似ている写真を探す'),
-              subtitle: Text('同じファイルと、見た目が同じ・似ている写真を今のライブラリから探します',
+              subtitle: Text('今のライブラリ（$activeLibTitle）から、中身がまったく同じ物を探します',
                   style: AppText.caption.copyWith(color: AppColors.textDim)),
               onTap: () => openDuplicates(context, app, app.activeLib!),
             ),

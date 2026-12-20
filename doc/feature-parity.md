@@ -176,3 +176,50 @@ HEIC を読めない環境（Web 版の Chrome・Edge・Firefox、Android 7.0〜
 
 - 実機（Android の FAD 版）と本番の Worker では通していない。サムネの無い物を端末で縮小して置く流れ（Android だけの経路）は
   fake のテストと `test_live/live_similar_test.dart`（Dart の VM で動く）だけ。
+
+## Ionic React + Capacitor 置き換え時の対応表（#230）
+
+この表は AGENTS.md の「Never drop a user-facing feature」に合わせ、Flutter 版の利用者が触る機能を置き換え後も残すための正本。状態は次の意味: `設計` = 置き方が決まった、`要PoC` = D1/D2/D4/D5 の試作で確かめる、`要実機` = 端末でしか決まらない。
+
+| ID | 利用者機能 | 置き換え後の作り方 | 確かめ方 | 状態 |
+| --- | --- | --- | --- | --- |
+| IC-H1 | 写真タブの一覧・更新・空/失敗表示 | Ionic React でグリッドと pull-to-refresh。Worker API は共通 | Web component test + Android WebView 実機目視 | 設計/要実機 |
+| IC-H2 | 写真の選択・複数選択・メニュー | React の選択状態。共有/保存/削除は API 経由 | 選択状態の component test と実機操作 | 設計/要実機 |
+| IC-H3 | 写真詳細・スワイプ・ズーム | React viewer。画像は署名URL、offline は `/_vault` | viewer test + Range 応答試験 + 実機 | 要PoC(D5) |
+| IC-H4 | HLS/動画の再生・字幕/音声選択 | 道A `<video>`、道B ExoPlayer。勝者はD1で決める | D1 PoC の実機再生 | 要PoC(D1)/要実機 |
+| IC-H5 | バックグラウンド再生/PiP | 道Bなら Media3/FGS、道Aは media-session | 実機で画面OFF・ロック・PiP | 要実機 |
+| IC-A1 | アルバム一覧・詳細・並び | React + Worker API | component test | 設計 |
+| IC-A2 | アルバムへの追加・除去 | React + Worker API | component test + API contract test | 設計 |
+| IC-B1 | フォルダ/年月/探索的な移動 | React router + API/目録キャッシュ | component test | 設計 |
+| IC-T1 | ゴミ箱一覧・復元 | React + API | component test | 設計 |
+| IC-T2 | 完全削除 | React + 確認dialog + API | component test | 設計 |
+| IC-U1 | アップロード（写真/動画） | Kotlin R2Transfer。UI は React の進捗 | JVM multipart/台帳試験 + 実機FGS | 要PoC(D4)/要実機 |
+| IC-U2 | multipart 再開 | Kotlin で UploadId/part 台帳を永続化 | 中断・再開 JVM 試験 | 要PoC(D4) |
+| IC-U3 | アプリ内Webダウンローダ | React の取り込みUI + Kotlin 転送/保存 | 転送試験と実機 | 設計/要実機 |
+| IC-O1 | オフライン保存の追加・削除 | Kotlin が `.bin` を streaming 暗号化。React は操作UI | heap 24MB/300MiB JVM 証拠 + PoC | 要PoC(D4) |
+| IC-O2 | オフライン画像/動画の再生 | `/_vault/<token>` で Range 復号しながら返す | 1,010 range/SHA JVM 証拠 + PoC | 要PoC(D5) |
+| IC-O3 | `.bin` 互換 | AES-256-GCM、先頭IV12・末尾tag16 を維持 | Kotlin生成とFlutter生成の相互復号 | 要PoC(D4/D5) |
+| IC-S1 | endpoint/token 接続 | React 接続画面、秘密は Kotlin secure store | 接続 component test + 移行試験 | 設計/要PoC(D2) |
+| IC-S2 | 切断 | React 設定画面から接続情報と進行中転送を止める。最後の接続先は未送信保護のため残す | component test | 設計 |
+| IC-S3 | PIN設定・変更・解除 | React PIN画面。hash/saltは secure store | D2移行試験 + component test | 要PoC(D2) |
+| IC-S4 | 端末ロック/生体認証 | Kotlin BiometricPrompt/Keyguard。React は鍵穴画面 | 実機で生体/無効/再ロック | 要実機 |
+| IC-S5 | 今すぐロック・再ロック猶予 | React app state + Android lifecycle | component test + 実機 | 設計/要実機 |
+| IC-S6 | 版数表示 | React 設定画面に `versionName/versionCode` を Capacitor bridge から表示 | APKの表示目視/CI test | 設計 |
+| IC-S7 | 接続先変更 | React で endpoint/token 更新。移行済み値は secure store | component test | 設計 |
+| IC-E1 | 前回までの終了理由 | Kotlin ApplicationExitInfo を読み React 設定/診断へ表示 | JVM mock test + 実機 | 設計/要実機 |
+| IC-E2 | エラー詳細表示 | React で detail 表示、Kotlin/Worker error を正規化 | component test | 設計 |
+| IC-D1 | 重複検出の一覧 | React 一覧 + 既存 API/目録 | component test | 設計（#245/#253の判定には触れない） |
+| IC-D2 | 重複候補の選択・削除 | React + API。判定ロジックは移植しない範囲で既存挙動を保持 | component test | 設計（#245/#253の判定には触れない） |
+| IC-I1 | 取り込み履歴 | React で `r2g.webHistory` 相当を API/KV へ表示。再試行/失敗理由を残す | component test | 設計 |
+| IC-I2 | 端末への取り込み履歴のロック通過 | PIN/端末ロックが効く時は履歴表示前にも gate を通す | component test + 実機 | 設計/要実機 |
+| IC-N1 | 通知・進捗・失敗の表示 | React in-app 表示 + Kotlin FGS 通知 | 実機で通知/復帰 | 要実機 |
+| IC-N2 | 転送キューの一時停止・再開・削除 | React 操作、Kotlin 台帳へ反映 | JVM 台帳試験 + 実機 | 要PoC(D4) |
+| IC-P1 | 画面ロック中のメディア保護 | FLAG_SECURE 方針は D1 で決める。動画道Bなら native surface を隠す | 実機 screencap/最近画面 | 要実機 |
+| IC-P2 | 平文キャッシュを残さない | `/_vault` から stream 返し、一時平文ファイルを作らない | ファイル監査 + PoC test | 要PoC(D5) |
+
+## 置き換え時の完了条件
+
+1. 上の各行が置き換え後にも存在し、確かめ方の結果が残る。
+2. Flutter 版利用者が触る機能で、この表と上の既存表のどちらにも無い物を見つけたら、実装前に表へ足す。
+3. 落とす機能は持ち主の明示 OK が要る。開発都合で落とさない。
+4. D1/D2/D4/D5 の下書き PR は根拠を残す場で、main へ入れない。

@@ -30,7 +30,7 @@ export interface Env {
   CATALOG_MAX_AGE_SECONDS?: string;
   /** 索引への追記が失敗した時に応答の後で書き直す間隔（ミリ秒、カンマ区切り。既定 "1000,5000,30000"）。 */
   JOURNAL_RETRY_AFTER_MS?: string;
-  /** 重複の確認で 1 回の呼び出しが読む量の目安（既定 96 MiB）。 */
+  /** 重複の確認で 1 回の呼び出しが読む量の目安（既定 32 MiB）。 */
   DUP_SCAN_BYTES?: string;
   /** 重複の確認で 1 回の呼び出しが読む件数の上限（既定 200、最大 400）。 */
   DUP_SCAN_OBJECTS?: string;
@@ -52,6 +52,12 @@ export interface Env {
   SIMILAR_TRASH_BATCH?: string;
   /** Cloudflare Images の binding。無い環境では JPEG の写しを作らない。 */
   IMAGES?: unknown;
+  /** 名前の案を出す DeepSeek の API キー。`wrangler secret put DEEPSEEK_API_KEY` で置く（無ければ案の口は 503 ai_not_configured）。 */
+  DEEPSEEK_API_KEY?: string;
+  /** 案を出すモデル（既定 deepseek-flash。画像入力に対応する物）。 */
+  DEEPSEEK_MODEL?: string;
+  /** DeepSeek の API の根（既定 https://api.deepseek.com。テストで差し替える）。 */
+  DEEPSEEK_BASE_URL?: string;
   /** Optional read-only D1 binding holding per-object review rows. */
   REVIEW_DB?: D1Database;
   /** Comma-separated library ids allowed to join objects to REVIEW_DB rows. */

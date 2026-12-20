@@ -62,7 +62,7 @@ public final class PickSpecProbe {
 
     public static void main(String[] args) throws Exception {
         // PickSpec だけ検査しても UploadPicker.kt が OPEN_DOCUMENT へ戻れば退行を見逃すので、
-        // Intent を組む Kotlin 側の行も読んで、PickSpec 経由であることと持続権利の要求が無いことを確かめる
+        // Intent を組む Kotlin 側の行も読んで、PickSpec 経由であることと持続権利の往路・返却があることを確かめる
         if (args.length < 1) throw new AssertionError("UploadPicker.kt のパスが要る");
         // コメントに needle や禁止語が書かれても判定が変わらないよう、コメントを除いてから検査する
         String kt = stripComments(
@@ -74,8 +74,12 @@ public final class PickSpecProbe {
                 "putExtra(Intent.EXTRA_ALLOW_MULTIPLE, PickSpec.allowMultiple())");
         has("name resolved by PickNaming", kt, "PickNaming.resolve(name ?: uri.lastPathSegment, mime)");
         has("read grant", kt, "addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)");
+        has("persistable flag", kt, "addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)");
+        has("take persistable", kt, "takePersistableUriPermission");
+        has("release persistable", kt, "releasePersistableUriPermission");
+        has("release is idempotent", kt, "persistedUriPermissions.none");
+        has("take channel", kt, "\"takeUriPermission\" -> takeUriPermission(call, result)");
         lacks("no OPEN_DOCUMENT", kt, "ACTION_OPEN_DOCUMENT");
-        lacks("no persistable flag", kt, "FLAG_GRANT_PERSISTABLE_URI_PERMISSION");
 
         // Google フォト等の DocumentsProvider 以外の選び先が要るので GET_CONTENT。
         // OPEN_DOCUMENT にすると Files（DocumentsUI）だけになり #219 の退行になる

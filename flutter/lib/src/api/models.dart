@@ -54,6 +54,9 @@ class MediaItem {
   final int? size;
   final String? lib;
 
+  /// 利用者が付けた表示名。無ければ null（その時は key の末尾が名前になる）。
+  final String? title;
+
   /// META に縮小サムネが保存済みか。false はクライアント側バックフィル対象。
   final bool thumbStored;
 
@@ -69,6 +72,7 @@ class MediaItem {
     this.createdAt,
     this.size,
     this.lib,
+    this.title,
     this.thumbStored = true,
     this.viewUrl,
   });
@@ -82,6 +86,7 @@ class MediaItem {
         createdAt: (j['createdAt'] as num?)?.toInt(),
         size: (j['size'] as num?)?.toInt(),
         lib: j['lib'] as String?,
+        title: _titleOf(j['title']),
         thumbStored: (j['thumbStored'] as bool?) ?? true,
         viewUrl: j['viewUrl'] as String?,
       );
@@ -96,13 +101,19 @@ class MediaItem {
         'createdAt': ?createdAt,
         'size': ?size,
         'lib': ?lib,
+        'title': ?title,
         'thumbStored': thumbStored,
         'viewUrl': ?viewUrl,
       };
 
   bool get isVideo => type == 'video';
   bool get isImage => type == 'image';
-  String get name => key.split('/').last;
+  String get name => title ?? key.split('/').last;
+
+  static String? _titleOf(Object? v) {
+    final t = v is String ? v.trim() : '';
+    return t.isEmpty ? null : t;
+  }
 }
 
 class TrashItem {
@@ -336,11 +347,15 @@ class SimilarTodoItem {
   final String etag;
   final int size;
   final String ext;
+
+  /// Worker が索引で知っているサムネの版。分かる時は端末が 1 件ずつ HEAD で確かめずに済む
+  final String? thumbEtag;
   const SimilarTodoItem({
     required this.item,
     required this.etag,
     required this.size,
     required this.ext,
+    this.thumbEtag,
   });
 
   /// todo は画像しか返さず type や lib を省くことがあるので、既定をここで補う
@@ -350,6 +365,7 @@ class SimilarTodoItem {
         etag: (j['etag'] as String?) ?? '',
         size: _n(j, 'size'),
         ext: (j['ext'] as String?) ?? '',
+        thumbEtag: j['thumbEtag'] as String?,
       );
 
   String get key => item.key;

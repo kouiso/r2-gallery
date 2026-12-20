@@ -1,7 +1,13 @@
 import type { Catalog, CatalogRow } from "../catalog";
 import { IMAGE_EXT, SYSTEM_PREFIX } from "../const";
 import type { Env } from "../env";
-import { validHash, type HashesFile } from "../hashes";
+import {
+  focusHashesMemory,
+  loadHashesCached as loadHashesShared,
+  resetHashesMemory,
+  validHash,
+  type HashesFile,
+} from "../hashes";
 import { HttpError } from "../http";
 import { trashRetentionDays } from "../objects";
 import { decodeSig, FLAG_FLAT, PARAMS, SIG_BYTES } from "./core";
@@ -75,9 +81,6 @@ export interface SigRecord {
 
 const shardPath = (lib: string, n: number) =>
   `${SYSTEM_PREFIX}similar/${lib}/${String(n).padStart(2, "0")}.json`;
-
-// hashes.ts の置き場と同じ文字列。あちらは外へ出していないので写して持つ（変える時は両方）
-const hashesPath = (lib: string) => `${SYSTEM_PREFIX}hashes-${lib}.json`;
 
 const utf8 = new TextEncoder();
 
@@ -175,12 +178,11 @@ function toShard(items: Record<string, ShardItem>, etag: string | null): Shard {
 const emptyShard = (etag: string | null): Shard => toShard({}, etag);
 
 const shardMem = new Map<string, Shard>();
-const hashesMem = new Map<string, { etag: string; data: HashesFile }>();
 
 /** テスト用: isolate が持つ写しを捨てる */
 export function resetSimilarStoreMemory(): void {
   shardMem.clear();
-  hashesMem.clear();
+  resetHashesMemory();
 }
 
 /**
@@ -190,7 +192,7 @@ export function resetSimilarStoreMemory(): void {
  */
 export function focusSimilarStoreMemory(lib: string): void {
   for (const id of shardMem.keys()) if (!id.startsWith(`${lib}\n`)) shardMem.delete(id);
-  for (const id of hashesMem.keys()) if (id !== lib) hashesMem.delete(id);
+  focusHashesMemory(lib);
 }
 
 /**
@@ -400,31 +402,10 @@ export function exactSide(
 
 /* ---------------- ハッシュの記録（読むだけ） ---------------- */
 
-/**
- * SHA-256 の記録を etag 付きで読む。5 万件だと数 MB の JSON なので、etag が同じなら手元の写しを使う。
- * 返す中身は共有なので書き換えないこと（書くのは hashes.ts の mutateHashes だけ）。
- */
-export async function loadHashesCached(
+/** 既存の import 先を保つ出口。本体は hashes.ts で log 込みの記録を読む。 */
+export function loadHashesCached(
   env: Env,
   lib: string,
 ): Promise<{ etag: string; data: HashesFile }> {
-  const have = hashesMem.get(lib);
-  const got = await env.META.get(
-    hashesPath(lib),
-    have ? { onlyIf: { etagDoesNotMatch: have.etag } } : undefined,
-  );
-  if (!got) {
-    hashesMem.delete(lib);
-    return { etag: "", data: { version: 1, items: {} } };
-  }
-  // 条件に合わない（手元と同じ）時は中身なしで返る。条件は手元に写しがある時しか付けない
-  if (have && (!("body" in got) || !got.body)) return have;
-  return remember(lib, got.etag, await (got as R2ObjectBody).json<HashesFile>());
-}
-
-function remember(lib: string, etag: string, data: HashesFile) {
-  data.items ??= {};
-  const entry = { etag, data };
-  hashesMem.set(lib, entry);
-  return entry;
+  return loadHashesShared(env, lib);
 }

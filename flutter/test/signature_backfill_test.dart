@@ -15,6 +15,7 @@ SimilarTodoItem _todo(
   bool stored = true,
   int size = 1000,
   String? lib,
+  String? thumbEtag,
 }) => SimilarTodoItem(
   item: MediaItem(
     key: key,
@@ -27,6 +28,7 @@ SimilarTodoItem _todo(
   etag: 'etag-$key',
   size: size,
   ext: 'jpg',
+  thumbEtag: thumbEtag,
 );
 
 /// todo と署名の受け口だけを持つ偽の Worker。送られた物は todo に二度と出さない（本物と同じ）
@@ -219,6 +221,26 @@ void main() {
         'src': 't',
         'sig': encodeVs1(_sig),
       });
+    });
+
+    test('todo がサムネの版を返す時は HEAD を打たずに置き場を使う', () async {
+      final api = _Api();
+      final checks = <String>[];
+      final src = sourceOf(
+        api,
+        cache: {
+          'https://w.test/t/a/x/1.jpg': (
+            bytes: Uint8List.fromList([9]),
+            etag: '"thumb-1"',
+          ),
+        },
+        version: (_) => '"different"',
+        versionChecks: checks,
+      );
+      final out = await src.sign(_todo('x/1.jpg', thumbEtag: '"thumb-1"'));
+      expect(checks, isEmpty);
+      expect(api.fetched, isEmpty);
+      expect(out.kind, SignatureOutcomeKind.signed);
     });
 
     test('同じ key に前に居た別の絵のサムネが置き場に残っていても、それで署名を作らない', () async {

@@ -252,7 +252,6 @@ class _HomeShellState extends State<HomeShell> {
   Widget _shell(BuildContext context) {
     final app = widget.app;
     final lib = app.activeLib;
-    final libs = app.libraries;
     final chrome = app.photosChrome;
     final selSurface = _tab == 0 && chrome.selecting ? chrome.surface : null;
     final albumsTop = _tab == _albumsTab && _albumsStack.isNotEmpty
@@ -286,7 +285,14 @@ class _HomeShellState extends State<HomeShell> {
         leading: inTrash
             ? BackButton(onPressed: _popAlbums)
             : null,
-        title: Text(inTrash ? 'ゴミ箱' : 'R2 Gallery'),
+        title: inTrash
+            ? const Text('ゴミ箱')
+            : (_tab == HomeShell.photosTab ||
+                    _tab == _albumsTab ||
+                    _tab == _importTab) &&
+                lib != null
+                ? LibraryTitleMenu(app: app)
+                : const Text('R2 Gallery'),
         actions: [
           if (_tab == 0) ...[
             KindMenuButton(
@@ -300,45 +306,6 @@ class _HomeShellState extends State<HomeShell> {
             onPressed: () => lockNowOrExplain(context, app),
           ),
         ],
-        bottom: libs.length > 1
-            ? PreferredSize(
-                preferredSize: const Size.fromHeight(44),
-                // ライブラリが多くても全部選べるよう横に送れるようにする
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  child: Row(
-                    children: [
-                      for (final l in libs)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(
-                            label: LibraryLabel(library: l),
-                            selected: l.id == lib,
-                            onSelected: (_) => app.setLib(l.id),
-                            selectedColor: AppColors.accentSoft,
-                            labelStyle: TextStyle(
-                              color: l.id == lib
-                                  ? AppColors.accent
-                                  : AppColors.textDim,
-                              fontWeight: l.id == lib
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                            ),
-                            side: BorderSide(
-                              color:
-                                  l.id == lib ? AppColors.accent : AppColors.border,
-                            ),
-                            backgroundColor: AppColors.surface,
-                            shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(AppRadius.large)),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              )
-            : null,
       ),
       body: IndexedStack(
               index: _tab,

@@ -854,8 +854,30 @@ async function signTodo(api, it) {
   };
 }
 
+/**
+ * write の対象シャードを選ぶ。何千件もある最初の埋め込みを複数の PC・複数の工程へ分けるため。
+ * 署名の置き場はシャードごとに分かれているので、重ならない番号同士なら並行しても同じファイルを書き合わない。
+ */
+export function parseShardSelection(value) {
+  if (value === undefined || value === null) {
+    return Array.from({ length: SHARDS }, (_, i) => i);
+  }
+  const bad = () => new Error("--shards は 0-31 の番号か範囲をコンマで区切って渡す");
+  const selected = new Set();
+  for (const raw of String(value).split(",")) {
+    const m = /^(\d+)(?:-(\d+))?$/.exec(raw.trim());
+    if (!m) throw bad();
+    const from = Number(m[1]);
+    const to = Number(m[2] ?? m[1]);
+    if (from > to || to >= SHARDS) throw bad();
+    for (let i = from; i <= to; i++) selected.add(i);
+  }
+  return [...selected].sort((a, b) => a - b);
+}
+
 async function runWrite(api, args, ctx) {
   const lib = args.lib;
+  const shards = parseShardSelection(args.shards);
   const before = await api.get(`${libPath(lib)}/similar/status`);
   if (before.alg !== PARAMS.alg) {
     ctx.warn(`error: サーバーの alg が ${before.alg}。ツールを更新する`);
@@ -864,6 +886,7 @@ async function runWrite(api, args, ctx) {
   ctx.log(
     `未照合 ${before.pending} 件（サムネあり ${before.pendingWithThumb}・なし ${before.pendingNoThumb}）`,
   );
+  if (shards.length !== SHARDS) ctx.log(`対象シャード ${shards.join(",")}`);
   const totals = { stored: 0, stale: 0, failRecorded: 0, networkErrors: 0, posted: 0 };
   let buffer = [];
   // POST は常に 1 本だけ流す。並べると同じシャードの書き込みが競って Worker 側の再試行が増える
@@ -885,7 +908,7 @@ async function runWrite(api, args, ctx) {
     }));
   const original = limiter(ORIGINAL_PARALLEL);
   try {
-    for (let shard = 0; shard < SHARDS; shard++) {
+    for (const shard of shards) {
       let after = "";
       const postedBefore = totals.posted;
       for (;;) {
@@ -1006,6 +1029,7 @@ export async function main(
         score: { type: "string" },
         purge: { type: "boolean", default: false },
         "check-expected": { type: "string" },
+        shards: { type: "string" },
       },
     });
   } catch (e) {

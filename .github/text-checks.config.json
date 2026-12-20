@@ -1,0 +1,11 @@
+{
+  "$comment": "r2-gallery 側の設定（#11）。判定の本体は .github/scripts/text-checks/（brain #110 の写し、見出しと規則は本体の定数）。ここには呼び出し側だけの設定を置く。追加の禁止語（secret QN_FORBIDDEN_WORDS）と持ち主の規則（secret QN_PUBLIC_TEXT_RULES）は公開リポに置かない。devin-ai-integration[bot] は書き方チェックの対象（skipActors に入れない。#11 の詳細設計 S2）。",
+  "marker": "<!-- text-checks:11 -->",
+  "skipActors": [
+    "github-actions[bot]",
+    "dependabot[bot]",
+    "renovate[bot]"
+  ],
+  "skipIssueLabels": ["alert", "security-alert", "ci-failure"],
+  "skipIssueTitlePrefixes": ["[SBI]"]
+}

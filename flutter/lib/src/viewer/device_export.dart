@@ -67,7 +67,9 @@ class DeviceExporter {
   /// 長いダウンロードの間まで再ロックの猶予を延ばさないため。
   Future<void> export(MediaItem item, String lib,
       {Future<void> Function(Future<void> Function() body)? guardSave}) async {
-    final mime = mimeFor(item.name);
+    // 形式と拡張子は key（実ファイル名）で決める。表示名（title）には拡張子が無いため
+    final fileName = item.key.split('/').last;
+    final mime = mimeFor(fileName);
     if (!mime.startsWith('image/') && !mime.startsWith('video/')) {
       throw const DeviceExportError('この形式は端末に保存できません');
     }
@@ -83,7 +85,7 @@ class DeviceExporter {
         if (fresh == null) throw const DeviceExportError('アイテムが見つかりません');
         await api.downloadToFile(fresh, file);
       }
-      Future<void> save() => store.save(file, item.name, mime);
+      Future<void> save() => store.save(file, fileName, mime);
       await (guardSave == null ? save() : guardSave(save));
     } finally {
       try {

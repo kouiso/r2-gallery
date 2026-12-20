@@ -173,9 +173,17 @@ describe("run", () => {
     expect(h.warnings).toEqual(["assigning kouiso failed: cannot assign"]);
   });
 
-  it("treats a fork pull request like any other and does not skip it", async () => {
+  it("skips a fork pull request in the untrusted workflow before any write", async () => {
     const h = harness({ fork: true });
     const result = await run(h.options);
+    expect(result.skipped).toBe("fork-read-only");
+    expect(result.addedLabels).toEqual([]);
+    expect(h.posts).toEqual([]);
+  });
+
+  it("allows a fork pull request when the trusted workflow explicitly delegates it", async () => {
+    const h = harness({ fork: true });
+    const result = await run({ ...h.options, allowForkWrite: true });
     expect(result.skipped).toBe(false);
     expect(result.addedLabels).toEqual(["feature", "worker"]);
     expect(h.posts.map(([path]) => path)).toEqual([
@@ -320,9 +328,9 @@ describe("workflow wiring", () => {
     "utf8",
   );
 
-  it("runs on the trusted pull_request_target trigger", () => {
-    expect(workflow).toContain("  pull_request_target:");
-    expect(workflow).not.toMatch(/^\s+pull_request:/m);
+  it("runs on the unprivileged pull_request trigger without pull_request_target", () => {
+    expect(workflow).toContain("  pull_request:");
+    expect(workflow).not.toMatch(/^\s+pull_request_target:/m);
     expect(workflow).toContain("types: [opened, reopened, synchronize]");
   });
 

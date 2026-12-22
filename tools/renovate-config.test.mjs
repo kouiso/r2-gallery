@@ -5,7 +5,9 @@ import { describe, expect, it } from "vitest";
 const config = JSON.parse(readFileSync(new URL("../renovate.json", import.meta.url), "utf8"));
 
 function rule(packageName) {
-  return config.packageRules.find((r) => r.matchPackageNames?.includes(packageName));
+  const found = config.packageRules.find((r) => r.matchPackageNames?.includes(packageName));
+  expect(found, `${packageName} の規則が renovate.json に無い`).toBeDefined();
+  return found;
 }
 
 describe("renovate config", () => {
@@ -19,8 +21,14 @@ describe("renovate config", () => {
     expect(config.minimumReleaseAge).toBe("3 days");
   });
 
+  it("caps open PRs at six across all managers", () => {
+    // 旧 Dependabot は ecosystem ごとに2本まで。Renovate は全 manager で数えるので、上限が消えないよう値を固定する。
+    expect(config.prConcurrentLimit).toBe(6);
+  });
+
   it("groups minor and patch updates into one PR", () => {
     const group = config.packageRules.find((r) => r.groupName === "minor-patch");
+    expect(group, "minor-patch の group の規則が renovate.json に無い").toBeDefined();
     expect(group.matchUpdateTypes).toEqual(["minor", "patch"]);
   });
 

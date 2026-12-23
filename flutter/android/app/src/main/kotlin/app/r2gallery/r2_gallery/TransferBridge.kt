@@ -107,10 +107,12 @@ object TransferBridge {
                 }
             }
 
+            // 既定の回線の見張りでは、替わりがある時は onAvailable が来る。ここで読み直すと、
+            // 切れた回線がまだ返って「繋がったまま」と流すことがある
             override fun onLost(network: Network) {
                 main.post {
                     if (callback !== this) return@post
-                    lastCaps = currentCapabilities(cm)
+                    lastCaps = null
                     emit(cm, events)
                 }
             }

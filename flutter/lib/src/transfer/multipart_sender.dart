@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 
+import '../api/client.dart' show unverifiedUpload;
 import '../api/models.dart';
 import 'transfer_api.dart';
 
@@ -17,6 +18,7 @@ int confirmedBytes(List<UploadPart> parts, int partSize, int size) {
 /// 失効しているので、[abandon] で呼び手に畳ませてから作り直して最初から送る。
 /// 畳むのを呼び手に任せるのは、送り先の接続（#149）と台帳の書き方が行ごとに違うため。
 /// 409 は呼び手へ投げ直す（名前を付け直すのは呼び手の仕事）。
+/// [complete] は完了の応答まで確かめたい呼び手が差し替える。
 Future<void> sendMultipart({
   required TransferApi api,
   required String lib,
@@ -31,6 +33,7 @@ Future<void> sendMultipart({
   required void Function(int loaded) onProgress,
   required Future<void> Function() abandon,
   required CancelToken cancelToken,
+  Future<void> Function(String uploadId, List<UploadPart> parts)? complete,
 }) async {
   void checkCancelled() {
     if (cancelToken.isCancelled) {
@@ -59,7 +62,8 @@ Future<void> sendMultipart({
     }
     checkCancelled();
     final sorted = [...done]..sort((a, b) => a.partNumber.compareTo(b.partNumber));
-    await api.multipartComplete(lib, key, id, sorted);
+    await (complete?.call(id, sorted) ??
+        api.multipartComplete(lib, key, id, sorted));
   }
 
   if (uploadId != null) {
@@ -67,7 +71,10 @@ Future<void> sendMultipart({
       await send(uploadId, parts);
       return;
     } on ApiError catch (e) {
-      if (e.status == 409 || e.status < 400) rethrow;
+      // 照合の失敗は失効ではない。送り直すと同じ物が別名で2つになる
+      if (e.status == 409 || e.status < 400 || e.code == unverifiedUpload) {
+        rethrow;
+      }
       await abandon();
     }
   }

@@ -517,7 +517,8 @@ class ApiClient {
 
   void _verifyStoredObject(Object? data, String key, int size) {
     if (data is! Map || data['key'] != key || data['size'] != size) {
-      throw const ApiError(502, 'アップロード結果を確認できません。再試行してください');
+      throw const ApiError(502, 'アップロード結果を確認できません。再試行してください',
+          code: unverifiedUpload);
     }
   }
 
@@ -678,6 +679,11 @@ class ApiClient {
     });
   }
 
+  /// 続きから送る呼び手向けの完了。保存された大きさが [size] と違えば [unverifiedUpload]。
+  Future<void> completeMultipartVerified(String libId, String key,
+          String uploadId, List<Map<String, dynamic>> parts, int size) =>
+      _multipartComplete(libId, key, uploadId, parts, expectedSize: size);
+
   /// 大きいファイルは multipart で分割アップ（R2 の最小パート 5MB に合わせる）。
   Future<void> putLargeObject(
     String libId,
@@ -790,6 +796,9 @@ class ApiClient {
     }
   }
 }
+
+/// 完了の応答が手元の物と合わなかった時の [ApiError.code]。
+const unverifiedUpload = 'unverified_upload';
 
 /// 1回の albumAdd に載せるキー数。KMP 版と同じく大きな選択でもリクエストを太らせない。
 const albumAddChunk = 200;

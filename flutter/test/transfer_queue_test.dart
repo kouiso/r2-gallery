@@ -2338,6 +2338,26 @@ void main() {
       expect(w.objects['a.jpg'], bytesOf(3));
     });
 
+    test('端末内への退避は回線の条件で止めない', () async {
+      final q = make();
+      await q.restore();
+      q.setPolicy(_upOnly);
+      q.setNetwork(_mobile);
+      await q.enqueueUploads('lib', [
+        UploadSource(
+            name: 'a.jpg',
+            size: 3,
+            mime: 'image/jpeg',
+            path: await source('a.jpg', bytesOf(3))),
+      ]);
+      final t = q.tasks.single;
+      await until(() => t.status == TransferStatus.queued);
+      expect(t.stagedPath, isNotNull);
+      expect(File(t.stagedPath!).existsSync(), isTrue);
+      expect(q.waitOf(t.id), NetWait.wifi);
+      expect(w.objects, isEmpty);
+    });
+
     test('設定をオフにすると、モバイル回線のまますぐ始まる', () async {
       final q = make();
       await q.restore();

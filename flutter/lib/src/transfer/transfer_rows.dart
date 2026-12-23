@@ -61,7 +61,7 @@ TransferRow rowOfTask(TransferTask t, TransferQueue q, {required bool online}) {
   final label = switch (t.status) {
     TransferStatus.preparing => '端末に保存中',
     TransferStatus.queued =>
-      netWaitLabel(q.waitOf(t.id)) ?? (online ? '待機中' : '待機中（オフライン）'),
+      netWaitLabel(q.waitFor(t)) ?? (online ? '待機中' : '待機中（オフライン）'),
     TransferStatus.running => t.isUpload
         ? 'アップロード中 ${_pct(t.percent)}'
         : 'オフライン保存中 ${_pct(t.percent)}',
@@ -117,7 +117,7 @@ TransferRow rowOfWeb(WebTransferTask t, WebTransferQueue q,
   final s = _webStatus(t.status);
   final label = switch (t.status) {
     WebTaskStatus.queued =>
-      netWaitLabel(q.waitOf(t.id)) ?? (online ? '待機中' : '待機中（オフライン）'),
+      netWaitLabel(q.waitFor(t)) ?? (online ? '待機中' : '待機中（オフライン）'),
     WebTaskStatus.fetching => t.hls && t.hlsTotal > 0
         ? 'ネットから取得中 ${t.hlsSeg}/${t.hlsTotal}'
         : 'ネットから取得中 ${_pct(t.percent)}',

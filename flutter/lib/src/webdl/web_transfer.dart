@@ -577,11 +577,15 @@ class WebTransferQueue extends ChangeNotifier {
     return w == NetWait.wifi || w == NetWait.dataSaver;
   }
 
-  /// 一覧の文言用。順番待ちの行が回線を待っている理由
+  /// 順番待ちの行が回線を待っている理由
   NetWait? waitOf(String id) {
     final t = _find(id);
-    return t == null || t.status != WebTaskStatus.queued ? null : _netWait(t);
+    return t == null ? null : waitFor(t);
   }
+
+  /// 一覧用。行を持っている側が id で引き直すと、全行を作る時に件数の2乗になる
+  NetWait? waitFor(WebTransferTask t) =>
+      t.status == WebTaskStatus.queued ? _netWait(t) : null;
 
   /// Wi‑Fi を待っている件数。別の接続の行は Wi‑Fi に繋いでも動かないので数えない
   int get waitingCount => _tasks

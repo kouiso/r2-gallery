@@ -2174,6 +2174,9 @@ void main() {
     });
 
     test('アプリの取り込みキューは、続きから送る口を持つ', () {
+      // binding は HTTP を常に 400 を返す偽物へ差し替える。戻さないと後ろの試しが偽サーバーに届かない
+      final overrides = HttpOverrides.current;
+      addTearDown(() => HttpOverrides.global = overrides);
       TestWidgetsFlutterBinding.ensureInitialized();
       final app = AppState(api: api, bakedEndpoint: '', bakedToken: '');
       addTearDown(app.dispose);

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:r2_gallery/src/transfer/net_policy.dart';
+import 'package:r2_gallery/src/transfer/transfer_rows.dart';
 import 'package:r2_gallery/src/api/client.dart';
 import 'package:r2_gallery/src/api/models.dart';
 import 'package:r2_gallery/src/offline/offline_screen.dart';
@@ -364,10 +365,34 @@ void main() {
       app.transfers.setNetwork(const NetState(
           online: true, wifi: false, metered: true, dataSaver: false));
       await tester.pumpWidget(_wrap(TransfersDock(app: app, child: const SizedBox())));
+      // 行を開かなくても、バーだけで送っていない事が分かる
+      expect(find.text('Wi‑Fi接続待ち'), findsOneWidget);
+      expect(find.textContaining('残り'), findsNothing);
       await tester.tap(find.text('アップロード中 1件'));
       await tester.pumpAndSettle();
-      expect(find.text('Wi‑Fi接続待ち'), findsOneWidget);
+      expect(find.text('Wi‑Fi接続待ち'), findsNWidgets(2));
       expect(find.text('待機中'), findsNothing);
+    });
+
+    test('回線待ちの行があっても、動いている行がある間は残りを出す', () {
+      TransferRow row(String id, TransferStatus status, {NetWait? wait}) =>
+          TransferRow(
+              id: id,
+              name: id,
+              kind: 'up',
+              status: status,
+              percent: 0,
+              size: 1000,
+              loaded: 0,
+              label: '',
+              wait: wait);
+      final waiting = row('a', TransferStatus.queued, wait: NetWait.wifi);
+      expect(
+          summarizeTransfers([waiting, row('b', TransferStatus.running)])!.detail,
+          '残り 2 KB');
+      expect(
+          summarizeTransfers([waiting, row('b', TransferStatus.paused)])!.detail,
+          'Wi‑Fi接続待ち');
     });
 
     testWidgets('転送が無ければ何も出さない', (tester) async {

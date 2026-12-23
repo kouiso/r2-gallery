@@ -20,6 +20,7 @@ import '../store/listing_cache.dart';
 import '../store/lock_platform.dart';
 import '../store/lock_policy.dart';
 import '../store/pin.dart';
+import '../transfer/net_state.dart';
 import '../transfer/transfer_api.dart';
 import '../transfer/transfer_platform.dart';
 import '../transfer/transfer_queue.dart';
@@ -288,7 +289,7 @@ class AppState extends ChangeNotifier {
 
   bool _transfersWired = false;
   bool _keepAlive = false;
-  StreamSubscription<bool>? _onlineSub;
+  StreamSubscription<NetState>? _onlineSub;
 
   /// 前回の起動で残った転送を戻し、回線とサービスの見張りを始める。何度呼んでも1回だけ。
   void _wireTransfers() {
@@ -296,7 +297,8 @@ class AppState extends ChangeNotifier {
     _transfersWired = true;
     transfers.addListener(_syncKeepAlive);
     webQueue.addListener(_syncKeepAlive);
-    _onlineSub = transferPlatform.online.listen(transfers.setOnline);
+    _onlineSub = transferPlatform.network
+        .listen((s) => transfers.setOnline(s.online));
     unawaited(transfers.restore());
     unawaited(webQueue.restore());
     // 目録を先に読み、一覧で「保存済み」を同期で引けるようにする

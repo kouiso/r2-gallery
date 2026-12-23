@@ -31,10 +31,18 @@ import 'transfer_queue_test.dart' show FakeWorker, MemLedger, until;
 
 class FakePlatform implements TransferPlatform {
   final List<bool> keepAlive = [];
+  final List<int> waiting = [];
   final StreamController<NetState> net =
       StreamController<NetState>.broadcast();
   @override
-  Future<void> setKeepAlive(bool active) async => keepAlive.add(active);
+  Future<void> setKeepAlive(bool active, {int waiting = 0}) async {
+    keepAlive.add(active);
+    this.waiting.add(waiting);
+  }
+
+  @override
+  Future<void> updateKeepAlive({required int waiting}) async =>
+      this.waiting.add(waiting);
   @override
   Stream<NetState> get network => net.stream;
 }

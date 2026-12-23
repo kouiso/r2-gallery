@@ -35,16 +35,21 @@ object TransferBridge {
     fun register(activity: Activity, messenger: BinaryMessenger) {
         val app = activity.applicationContext
         MethodChannel(messenger, "app.r2gallery/transfer").setMethodCallHandler { call, result ->
+            val waiting = call.argument<Number>("waiting")?.toInt()?.coerceAtLeast(0) ?: 0
             when (call.method) {
                 "start" -> {
                     requestNotificationsOnce(activity)
                     try {
-                        TransferService.start(app)
+                        TransferService.start(app, waiting)
                         result.success(null)
                     } catch (e: IllegalStateException) {
                         // Android 12 以降、裏からはサービスを始められない。前面に戻った時の次の切り替えで張り直す
                         result.error("start_failed", e.message, null)
                     }
+                }
+                "update" -> {
+                    TransferService.update(app, waiting)
+                    result.success(null)
                 }
                 "stop" -> {
                     TransferService.stop(app)

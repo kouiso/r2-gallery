@@ -1,0 +1,7 @@
+{
+  "name": "R2 Gallery Capacitor PoC",
+  "integrations": {
+    "capacitor": {}
+  },
+  "type": "react"
+}

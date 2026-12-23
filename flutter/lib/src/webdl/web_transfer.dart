@@ -215,6 +215,9 @@ class WebTransferQueue extends ChangeNotifier {
   bool _disposed = false;
 
   List<WebTransferTask> get tasks => List.unmodifiable(_tasks);
+
+  /// 回線が無い間は新しい行を始めず「待機中」にしておく。
+  bool online = true;
   int get activeCount => _tasks.where((t) => t.active).length;
 
   /// 保存を積む。同じ保存先で処理中の同じ URL は積み直さない。積んだ行を返す。
@@ -548,6 +551,14 @@ class WebTransferQueue extends ChangeNotifier {
   /// 接続が戻った・ロックが解けたあとに、待っている行を動かし直す。
   void wake() => _pump();
 
+  /// 回線の知らせ。動いている行は止めない（切れていれば通信の失敗として返ってくる）。
+  void setOnline(bool value) {
+    if (online == value) return;
+    online = value;
+    _changed();
+    _pump();
+  }
+
   /// 失敗・取り消しの行をやり直す。途中まで落とせていれば続きから取る。
   void retry(String id) {
     final t = _find(id);
@@ -600,9 +611,7 @@ class WebTransferQueue extends ChangeNotifier {
 
   /// 積んだものが全部片付くまで待つ（テスト用）。
   Future<void> idle() {
-    if (_running.isEmpty &&
-        !_tasks.any(
-            (t) => t.status == WebTaskStatus.queued && _forThisConn(t))) {
+    if (_running.isEmpty && !_tasks.any(_startable)) {
       return Future.value();
     }
     final c = Completer<void>();
@@ -657,20 +666,19 @@ class WebTransferQueue extends ChangeNotifier {
     return cur != null && isSameEndpoint(cur.endpoint, e);
   }
 
+  bool _startable(WebTransferTask t) =>
+      online && t.status == WebTaskStatus.queued && _forThisConn(t);
+
   void _pump() {
     for (final t in _tasks) {
       if (_running.length >= parallel) break;
-      if (t.status == WebTaskStatus.queued &&
-          !_running.contains(t.id) &&
-          _forThisConn(t)) {
+      if (!_running.contains(t.id) && _startable(t)) {
         _running.add(t.id);
         unawaited(_run(t));
       }
     }
-    // 別の接続の行は残ったまま数えない。戻した時に動くので待機中とはみなさない
-    if (_running.isEmpty &&
-        !_tasks.any(
-            (t) => t.status == WebTaskStatus.queued && _forThisConn(t))) {
+    // 別の接続や回線待ちの行は残ったまま数えない。戻した時に動くので、待つと終わらない
+    if (_running.isEmpty && !_tasks.any(_startable)) {
       for (final c in _idleWaiters) {
         if (!c.isCompleted) c.complete();
       }
@@ -704,7 +712,19 @@ class WebTransferQueue extends ChangeNotifier {
           ? 0
           : confirmedBytes(t.parts, partSize, await t.staged!.length());
       _changed();
-      await _upload(t, token);
+      // 機内モードや回線の切り替えでは、回線の知らせより先に切断が届く。すぐ失敗にすると
+      // 裏で止まったままになるので待って送り直す。確定済みのパートと送りかけの名前は _upload が拾う
+      final sent = await _withNetRetry(token, () async {
+        _checkCancelled(token);
+        // 待つ間に接続先が替わっていたら、新しい送り先へは送らない（#149）
+        if (!_forThisConn(t)) return false;
+        await _upload(t, token);
+        return true;
+      }, retryable: _isNetworkLoss);
+      if (!sent) {
+        t.status = WebTaskStatus.queued;
+        return;
+      }
       _checkCancelled(token);
       // 履歴と台帳に完了を書き終えてから完了にする。完了にした途端に転送中の通知（サービス）が外れ、
       // 画面の無いエンジンは畳まれる。書き終える前に畳まれると、次の起動で同じ物を取り直してしまう
@@ -728,12 +748,17 @@ class WebTransferQueue extends ChangeNotifier {
         await _dropStaged(t);
         // 通信を待つ間、行の表示と次の行を止めない
         unawaited(_abortSession(t));
+      } else if (!online && _isNetworkLoss(e)) {
+        // 失敗にすると動く行が無くなって裏のサービスが外れ、回線が戻っても前面に出るまで再開しない
+        t.status = WebTaskStatus.queued;
       } else {
         // 落とせた分は残す。再試行は続きから取る／上げ直すだけで済む
         t.status = WebTaskStatus.error;
         t.error = _describe(e);
       }
     } finally {
+      // 待機に戻る行に終わった token を残すと、取り消し・一時停止がそれに向かって効かない
+      t.cancel = null;
       _running.remove(t.id);
       _changed();
       unawaited(_persist());
@@ -817,14 +842,29 @@ class WebTransferQueue extends ChangeNotifier {
     return e is SocketException || e is HttpException || e is TimeoutException;
   }
 
+  // 送信側（API）の失敗は ApiError(status 0) に包まれる。status 0 には設定なし・応答の欠け・
+  // 証明書の誤りも混じるので、回線が戻れば通る見込みのある種類だけを通信断とみなす
+  static const _lostKinds = {
+    'connectionError',
+    'connectionTimeout',
+    'receiveTimeout',
+    'sendTimeout',
+  };
+
+  bool _isNetworkLoss(Object e) =>
+      _isTransient(e) ||
+      (e is ApiError && e.status == 0 && _lostKinds.contains(e.kind));
+
   /// 通信が切れた時は少し待って取り直す。ここでは回線の揺れだけを救い、HTTP エラーは救わない。
-  Future<R> _withNetRetry<R>(CancelToken token, Future<R> Function() body) async {
+  Future<R> _withNetRetry<R>(CancelToken token, Future<R> Function() body,
+      {bool Function(Object e)? retryable}) async {
+    final canRetry = retryable ?? _isTransient;
     var tries = 0;
     while (true) {
       try {
         return await body();
       } catch (e) {
-        if (token.isCancelled || !_isTransient(e) || ++tries > maxNetRetries) {
+        if (token.isCancelled || !canRetry(e) || ++tries > maxNetRetries) {
           rethrow;
         }
         await Future<void>.delayed(retryDelay * tries);

@@ -2107,8 +2107,12 @@ void main() {
         final q = openResumable();
         q.setPolicy(_upOnly);
         q.setNetwork(_mobile);
+        final seen = <WebTaskStatus>{};
+        q.addListener(() => seen.add(q.tasks.single.status));
         final t = q.enqueue('lib', [video('clip.mp4')]).single;
         await settle(q);
+        // 送れない回線なのに「アップロード中」を挟まない
+        expect(seen, isNot(contains(WebTaskStatus.uploading)));
         expect(t.status, WebTaskStatus.queued, reason: t.error);
         expect(t.staged, isNotNull);
         expect(s.objects, isEmpty);

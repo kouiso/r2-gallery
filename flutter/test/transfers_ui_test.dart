@@ -814,6 +814,19 @@ void main() {
       await until(() => app.transfers.tasks.single.status == TransferStatus.done);
     });
 
+    test('取り込みも、最初の回線の知らせを受けるまで取りに行かない', () async {
+      final app = await started(downloadOnly: true);
+      final t = app.webQueue.enqueue('lib', [
+        DetectedItem('${w.base}/m/none.mp4', DetectedKind.video, const {})
+      ]).single;
+      await pause100();
+      expect(t.status, WebTaskStatus.queued);
+      platform.net.add(mobile);
+      await pause100();
+      expect(t.status, WebTaskStatus.queued);
+      expect(app.webQueue.waitOf(t.id), NetWait.wifi);
+    });
+
     test('回線の知らせが来なくても、上限の後は始める', () async {
       FlutterSecureStorage.setMockInitialValues({
         Keys.endpoint: w.base,

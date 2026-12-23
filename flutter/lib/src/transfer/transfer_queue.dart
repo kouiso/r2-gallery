@@ -1348,10 +1348,9 @@ class TransferQueue extends ChangeNotifier {
     // サムネが無くても保存自体は成功。一覧のバックフィルが後で補う
     try {
       final thumb = await maker(File(path), t.mime).timeout(thumbTimeout);
-      // 生成中に止められた・接続先が替わったなら、新しい送り先へは上げない
+      // 生成中に止められた（回線が合わなくなった時も同じ）・接続先が替わったなら上げない。
+      // 回線の分は後で一覧のバックフィルが補う
       if (t._token?.isCancelled == true) return;
-      // 生成の間に回線が合わなくなったら送らない。後で一覧のバックフィルが補う
-      if (_netWait(t) != null) return;
       if (!_forThisConn(t)) return;
       if (thumb != null && thumb.isNotEmpty) await api.putThumb(t.lib, key, thumb);
     } catch (e) {

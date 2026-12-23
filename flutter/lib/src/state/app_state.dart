@@ -340,6 +340,45 @@ class AppState extends ChangeNotifier {
         notifyListeners();
       }();
 
+  Future<void> _netWrites = Future<void>.value();
+
+  /// 戻り値は保存できたか。失敗してもこの起動の間は効かせる
+  Future<bool> setUploadWifiOnly(bool v) => _saveNetPolicy(
+      Keys.uploadWifiOnly,
+      v,
+      (p) => TransferNetPolicy(
+          uploadWifiOnly: v, downloadWifiOnly: p.downloadWifiOnly));
+
+  Future<bool> setDownloadWifiOnly(bool v) => _saveNetPolicy(
+      Keys.downloadWifiOnly,
+      v,
+      (p) => TransferNetPolicy(
+          uploadWifiOnly: p.uploadWifiOnly, downloadWifiOnly: v));
+
+  Future<bool> _saveNetPolicy(String key, bool v,
+      TransferNetPolicy Function(TransferNetPolicy) next) async {
+    // 読み込みが後から終わって、選んだ値を古い値で上書きしないように
+    await loadNetPolicy();
+    netPolicy = next(netPolicy);
+    // 配線前はキューがまだ無い。配線する時にこの値を渡す
+    if (_netLoad != null) {
+      transfers.setPolicy(netPolicy);
+      webQueue.setPolicy(netPolicy);
+    }
+    notifyListeners();
+    // 続けて切り替えた時に、古い値が後から書かれないように順に書く
+    final write =
+        _netWrites.then((_) => _netSettings.set(key, v ? '1' : '0'));
+    _netWrites = write.then<void>((_) {}, onError: (Object _) {});
+    try {
+      await write;
+      return true;
+    } catch (e) {
+      debugPrint('network setting not saved: $e');
+      return false;
+    }
+  }
+
   Future<void> _loadNet() => _netLoad ??= _openNet();
 
   Future<void> _openNet() async {

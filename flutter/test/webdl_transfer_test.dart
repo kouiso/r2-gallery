@@ -58,6 +58,13 @@ class FakeServer {
   bool failAbort = false;
   // このパートは本文を受けた後で接続を切る（送信中に回線が切れた場面を作る）
   int? cutPart;
+  // 切る回数。回線が落ちたままの場面は切り続け、一瞬の切断は 1 にする
+  int cutTimes = 1000;
+  int cuts = 0;
+  // 一括 PUT を保存してから、返事をせずに切る
+  bool cutPutResponse = false;
+  // 毎回、本文の途中で切る
+  final Map<String, int> dropAlways = {};
   // このパートは etag の無い返事をする（通信断ではない失敗）
   int? noEtagPart;
   // このパートは JSON と名乗る壊れた本文を返す（Dio では unknown の失敗になる）
@@ -133,7 +140,7 @@ class FakeServer {
       res.headers.set('Content-Range', 'bytes $start-${data.length - 1}/${data.length}');
     }
     final body = Uint8List.sublistView(data, start, shortBodies[name]);
-    final drop = dropAfter.remove(name);
+    final drop = dropAlways[name] ?? dropAfter.remove(name);
     if (drop != null) {
       onCut?.call();
       // ヘッダだけ正しく出して、本文の途中で接続を切る
@@ -208,6 +215,11 @@ class FakeServer {
       if (existingKeys.contains(key)) return json({'error': 'exists'}, 409);
       objects[key!] = body;
       existingKeys.add(key);
+      if (cutPutResponse) {
+        cutPutResponse = false;
+        (await res.detachSocket(writeHeaders: false)).destroy();
+        return;
+      }
       return json({'key': key, 'size': wrongReceipt ? body.length + 1 : body.length}, 201);
     }
     if (p.endsWith('/objects/multipart') && r.method == 'POST') {
@@ -227,8 +239,8 @@ class FakeServer {
       }
       final n = int.parse(r.uri.queryParameters['part']!);
       if (n == stallPart) return;
-      if (n == cutPart) {
-        cutPart = null;
+      if (n == cutPart && cuts < cutTimes) {
+        cuts++;
         onCut?.call();
         (await res.detachSocket(writeHeaders: false)).destroy();
         return;
@@ -1147,7 +1159,7 @@ void main() {
         s.objects['downloads/clip.mp4'] = data;
         s.existingKeys.add('downloads/clip.mp4');
         if (failure == '途中切断') {
-          s.dropAfter['downloads/clip.mp4'] = 1500;
+          s.dropAlways['downloads/clip.mp4'] = 1500;
         } else if (failure == '短い応答') {
           s.shortBodies['downloads/clip.mp4'] = 1500;
         } else {
@@ -1168,6 +1180,7 @@ void main() {
 
         s.failStatus.clear();
         s.shortBodies.clear();
+        s.dropAlways.clear();
         q.retry(q.tasks.single.id);
         await settle(q);
         expect(q.tasks.single.status, WebTaskStatus.done);
@@ -1427,11 +1440,12 @@ void main() {
     // 8MB のパート3つ分。送信を途中で止められる大きさにする
     const big = 24 * 1024 * 1024;
 
-    WebTransferQueue openResumable({Connection? Function()? connOf}) {
+    WebTransferQueue openResumable(
+        {Connection? Function()? connOf, Duration retryDelay = Duration.zero}) {
       final q = WebTransferQueue(
         api: api,
         transferApi: ApiClientTransferApi(api),
-        retryDelay: Duration.zero,
+        retryDelay: retryDelay,
         ledger: ledger,
         persistentStageDir: () async => stage,
         connOf: connOf,
@@ -1784,6 +1798,7 @@ void main() {
       expect(s.partNumbers, [1, 2]);
       expect(File('${stage.path}/wold_1.mp4').existsSync(), isTrue);
 
+      s.cutPart = null;
       r.q.setOnline(true);
       await settle(r.q);
       expect(r.t.status, WebTaskStatus.done, reason: r.t.error);
@@ -1805,6 +1820,7 @@ void main() {
       final r = await cutWhileSending();
       r.q.pause(r.t.id);
       expect(r.t.status, WebTaskStatus.paused);
+      s.cutPart = null;
       r.q.setOnline(true);
       await settle(r.q);
       expect(r.t.status, WebTaskStatus.paused);
@@ -1818,7 +1834,7 @@ void main() {
       await stageBytes(5000);
       s.objects['downloads/clip.mp4'] = _bytes(5000);
       s.existingKeys.add('downloads/clip.mp4');
-      s.dropAfter['downloads/clip.mp4'] = 100;
+      s.dropAlways['downloads/clip.mp4'] = 100;
       ledger.value = jsonEncode([
         row(url: video('clip.mp4').url, pendingKey: 'downloads/clip.mp4', keyAttempt: 1)
       ]);
@@ -1827,6 +1843,7 @@ void main() {
       await q.restore();
       await settle(q);
       expect(q.tasks.single.status, WebTaskStatus.queued, reason: q.tasks.single.error);
+      s.dropAlways.clear();
       q.setOnline(true);
       await settle(q);
       expect(q.tasks.single.status, WebTaskStatus.done, reason: q.tasks.single.error);
@@ -1896,6 +1913,104 @@ void main() {
       expect(t.status, WebTaskStatus.done, reason: t.error);
       expect(s.rangesSeen['a.ts'], hasLength(1));
       expect(s.objects[t.key], [..._bytes(100, 1), ..._bytes(100, 2)]);
+    });
+
+    /// 24MB の取得済みの行を、パート 3 が [times] 回切れる送り先へ送り始める。
+    Future<({WebTransferQueue q, WebTransferTask t, Uint8List data, List<WebTaskStatus> seen})>
+        sendWithDrops(int times,
+            {Duration retryDelay = Duration.zero,
+            Connection? Function()? connOf}) async {
+      final data = _bytes(big);
+      await stage.create(recursive: true);
+      File('${stage.path}/wold_1.mp4').writeAsBytesSync(data);
+      ledger.value = jsonEncode([
+        {
+          ...row(url: video('clip.mp4').url),
+          if (connOf != null) 'connEndpoint': s.base,
+        }
+      ]);
+      s.cutPart = 3;
+      s.cutTimes = times;
+      final q = openResumable(retryDelay: retryDelay, connOf: connOf);
+      final seen = <WebTaskStatus>[];
+      q.addListener(() {
+        if (q.tasks.isNotEmpty) seen.add(q.tasks.single.status);
+      });
+      await q.restore();
+      return (q: q, t: q.tasks.single, data: data, seen: seen);
+    }
+
+    test('送信中に一度切れても、失敗にせず次のパートから送る', () async {
+      final r = await sendWithDrops(1);
+      await settle(r.q);
+      expect(r.t.status, WebTaskStatus.done, reason: r.t.error);
+      expect(r.seen, isNot(contains(WebTaskStatus.error)));
+      expect(s.partNumbers, [1, 2, 3]);
+      expect(s.multipartCreates, 1);
+      expect(s.objects.keys, ['downloads/clip.mp4']);
+      expect(s.objects['downloads/clip.mp4'], r.data);
+    });
+
+    test('一括送信の応答だけ落ちた時は、照合して送信済みにする', () async {
+      await stageBytes(5000);
+      ledger.value = jsonEncode([row(url: video('clip.mp4').url)]);
+      s.cutPutResponse = true;
+      final q = openResumable();
+      await q.restore();
+      await settle(q);
+      expect(q.tasks.single.status, WebTaskStatus.done, reason: q.tasks.single.error);
+      expect(q.tasks.single.key, 'downloads/clip.mp4');
+      expect(s.objectPuts, 1);
+      expect(s.objects.keys, ['downloads/clip.mp4']);
+    });
+
+    const wait = Duration(milliseconds: 200);
+
+    test('切断が回線の知らせより先に来ても、待つ間にオフラインと分かれば待機に戻る', () async {
+      final r = await sendWithDrops(1000, retryDelay: wait);
+      await waitUntil(() => s.cuts == 1);
+      r.q.setOnline(false);
+      await settle(r.q);
+      expect(r.t.status, WebTaskStatus.queued, reason: r.t.error);
+      expect(s.cuts, 1 + r.q.maxNetRetries);
+      expect(r.t.uploadId, isNotNull);
+      expect(checkpointed(), 2);
+    });
+
+    test('オンラインのまま送信の切断が尽きたら今通り失敗', () async {
+      final r = await sendWithDrops(1000);
+      await settle(r.q);
+      expect(r.t.status, WebTaskStatus.error);
+      expect(s.cuts, 1 + r.q.maxNetRetries);
+    });
+
+    for (final op in ['取り消し', '一時停止']) {
+      test('送信の取り直しを待つ間の$opは、送り直さずに効く', () async {
+        final r = await sendWithDrops(1, retryDelay: wait);
+        await waitUntil(() => s.cuts == 1);
+        // 切れた通知が届いて待ちに入ってから頼む
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        op == '取り消し' ? r.q.cancel(r.t.id) : r.q.pause(r.t.id);
+        await settle(r.q);
+        expect(r.t.status,
+            op == '取り消し' ? WebTaskStatus.cancelled : WebTaskStatus.paused);
+        expect(s.partNumbers, [1, 2]);
+        expect(s.objects, isEmpty);
+      });
+    }
+
+    test('送信の取り直しを待つ間に接続先が替わったら、送らずに待機へ戻す', () async {
+      var conn = Connection(s.base, 'tok');
+      final r = await sendWithDrops(1, retryDelay: wait, connOf: () => conn);
+      await waitUntil(() => s.cuts == 1);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      // 同じサーバーを別名で指し、送ってしまえば届く状態にする
+      conn = Connection(s.base.replaceFirst('127.0.0.1', 'localhost'), 'tok');
+      api.setConnection(conn);
+      await settle(r.q);
+      expect(r.t.status, WebTaskStatus.queued, reason: r.t.error);
+      expect(s.partNumbers, [1, 2]);
+      expect(s.objects, isEmpty);
     });
 
     test('何度呼んでも戻すのは1回だけ', () async {

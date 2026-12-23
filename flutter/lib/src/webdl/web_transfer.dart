@@ -712,7 +712,19 @@ class WebTransferQueue extends ChangeNotifier {
           ? 0
           : confirmedBytes(t.parts, partSize, await t.staged!.length());
       _changed();
-      await _upload(t, token);
+      // 機内モードや回線の切り替えでは、回線の知らせより先に切断が届く。すぐ失敗にすると
+      // 裏で止まったままになるので待って送り直す。確定済みのパートと送りかけの名前は _upload が拾う
+      final sent = await _withNetRetry(token, () async {
+        _checkCancelled(token);
+        // 待つ間に接続先が替わっていたら、新しい送り先へは送らない（#149）
+        if (!_forThisConn(t)) return false;
+        await _upload(t, token);
+        return true;
+      }, retryable: _isNetworkLoss);
+      if (!sent) {
+        t.status = WebTaskStatus.queued;
+        return;
+      }
       _checkCancelled(token);
       // 履歴と台帳に完了を書き終えてから完了にする。完了にした途端に転送中の通知（サービス）が外れ、
       // 画面の無いエンジンは畳まれる。書き終える前に畳まれると、次の起動で同じ物を取り直してしまう
@@ -844,13 +856,15 @@ class WebTransferQueue extends ChangeNotifier {
       (e is ApiError && e.status == 0 && _lostKinds.contains(e.kind));
 
   /// 通信が切れた時は少し待って取り直す。ここでは回線の揺れだけを救い、HTTP エラーは救わない。
-  Future<R> _withNetRetry<R>(CancelToken token, Future<R> Function() body) async {
+  Future<R> _withNetRetry<R>(CancelToken token, Future<R> Function() body,
+      {bool Function(Object e)? retryable}) async {
+    final canRetry = retryable ?? _isTransient;
     var tries = 0;
     while (true) {
       try {
         return await body();
       } catch (e) {
-        if (token.isCancelled || !_isTransient(e) || ++tries > maxNetRetries) {
+        if (token.isCancelled || !canRetry(e) || ++tries > maxNetRetries) {
           rethrow;
         }
         await Future<void>.delayed(retryDelay * tries);

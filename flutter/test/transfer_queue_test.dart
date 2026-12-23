@@ -4,6 +4,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:r2_gallery/src/transfer/net_policy.dart';
+import 'package:r2_gallery/src/transfer/net_state.dart';
 import 'package:r2_gallery/src/api/client.dart';
 import 'package:r2_gallery/src/api/models.dart';
 import 'package:r2_gallery/src/offline/offline_store.dart';
@@ -421,6 +423,15 @@ final class _HangDeleteOverrides extends IOOverrides {
       ? _HangDeleteFile(super.createFile(path), never)
       : super.createFile(path);
 }
+
+const _wifi =
+    NetState(online: true, wifi: true, metered: false, dataSaver: false);
+const _mobile =
+    NetState(online: true, wifi: false, metered: true, dataSaver: false);
+const _saver =
+    NetState(online: true, wifi: false, metered: true, dataSaver: true);
+const _upOnly = TransferNetPolicy(uploadWifiOnly: true);
+const _downOnly = TransferNetPolicy(downloadWifiOnly: true);
 
 void main() {
   late FakeWorker w;
@@ -2277,6 +2288,256 @@ void main() {
               q.tasks.single.status == TransferStatus.done,
           what: 'done');
       expect(await offline.readBytes('lib', 'a.heic'), bytesOf(900));
+    });
+  });
+
+  group('回線の条件（#27）', () {
+    UploadSource mem(String name, int n, {String mime = 'video/mp4'}) =>
+        UploadSource(name: name, size: n, mime: mime, bytes: bytesOf(n));
+
+    /// 3 パートの行を、パート 2 の返事が来ない所まで送る。
+    Future<TransferQueue> stallAtPart2() async {
+      w.holdPart = 2;
+      final q = make();
+      await q.restore();
+      await q.enqueueUploads('lib', [
+        UploadSource(
+            name: 'a.mp4',
+            size: 3000,
+            mime: 'video/mp4',
+            path: await source('a.mp4', bytesOf(3000))),
+      ]);
+      await until(() => w.partsRequested.length == 2 &&
+          q.tasks.single.parts.length == 1);
+      return q;
+    }
+
+    Future<void> finish(TransferQueue q) async {
+      await until(() => q.tasks.single.status == TransferStatus.done);
+      await q.idle();
+      expect(w.objects['a.mp4'], bytesOf(3000));
+      expect(w.creates, 1);
+      expect(w.aborts, isEmpty);
+    }
+
+    test('Wi‑Fi 限定のアップロードは Wi‑Fi に戻るまで始めない', () async {
+      final q = make();
+      await q.restore();
+      q.setPolicy(_upOnly);
+      q.setNetwork(_mobile);
+      await q.enqueueUploads('lib', [mem('a.jpg', 3, mime: 'image/jpeg')]);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      final t = q.tasks.single;
+      expect(t.status, TransferStatus.queued);
+      expect(w.objects, isEmpty);
+      expect(q.waitOf(t.id), NetWait.wifi);
+      expect(q.waitingCount, 1);
+      q.setNetwork(_wifi);
+      await until(() => t.status == TransferStatus.done);
+      expect(q.waitingCount, 0);
+      expect(w.objects['a.jpg'], bytesOf(3));
+    });
+
+    test('端末内への退避は回線の条件で止めない', () async {
+      final q = make();
+      await q.restore();
+      q.setPolicy(_upOnly);
+      q.setNetwork(_mobile);
+      await q.enqueueUploads('lib', [
+        UploadSource(
+            name: 'a.jpg',
+            size: 3,
+            mime: 'image/jpeg',
+            path: await source('a.jpg', bytesOf(3))),
+      ]);
+      final t = q.tasks.single;
+      await until(() => t.status == TransferStatus.queued);
+      expect(t.stagedPath, isNotNull);
+      expect(File(t.stagedPath!).existsSync(), isTrue);
+      expect(q.waitOf(t.id), NetWait.wifi);
+      expect(w.objects, isEmpty);
+    });
+
+    test('設定をオフにすると、モバイル回線のまますぐ始まる', () async {
+      final q = make();
+      await q.restore();
+      q.setPolicy(_upOnly);
+      q.setNetwork(_mobile);
+      await q.enqueueUploads('lib', [mem('a.jpg', 3, mime: 'image/jpeg')]);
+      q.setPolicy(const TransferNetPolicy());
+      await until(() => q.tasks.single.status == TransferStatus.done);
+    });
+
+    test('送信中にモバイル回線へ替わったら待機に戻り、確定したパートは残る', () async {
+      final q = await stallAtPart2();
+      q.setPolicy(_upOnly);
+      q.setNetwork(_mobile);
+      final t = q.tasks.single;
+      expect(t.status, TransferStatus.queued);
+      await q.idle();
+      expect(t.status, TransferStatus.queued);
+      expect(t.parts, hasLength(1));
+      expect(t.uploadId, isNotNull);
+      expect(File(t.stagedPath!).existsSync(), isTrue);
+      expect((jsonDecode(ledger.rows[t.id]!) as Map)['status'], 'queued');
+      w.holdPart = null;
+      q.setNetwork(_wifi);
+      await finish(q);
+      expect(w.partsRequested, ['up1#1', 'up1#2', 'up1#2', 'up1#3']);
+    });
+
+    test('止まり切る前に Wi‑Fi が戻っても、1回だけ再開する', () async {
+      final q = await stallAtPart2();
+      q.setPolicy(_upOnly);
+      w.holdPart = null;
+      q.setNetwork(_mobile);
+      q.setNetwork(_wifi);
+      await finish(q);
+      expect(w.partsRequested, ['up1#1', 'up1#2', 'up1#2', 'up1#3']);
+    });
+
+    for (final netFirst in [true, false]) {
+      final order = netFirst ? '回線で止めた直後' : '回線で止める直前';
+      test('$orderの一時停止は、Wi‑Fi が戻っても止まったまま', () async {
+        final q = await stallAtPart2();
+        q.setPolicy(_upOnly);
+        final id = q.tasks.single.id;
+        if (netFirst) q.setNetwork(_mobile);
+        q.pause(id);
+        if (!netFirst) q.setNetwork(_mobile);
+        w.holdPart = null;
+        q.setNetwork(_wifi);
+        await q.idle();
+        expect(q.tasks.single.status, TransferStatus.paused);
+        q.resume(id);
+        await finish(q);
+      });
+
+      test('$orderの取り消しは、行も送りかけも片付ける', () async {
+        final q = await stallAtPart2();
+        q.setPolicy(_upOnly);
+        final id = q.tasks.single.id;
+        if (netFirst) q.setNetwork(_mobile);
+        final done = q.cancel(id);
+        if (!netFirst) q.setNetwork(_mobile);
+        w.holdPart = null;
+        q.setNetwork(_wifi);
+        await done;
+        await q.idle();
+        expect(q.tasks, isEmpty);
+        expect(ledger.rows, isEmpty);
+        expect(w.objects, isEmpty);
+        expect(w.aborts, hasLength(1));
+      });
+    }
+
+    test('オフラインの知らせでは止めず、モバイル回線になった時点で止める', () async {
+      final q = await stallAtPart2();
+      q.setPolicy(_upOnly);
+      q.setNetwork(NetState.offline);
+      expect(q.tasks.single.status, TransferStatus.running);
+      q.setNetwork(_mobile);
+      expect(q.tasks.single.status, TransferStatus.queued);
+      w.holdPart = null;
+      q.setNetwork(_wifi);
+      await finish(q);
+    });
+
+    test('省データで裏に回ると止め、前面に戻ると再開する', () async {
+      final q = await stallAtPart2();
+      q.setNetwork(_saver);
+      expect(q.tasks.single.status, TransferStatus.running);
+      q.setForeground(false);
+      final t = q.tasks.single;
+      expect(t.status, TransferStatus.queued);
+      expect(q.waitOf(t.id), NetWait.dataSaver);
+      // Wi‑Fi を待つ件数には数えない
+      expect(q.waitingCount, 0);
+      w.holdPart = null;
+      q.setForeground(true);
+      await finish(q);
+    });
+
+    test('通信の失敗の後の取り直しは、モバイル回線では始めない', () async {
+      w.failPutStatus = 0;
+      final dead = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final deadPort = dead.port;
+      await dead.close();
+      api.setConnection(Connection('http://127.0.0.1:$deadPort', 'tok'));
+      final q = make();
+      await q.restore();
+      await q.enqueueUploads('lib', [mem('a.jpg', 3, mime: 'image/jpeg')]);
+      await until(() => q.tasks.single.status == TransferStatus.queued);
+      q.setPolicy(_upOnly);
+      q.setNetwork(_mobile);
+      api.setConnection(Connection(w.base, 'tok'));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(w.objects, isEmpty);
+      q.setNetwork(_wifi);
+      await until(() => q.tasks.single.status == TransferStatus.done);
+    });
+
+    test('サムネを作る間にモバイル回線へ替わったら、サムネは送らない', () async {
+      final made = Completer<void>();
+      final release = Completer<Uint8List?>();
+      final q = make(makeThumb: (file, mime) {
+        made.complete();
+        return release.future;
+      });
+      await q.restore();
+      q.setPolicy(_upOnly);
+      await q.enqueueUploads('lib', [
+        UploadSource(
+            name: 'a.jpg',
+            size: 3,
+            mime: 'image/jpeg',
+            path: await source('a.jpg', bytesOf(3))),
+      ]);
+      await made.future;
+      q.setNetwork(_mobile);
+      release.complete(bytesOf(2));
+      await until(() => q.tasks.single.status == TransferStatus.done);
+      expect(w.thumbs, isEmpty);
+    });
+
+    test('完了待ちの行は止めない', () async {
+      await IOOverrides.runWithIOOverrides(() async {
+        final q = make();
+        await q.restore();
+        q.setPolicy(_upOnly);
+        await q.enqueueUploads('lib', [
+          UploadSource(
+              name: 'a.jpg',
+              size: 3,
+              mime: 'image/jpeg',
+              path: await source('a.jpg', bytesOf(3))),
+        ]);
+        final t = q.tasks.single;
+        await until(() => q.isCompleting(t.id));
+        q.setNetwork(_mobile);
+        expect(t.status, TransferStatus.running);
+        await until(() => t.status == TransferStatus.done);
+      }, _SlowDeleteOverrides(const Duration(milliseconds: 500)));
+    });
+
+    test('オフライン保存はダウンロードの設定で待つ', () async {
+      w.media['x.jpg'] = bytesOf(100);
+      final q = make();
+      await q.restore();
+      q.setPolicy(_downOnly);
+      q.setNetwork(_mobile);
+      await q.enqueueDownloads('lib', [
+        MediaItem(key: 'x.jpg', type: 'image', url: '${w.base}/m/x.jpg'),
+      ]);
+      await q.enqueueUploads('lib', [mem('a.jpg', 3, mime: 'image/jpeg')]);
+      final down = q.tasks.firstWhere((t) => !t.isUpload);
+      final up = q.tasks.firstWhere((t) => t.isUpload);
+      await until(() => up.status == TransferStatus.done);
+      expect(down.status, TransferStatus.queued);
+      expect(q.waitOf(down.id), NetWait.wifi);
+      q.setNetwork(_wifi);
+      await until(() => down.status == TransferStatus.done);
+      expect(await offline.readBytes('lib', 'x.jpg'), bytesOf(100));
     });
   });
 }

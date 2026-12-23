@@ -5,6 +5,8 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:r2_gallery/src/transfer/net_policy.dart';
+import 'package:r2_gallery/src/transfer/net_state.dart';
 import 'package:r2_gallery/src/api/client.dart';
 import 'package:r2_gallery/src/api/models.dart';
 import 'package:r2_gallery/src/state/app_state.dart';
@@ -402,6 +404,32 @@ class MemLedger implements LedgerStore {
 
 Uint8List _bytes(int n, [int seed = 7]) =>
     Uint8List.fromList(List.generate(n, (i) => (i * 31 + seed) & 0xff));
+
+/// 指定した中身の書き込みを1回だけ止める台帳。書き込み中の操作を作る。
+class GatedLedger extends MemLedger {
+  GatedLedger(this.holdWhen);
+  final bool Function(String value) holdWhen;
+  final Completer<void> held = Completer<void>();
+  final Completer<void> release = Completer<void>();
+
+  @override
+  Future<void> write(String v) async {
+    if (!held.isCompleted && holdWhen(v)) {
+      held.complete();
+      await release.future;
+    }
+    await super.write(v);
+  }
+}
+
+const _wifi =
+    NetState(online: true, wifi: true, metered: false, dataSaver: false);
+const _mobile =
+    NetState(online: true, wifi: false, metered: true, dataSaver: false);
+const _saver =
+    NetState(online: true, wifi: false, metered: true, dataSaver: true);
+const _upOnly = TransferNetPolicy(uploadWifiOnly: true);
+const _downOnly = TransferNetPolicy(downloadWifiOnly: true);
 
 void main() {
   late FakeServer s;
@@ -1473,16 +1501,22 @@ void main() {
     const big = 24 * 1024 * 1024;
 
     WebTransferQueue openResumable(
-        {Connection? Function()? connOf, Duration retryDelay = Duration.zero}) {
+        {Connection? Function()? connOf,
+        Duration retryDelay = Duration.zero,
+        ThumbMaker? makeThumb,
+        WebHistoryStore? history}) {
       final q = WebTransferQueue(
         api: api,
+        makeThumb: makeThumb,
         transferApi: ApiClientTransferApi(api),
         retryDelay: retryDelay,
         ledger: ledger,
         persistentStageDir: () async => stage,
         connOf: connOf,
-        history: WebHistoryStore(
-            read: () async => historyJson, write: (v) async => historyJson = v),
+        history: history ??
+            WebHistoryStore(
+                read: () async => historyJson,
+                write: (v) async => historyJson = v),
       );
       opened.add(q);
       return q;
@@ -2140,6 +2174,9 @@ void main() {
     });
 
     test('アプリの取り込みキューは、続きから送る口を持つ', () {
+      // binding は HTTP を常に 400 を返す偽物へ差し替える。戻さないと後ろの試しが偽サーバーに届かない
+      final overrides = HttpOverrides.current;
+      addTearDown(() => HttpOverrides.global = overrides);
       TestWidgetsFlutterBinding.ensureInitialized();
       final app = AppState(api: api, bakedEndpoint: '', bakedToken: '');
       addTearDown(app.dispose);
@@ -2155,6 +2192,302 @@ void main() {
       await Future.wait([q.restore(), q.restore()]);
       await q.restore();
       expect(q.tasks, hasLength(1));
+    });
+
+    group('回線の条件（#27）', () {
+      /// 24MB の取得済みの行を、パート 2 の返事が来ない所まで送る。
+      Future<({WebTransferQueue q, WebTransferTask t, Uint8List data})>
+          stallSending() async {
+        final r = await sendUntilStalled(confirmed: 1);
+        // 台帳の確定の後、次のパートが通信中になるまで待つ
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        r.q.setPolicy(_upOnly);
+        return (q: r.q, t: r.q.tasks.single, data: r.data);
+      }
+
+      Future<void> finish(
+          ({WebTransferQueue q, WebTransferTask t, Uint8List data}) r) async {
+        await settle(r.q);
+        expect(r.t.status, WebTaskStatus.done, reason: r.t.error);
+        expect(s.partNumbers, [1, 2, 3]);
+        expect(s.multipartCreates, 1);
+        expect(s.multipartAborts, 0);
+        expect(s.objects['downloads/clip.mp4'], r.data);
+      }
+
+      test('取り込みの取得はダウンロード、送信はアップロードの設定で待つ', () async {
+        s.media['clip.mp4'] = _bytes(5000);
+        await stageBytes(5000);
+        ledger.value = jsonEncode([
+          row(url: video('old.mp4').url, name: 'old.mp4'),
+        ]);
+        final q = openResumable();
+        q.setPolicy(_downOnly);
+        q.setNetwork(_mobile);
+        await q.restore();
+        final t = q.enqueue('lib', [video('clip.mp4')]).single;
+        await settle(q);
+        final staged = q.tasks.firstWhere((e) => e.id == 'wold_1');
+        expect(staged.status, WebTaskStatus.done, reason: staged.error);
+        expect(t.status, WebTaskStatus.queued);
+        expect(q.waitOf(t.id), NetWait.wifi);
+        expect(q.waitingCount, 1);
+        expect(s.mediaRequests, isEmpty);
+        q.setNetwork(_wifi);
+        await settle(q);
+        expect(t.status, WebTaskStatus.done, reason: t.error);
+      });
+
+      test('取得できて送信できない時は、取り終えてから待つ', () async {
+        s.media['clip.mp4'] = _bytes(5000);
+        final q = openResumable();
+        q.setPolicy(_upOnly);
+        q.setNetwork(_mobile);
+        final seen = <WebTaskStatus>{};
+        q.addListener(() => seen.add(q.tasks.single.status));
+        final t = q.enqueue('lib', [video('clip.mp4')]).single;
+        await settle(q);
+        // 送れない回線なのに「アップロード中」を挟まない
+        expect(seen, isNot(contains(WebTaskStatus.uploading)));
+        expect(t.status, WebTaskStatus.queued, reason: t.error);
+        expect(t.staged, isNotNull);
+        expect(s.objects, isEmpty);
+        expect(s.thumbs, isEmpty);
+        expect(q.waitOf(t.id), NetWait.wifi);
+        expect((ledger.rows.single as Map)['fetched'], isTrue);
+        q.setNetwork(_wifi);
+        await settle(q);
+        expect(t.status, WebTaskStatus.done, reason: t.error);
+        expect(s.rangesSeen['clip.mp4'], hasLength(1));
+      });
+
+      test('取り終えた記録を書く間の取り消しは、送信待ちに化けない', () async {
+        s.media['clip.mp4'] = _bytes(5000);
+        final gated = GatedLedger((v) => v.contains('"fetched":true'));
+        final q = WebTransferQueue(
+          api: api,
+          ledger: gated,
+          persistentStageDir: () async => stage,
+          history: WebHistoryStore(
+              read: () async => historyJson, write: (v) async => historyJson = v),
+        );
+        opened.add(q);
+        q.setPolicy(_upOnly);
+        q.setNetwork(_mobile);
+        final t = q.enqueue('lib', [video('clip.mp4')]).single;
+        await gated.held.future;
+        q.cancel(t.id);
+        gated.release.complete();
+        await settle(q);
+        expect(t.status, WebTaskStatus.cancelled);
+      });
+
+      test('取得中にモバイル回線へ替わったら待機に戻り、続きから取る', () async {
+        final data = _bytes(100 * 1024);
+        s.media['slow.mp4'] = data;
+        s.slow.add('slow.mp4');
+        final q = openResumable();
+        q.setPolicy(_downOnly);
+        final t = q.enqueue('lib', [video('slow.mp4')]).single;
+        await waitUntil(() => t.loaded >= 8192);
+        q.setNetwork(_mobile);
+        await settle(q);
+        expect(t.status, WebTaskStatus.queued, reason: t.error);
+        expect(t.error, isNull);
+        final partial = File('${stage.path}/${t.id}.mp4').lengthSync();
+        expect(partial, greaterThan(0));
+        s.slow.clear();
+        q.setNetwork(_wifi);
+        await settle(q);
+        expect(t.status, WebTaskStatus.done, reason: t.error);
+        expect(s.rangesSeen['slow.mp4']!.last, 'bytes=$partial-');
+        expect(s.objects[t.key], data);
+      });
+
+      test('送信中にモバイル回線へ替わったら待機に戻り、確定したパートから送る', () async {
+        final r = await stallSending();
+        r.q.setNetwork(_mobile);
+        await settle(r.q);
+        expect(r.t.status, WebTaskStatus.queued, reason: r.t.error);
+        expect(r.t.uploadId, isNotNull);
+        expect(r.t.parts, hasLength(1));
+        expect(r.t.pendingKey, 'downloads/clip.mp4');
+        expect(File('${stage.path}/wold_1.mp4').existsSync(), isTrue);
+        s.stallPart = null;
+        r.q.setNetwork(_wifi);
+        await finish(r);
+      });
+
+      test('止まり切る前に Wi‑Fi が戻っても、1回だけ再開する', () async {
+        final r = await stallSending();
+        s.stallPart = null;
+        r.q.setNetwork(_mobile);
+        r.q.setNetwork(_wifi);
+        await finish(r);
+      });
+
+      for (final netFirst in [true, false]) {
+        final order = netFirst ? '回線で止めた直後' : '回線で止める直前';
+        test('$orderの一時停止は、Wi‑Fi が戻っても止まったまま', () async {
+          final r = await stallSending();
+          if (netFirst) r.q.setNetwork(_mobile);
+          r.q.pause(r.t.id);
+          if (!netFirst) r.q.setNetwork(_mobile);
+          s.stallPart = null;
+          r.q.setNetwork(_wifi);
+          await settle(r.q);
+          expect(r.t.status, WebTaskStatus.paused);
+          r.q.resume(r.t.id);
+          await finish(r);
+        });
+
+        test('$orderの取り消しは、取り消しになる', () async {
+          final r = await stallSending();
+          if (netFirst) r.q.setNetwork(_mobile);
+          r.q.cancel(r.t.id);
+          if (!netFirst) r.q.setNetwork(_mobile);
+          s.stallPart = null;
+          r.q.setNetwork(_wifi);
+          await settle(r.q);
+          expect(r.t.status, WebTaskStatus.cancelled);
+          await waitUntil(() => s.multipartAborts == 1);
+          expect(s.objects, isEmpty);
+        });
+      }
+
+      test('オフラインの知らせでは止めず、モバイル回線になった時点で止める', () async {
+        final r = await stallSending();
+        r.q.setNetwork(NetState.offline);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(r.t.status, WebTaskStatus.uploading);
+        r.q.setNetwork(_mobile);
+        await settle(r.q);
+        expect(r.t.status, WebTaskStatus.queued, reason: r.t.error);
+        s.stallPart = null;
+        r.q.setNetwork(_wifi);
+        await finish(r);
+      });
+
+      test('取得の取り直しを待つ間に合わなくなったら、次の取得を出さない', () async {
+        final fetcher = DroppingFetcher();
+        final q = WebTransferQueue(
+          api: api,
+          fetcher: fetcher,
+          retryDelay: const Duration(milliseconds: 200),
+          ledger: ledger,
+          persistentStageDir: () async => stage,
+          history: WebHistoryStore(
+              read: () async => historyJson, write: (v) async => historyJson = v),
+        );
+        opened.add(q);
+        q.setPolicy(_downOnly);
+        final t = q.enqueue('lib', [video('clip.mp4')]).single;
+        await waitUntil(() => fetcher.calls == 1);
+        q.setNetwork(_mobile);
+        await settle(q);
+        expect(t.status, WebTaskStatus.queued, reason: t.error);
+        expect(fetcher.calls, 1);
+      });
+
+      test('HLS の区間の取り直しを待つ間に合わなくなったら、次の取得を出さない', () async {
+        s.text['v.m3u8'] =
+            '#EXTM3U\n#EXTINF:1,\na.ts\n#EXTINF:1,\nb.ts\n#EXT-X-ENDLIST\n';
+        s.media['a.ts'] = _bytes(100, 1);
+        final fetcher = DroppingFetcher()..deadSegment = 'b.ts';
+        final q = WebTransferQueue(
+          api: api,
+          fetcher: fetcher,
+          retryDelay: const Duration(milliseconds: 200),
+          ledger: ledger,
+          persistentStageDir: () async => stage,
+          history: WebHistoryStore(
+              read: () async => historyJson, write: (v) async => historyJson = v),
+        );
+        opened.add(q);
+        q.setPolicy(_downOnly);
+        final t = q.enqueue('lib', [
+          DetectedItem('${s.base}/m/v.m3u8', DetectedKind.hls, const {})
+        ]).single;
+        await waitUntil(() => fetcher.segmentCalls == 1);
+        q.setNetwork(_mobile);
+        await settle(q);
+        expect(t.status, WebTaskStatus.queued, reason: t.error);
+        expect(t.hlsSeg, 1);
+        expect(fetcher.segmentCalls, 1);
+      });
+
+      test('送信の取り直しを待つ間に合わなくなったら、次のパートを出さない', () async {
+        final r = await sendWithDrops(1, retryDelay: wait);
+        await waitUntil(() => s.cuts == 1);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        r.q.setPolicy(_upOnly);
+        r.q.setNetwork(_mobile);
+        await settle(r.q);
+        expect(r.t.status, WebTaskStatus.queued, reason: r.t.error);
+        expect(s.partNumbers, [1, 2]);
+        expect(s.cuts, 1);
+        r.q.setNetwork(_wifi);
+        await settle(r.q);
+        expect(r.t.status, WebTaskStatus.done, reason: r.t.error);
+        expect(s.partNumbers, [1, 2, 3]);
+      });
+
+      test('サムネを作る間にモバイル回線へ替わったら、サムネを送らず完了にする', () async {
+        await stageBytes(5000);
+        ledger.value = jsonEncode([row(url: video('clip.mp4').url)]);
+        final made = Completer<void>();
+        final release = Completer<Uint8List?>();
+        final q = openResumable(makeThumb: (file, mime) {
+          made.complete();
+          return release.future;
+        });
+        q.setPolicy(_upOnly);
+        await q.restore();
+        await made.future;
+        q.setNetwork(_mobile);
+        release.complete(_bytes(3));
+        await settle(q);
+        expect(q.tasks.single.status, WebTaskStatus.done,
+            reason: q.tasks.single.error);
+        expect(s.thumbs, isEmpty);
+        expect(s.objectPuts, 1);
+      });
+
+      test('完了の記録を書いている行は止めない', () async {
+        await stageBytes(5000);
+        ledger.value = jsonEncode([row(url: video('clip.mp4').url)]);
+        final writing = Completer<void>();
+        final release = Completer<void>();
+        final q = openResumable(
+            history: WebHistoryStore(
+                read: () async => historyJson,
+                write: (v) async {
+                  writing.complete();
+                  await release.future;
+                  historyJson = v;
+                }));
+        q.setPolicy(_upOnly);
+        await q.restore();
+        await writing.future;
+        q.setNetwork(_mobile);
+        release.complete();
+        await settle(q);
+        expect(q.tasks.single.status, WebTaskStatus.done);
+      });
+
+      test('省データで裏に回ると止め、前面に戻ると再開する', () async {
+        final r = await stallSending();
+        r.q.setPolicy(const TransferNetPolicy());
+        r.q.setNetwork(_saver);
+        r.q.setForeground(false);
+        await settle(r.q);
+        expect(r.t.status, WebTaskStatus.queued, reason: r.t.error);
+        expect(r.q.waitOf(r.t.id), NetWait.dataSaver);
+        expect(r.q.waitingCount, 0);
+        s.stallPart = null;
+        r.q.setForeground(true);
+        await finish(r);
+      });
     });
   });
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
@@ -25,6 +27,30 @@ class SettingsTab extends StatefulWidget {
 }
 
 class _SettingsTabState extends State<SettingsTab> {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(widget.app.loadNetPolicy());
+  }
+
+  Future<void> _saveNet(Future<bool> Function(bool) save, bool v) async {
+    if (await save(v) || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('設定を保存できませんでした。アプリを開き直すと元に戻ります')));
+  }
+
+  Widget _netTile(IconData icon, String title, String subtitle, bool value,
+      Future<bool> Function(bool) save) {
+    return SwitchListTile(
+      secondary: Icon(icon, color: AppColors.accent),
+      title: Text(title),
+      subtitle: Text(subtitle,
+          style: AppText.caption.copyWith(color: AppColors.textDim)),
+      value: value,
+      onChanged: (v) => _saveNet(save, v),
+    );
+  }
+
   Future<void> _editPin({required bool isNew}) async {
     final app = widget.app;
     final c1 = TextEditingController();
@@ -244,6 +270,24 @@ class _SettingsTabState extends State<SettingsTab> {
               onTap: () => _editPin(isNew: !app.hasPin),
             ),
         ]),
+        // web はブラウザから回線の種類が分からず、切り替えても効かないので出さない
+        if (!app.isWeb) ...[
+          const SettingsHeading('転送'),
+          SettingsGroup(children: [
+            _netTile(
+                Icons.upload_outlined,
+                'アップロード：Wi‑Fi接続時のみ',
+                '写真・動画のアップロードと、取り込んだ物の保存。モバイル回線では待機します',
+                app.netPolicy.uploadWifiOnly,
+                app.setUploadWifiOnly),
+            _netTile(
+                Icons.download_outlined,
+                'ダウンロード：Wi‑Fi接続時のみ',
+                'ネットからの取り込みとオフライン保存。一覧の表示と再生は制限しません',
+                app.netPolicy.downloadWifiOnly,
+                app.setDownloadWifiOnly),
+          ]),
+        ],
         // オフライン保存は接続なしでも見る・消すので、接続の有無に関わらず出す。
         // Web など非対応の環境では中身が空になるので見出しごと出さない
         if (app.offlineSupported) ...[

@@ -12,6 +12,8 @@ import '../state/pairing.dart';
 import '../store/kv.dart';
 import '../store/private_storage.dart';
 import '../transfer/multipart_sender.dart';
+import '../transfer/net_policy.dart';
+import '../transfer/net_state.dart';
 import '../transfer/transfer_api.dart';
 import '../transfer/transfer_queue.dart' show LedgerStore;
 import 'detected.dart';
@@ -110,6 +112,9 @@ class WebTransferTask {
   /// 一時停止を頼まれた。止まった時に取り消しと区別し、落とした分を残すため。
   bool pauseRequested = false;
 
+  /// 回線が合わなくなって止めた。利用者の取り消し・一時停止と区別し、順番待ちに戻すため。
+  bool netStopRequested = false;
+
   /// 一覧に出す進捗。HLS は総バイト数が分からんのでセグメント数で数える。
   int get percent {
     if (hls && status == WebTaskStatus.fetching && hlsTotal > 0) {
@@ -163,7 +168,9 @@ class WebTransferQueue extends ChangeNotifier {
     Connection? Function()? connOf,
     this.transferApi,
     this.partSize = 8 * 1024 * 1024,
+    bool Function()? netReady,
   })  : _connOf = connOf ?? (() => null),
+        _netReady = netReady ?? (() => true),
         fetcher = fetcher ?? WebFetcher(),
         history = history ?? WebHistoryStore(),
         _persistentDirFn = persistentStageDir,
@@ -189,6 +196,9 @@ class WebTransferQueue extends ChangeNotifier {
 
   /// いまの接続。行がどの接続の物かを見るのに使う
   final Connection? Function() _connOf;
+
+  /// 利用者の回線の設定を読み終えたか。読む前に始めるとモバイル回線を使い得る
+  final bool Function() _netReady;
 
   /// 取り込みの台帳。無ければ記録しない（テストや Web 版）。
   final LedgerStore? ledger;
@@ -216,8 +226,11 @@ class WebTransferQueue extends ChangeNotifier {
 
   List<WebTransferTask> get tasks => List.unmodifiable(_tasks);
 
-  /// 回線が無い間は新しい行を始めず「待機中」にしておく。
-  bool online = true;
+  /// 今の回線。知らせが来るまでは今まで通り動ける値
+  NetState net = NetState.unknownOnline;
+  TransferNetPolicy policy = const TransferNetPolicy();
+  bool foreground = true;
+  bool get online => net.online;
   int get activeCount => _tasks.where((t) => t.active).length;
 
   /// 保存を積む。同じ保存先で処理中の同じ URL は積み直さない。積んだ行を返す。
@@ -490,6 +503,7 @@ class WebTransferQueue extends ChangeNotifier {
     final t = _find(id);
     if (t == null || !(t.active || t.status == WebTaskStatus.paused)) return;
     t.pauseRequested = false;
+    t.netStopRequested = false;
     if (t.cancel == null || t.status == WebTaskStatus.paused) {
       t.cancel = null;
       unawaited(_dropStaged(t));
@@ -508,6 +522,7 @@ class WebTransferQueue extends ChangeNotifier {
     final t = _find(id);
     if (t == null || !t.active) return;
     t.pauseRequested = true;
+    t.netStopRequested = false;
     if (t.cancel == null) {
       t.status = WebTaskStatus.paused;
       _changed();
@@ -551,10 +566,71 @@ class WebTransferQueue extends ChangeNotifier {
   /// 接続が戻った・ロックが解けたあとに、待っている行を動かし直す。
   void wake() => _pump();
 
-  /// 回線の知らせ。動いている行は止めない（切れていれば通信の失敗として返ってくる）。
-  void setOnline(bool value) {
-    if (online == value) return;
-    online = value;
+  // 取得済みのファイルがあれば送信の段
+  NetWait? _netWait(WebTransferTask t) => transferWait(
+      net, policy, t.staged == null ? TransferLeg.download : TransferLeg.upload,
+      foreground: foreground);
+
+  /// オフラインは含めない。動いている行は通信の失敗として返ってくるのを待つ
+  bool _mustStop(WebTransferTask t) {
+    final w = _netWait(t);
+    return w == NetWait.wifi || w == NetWait.dataSaver;
+  }
+
+  /// 一覧の文言用。順番待ちの行が回線を待っている理由
+  NetWait? waitOf(String id) {
+    final t = _find(id);
+    return t == null || t.status != WebTaskStatus.queued ? null : _netWait(t);
+  }
+
+  /// Wi‑Fi を待っている件数。別の接続の行は Wi‑Fi に繋いでも動かないので数えない
+  int get waitingCount => _tasks
+      .where((t) =>
+          t.status == WebTaskStatus.queued &&
+          _forThisConn(t) &&
+          _netWait(t) == NetWait.wifi)
+      .length;
+
+  bool get hasRunningWork => _tasks.any((t) =>
+      t.status == WebTaskStatus.fetching ||
+      t.status == WebTaskStatus.uploading);
+
+  void setNetwork(NetState s) {
+    if (net == s) return;
+    net = s;
+    _applyNet();
+  }
+
+  void setPolicy(TransferNetPolicy p) {
+    policy = p;
+    _applyNet();
+  }
+
+  void setForeground(bool v) {
+    if (foreground == v) return;
+    foreground = v;
+    _applyNet();
+  }
+
+  @visibleForTesting
+  void setOnline(bool value) =>
+      setNetwork(value ? NetState.unknownOnline : NetState.offline);
+
+  void _applyNet() {
+    for (final t in _tasks) {
+      final token = t.cancel;
+      // 利用者が先に止めた行と、完了を記録している行は触らない
+      if (!_running.contains(t.id) ||
+          token == null ||
+          token.isCancelled ||
+          t.pauseRequested ||
+          _completing.contains(t) ||
+          !_mustStop(t)) {
+        continue;
+      }
+      t.netStopRequested = true;
+      token.cancel('network');
+    }
     _changed();
     _pump();
   }
@@ -667,9 +743,13 @@ class WebTransferQueue extends ChangeNotifier {
   }
 
   bool _startable(WebTransferTask t) =>
-      online && t.status == WebTaskStatus.queued && _forThisConn(t);
+      t.status == WebTaskStatus.queued &&
+      _forThisConn(t) &&
+      _netWait(t) == null;
 
   void _pump() {
+    // 設定を読み終えると wake で呼び直される
+    if (_disposed || !_netReady()) return;
     for (final t in _tasks) {
       if (_running.length >= parallel) break;
       if (!_running.contains(t.id) && _startable(t)) {
@@ -689,6 +769,7 @@ class WebTransferQueue extends ChangeNotifier {
   Future<void> _run(WebTransferTask t) async {
     final token = CancelToken();
     t.cancel = token;
+    t.netStopRequested = false;
     try {
       if (t.staged == null) {
         // 取り直した中身が前と同じとは限らず、古いパートと混ぜると壊れた物が完了する
@@ -696,13 +777,21 @@ class WebTransferQueue extends ChangeNotifier {
         t.status = WebTaskStatus.fetching;
         _changed();
         await _persist(requireSuccess: true);
+        _checkCancelled(token);
         t.staged = t.hls ? await _fetchHls(t, token) : await _fetchFile(t, token);
         _checkCancelled(token);
         await _persist(requireSuccess: true);
       }
+      // 記録を書く間の取り消し・一時停止を、下の「待機に戻す」で捨てないように先に見る
+      _checkCancelled(token);
       // 取り込み中に接続先が替わっていたら、取れた一時ファイルは残したまま待機に戻す。
       // 新しい送り先へは送らない。元の接続に戻れば続きから上げる（#149）
       if (!_forThisConn(t)) {
+        t.status = WebTaskStatus.queued;
+        return;
+      }
+      // 取得の段は動けても、送信の段は待つ設定のことがある
+      if (_netWait(t) != null) {
         t.status = WebTaskStatus.queued;
         return;
       }
@@ -717,7 +806,7 @@ class WebTransferQueue extends ChangeNotifier {
       final sent = await _withNetRetry(token, () async {
         _checkCancelled(token);
         // 待つ間に接続先が替わっていたら、新しい送り先へは送らない（#149）
-        if (!_forThisConn(t)) return false;
+        if (!_forThisConn(t) || _mustStop(t)) return false;
         await _upload(t, token);
         return true;
       }, retryable: _isNetworkLoss);
@@ -725,7 +814,9 @@ class WebTransferQueue extends ChangeNotifier {
         t.status = WebTaskStatus.queued;
         return;
       }
-      _checkCancelled(token);
+      // サーバーが受け取った後に回線で止めた分は、完了を優先する。
+      // 待機に戻すと、次の照合で大きいファイルを丸ごと取り直すことになる
+      if (!t.netStopRequested || t.pauseRequested) _checkCancelled(token);
       // 履歴と台帳に完了を書き終えてから完了にする。完了にした途端に転送中の通知（サービス）が外れ、
       // 画面の無いエンジンは畳まれる。書き終える前に畳まれると、次の起動で同じ物を取り直してしまう
       _completing.add(t);
@@ -743,12 +834,15 @@ class WebTransferQueue extends ChangeNotifier {
       } else if (_disposed) {
         // キューごと畳まれただけ。一時ファイルと台帳は次の起動の再開に残す
         t.status = WebTaskStatus.cancelled;
+      } else if (token.isCancelled && t.netStopRequested) {
+        // 落とせた分と送りかけは残し、合う回線で続きからやる
+        t.status = WebTaskStatus.queued;
       } else if (token.isCancelled) {
         t.status = WebTaskStatus.cancelled;
         await _dropStaged(t);
         // 通信を待つ間、行の表示と次の行を止めない
         unawaited(_abortSession(t));
-      } else if (!online && _isNetworkLoss(e)) {
+      } else if (_netWait(t) != null && _isNetworkLoss(e)) {
         // 失敗にすると動く行が無くなって裏のサービスが外れ、回線が戻っても前面に出るまで再開しない
         t.status = WebTaskStatus.queued;
       } else {
@@ -759,6 +853,7 @@ class WebTransferQueue extends ChangeNotifier {
     } finally {
       // 待機に戻る行に終わった token を残すと、取り消し・一時停止がそれに向かって効かない
       t.cancel = null;
+      t.netStopRequested = false;
       _running.remove(t.id);
       _changed();
       unawaited(_persist());
@@ -868,6 +963,8 @@ class WebTransferQueue extends ChangeNotifier {
           rethrow;
         }
         await Future<void>.delayed(retryDelay * tries);
+        // 待つ間に止められていたら、次の通信を出さない
+        _checkCancelled(token);
       }
     }
   }
@@ -916,6 +1013,7 @@ class WebTransferQueue extends ChangeNotifier {
         }
         if (!token.isCancelled && _isTransient(e) && ++netTries <= maxNetRetries) {
           await Future<void>.delayed(retryDelay * netTries);
+          _checkCancelled(token);
           continue;
         }
         rethrow;

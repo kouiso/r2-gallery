@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:r2_gallery/src/transfer/net_policy.dart';
 import 'package:r2_gallery/src/api/client.dart';
 import 'package:r2_gallery/src/api/models.dart';
 import 'package:r2_gallery/src/offline/offline_screen.dart';
@@ -355,6 +356,18 @@ void main() {
       await tester.tap(find.text('アップロード中 1件'));
       await tester.pumpAndSettle();
       expect(find.text('待機中（オフライン）'), findsOneWidget);
+    });
+
+    testWidgets('Wi‑Fi 待ちの行は「Wi‑Fi接続待ち」と出る', (tester) async {
+      final app = await appWithUpload(tester);
+      app.transfers.setPolicy(const TransferNetPolicy(uploadWifiOnly: true));
+      app.transfers.setNetwork(const NetState(
+          online: true, wifi: false, metered: true, dataSaver: false));
+      await tester.pumpWidget(_wrap(TransfersDock(app: app, child: const SizedBox())));
+      await tester.tap(find.text('アップロード中 1件'));
+      await tester.pumpAndSettle();
+      expect(find.text('Wi‑Fi接続待ち'), findsOneWidget);
+      expect(find.text('待機中'), findsNothing);
     });
 
     testWidgets('転送が無ければ何も出さない', (tester) async {
@@ -762,6 +775,124 @@ void main() {
       expect(w.objects, isEmpty);
       platform.net.add(NetState.unknownOnline);
       await until(() => app.transfers.tasks.single.status == TransferStatus.done);
+    });
+
+    const mobile =
+        NetState(online: true, wifi: false, metered: true, dataSaver: false);
+    const wifi =
+        NetState(online: true, wifi: true, metered: false, dataSaver: false);
+
+    Future<AppState> started(
+        {bool uploadOnly = false, bool downloadOnly = false}) async {
+      FlutterSecureStorage.setMockInitialValues({
+        Keys.endpoint: w.base,
+        Keys.token: 'tok',
+        if (uploadOnly) Keys.uploadWifiOnly: '1',
+        if (downloadOnly) Keys.downloadWifiOnly: '1',
+      });
+      final app = makeApp(api: ApiClient());
+      await app.init();
+      app.unlock();
+      await until(() => app.libraries.isNotEmpty);
+      return app;
+    }
+
+    Future<void> pause100() =>
+        Future<void>.delayed(const Duration(milliseconds: 100));
+
+    test('設定を読み、最初の回線の知らせを受けてから転送を始める', () async {
+      final app = await started(uploadOnly: true);
+      expect(app.netPolicy.uploadWifiOnly, isTrue);
+      expect(app.netPolicy.downloadWifiOnly, isFalse);
+      expect(await app.upload('lib', [_src('a.jpg', 5, 'image/jpeg')]), 1);
+      await pause100();
+      expect(w.objects, isEmpty);
+      platform.net.add(mobile);
+      await pause100();
+      expect(w.objects, isEmpty);
+      platform.net.add(wifi);
+      await until(() => app.transfers.tasks.single.status == TransferStatus.done);
+    });
+
+    test('回線の知らせが来なくても、上限の後は始める', () async {
+      FlutterSecureStorage.setMockInitialValues({
+        Keys.endpoint: w.base,
+        Keys.token: 'tok',
+        Keys.uploadWifiOnly: '1',
+      });
+      final app = AppState(
+        api: ApiClient(),
+        bakedEndpoint: '',
+        bakedToken: '',
+        transferPlatform: platform,
+        netWaitLimit: const Duration(milliseconds: 200),
+        offline: OfflineStore(
+            kv: MemKv(), dir: () async => Directory('${tmp.path}/off')),
+      )..connected = true;
+      await app.init();
+      app.unlock();
+      await until(() => app.libraries.isNotEmpty);
+      expect(await app.upload('lib', [_src('a.jpg', 5, 'image/jpeg')]), 1);
+      await until(() => app.transfers.tasks.single.status == TransferStatus.done);
+    });
+
+    test('ロック中でも裏と前面の切り替えを両方のキューへ渡す', () async {
+      final app = await started();
+      app.locked = true;
+      app.onBackground();
+      expect(app.transfers.foreground, isFalse);
+      expect(app.webQueue.foreground, isFalse);
+      await app.onForeground();
+      expect(app.transfers.foreground, isTrue);
+      expect(app.webQueue.foreground, isTrue);
+    });
+
+    test('待機の行がある間はサービスを張り、待機の件数を渡す', () async {
+      final app = await started(uploadOnly: true);
+      platform.net.add(mobile);
+      await pause100();
+      expect(await app.upload('lib', [_src('a.jpg', 5, 'image/jpeg')]), 1);
+      await pause100();
+      expect(platform.keepAlive.last, isTrue);
+      expect(platform.waiting.last, 1);
+      // 件数だけの変化はサービスを起動し直さない
+      final starts = platform.keepAlive.length;
+      expect(await app.upload('lib', [_src('b.jpg', 5, 'image/jpeg')]), 1);
+      await pause100();
+      expect(platform.waiting.last, 2);
+      expect(platform.keepAlive, hasLength(starts));
+    });
+
+    test('動いている行が1件でもあれば、待機の件数は 0 を渡す', () async {
+      final app = await started(downloadOnly: true);
+      platform.net.add(mobile);
+      await pause100();
+      await app.transfers.enqueueDownloads('lib', [
+        MediaItem(key: 'x.jpg', type: 'image', url: '${w.base}/m/x.jpg'),
+      ], targetStore: app.offline);
+      await pause100();
+      expect(platform.waiting.last, 1);
+      w.holdPutKey = 'a.jpg';
+      expect(await app.upload('lib', [_src('a.jpg', 5, 'image/jpeg')]), 1);
+      await w.holdPutSeen.future;
+      expect(platform.waiting.last, 0);
+      w.holdPutRelease.complete();
+      await pause100();
+      expect(platform.waiting.last, 1);
+    });
+
+    test('前面に戻るたびに、転送が残っていればサービスを張り直す', () async {
+      final app = await started(uploadOnly: true);
+      platform.net.add(mobile);
+      await pause100();
+      expect(await app.upload('lib', [_src('a.jpg', 5, 'image/jpeg')]), 1);
+      await pause100();
+      final starts = platform.keepAlive.length;
+      app.onBackground();
+      await app.onForeground();
+      expect(platform.keepAlive, hasLength(starts + 1));
+      expect(platform.keepAlive.last, isTrue);
+      expect(platform.waiting.last, 1);
     });
   });
 }

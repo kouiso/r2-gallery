@@ -20,6 +20,7 @@ import '../store/listing_cache.dart';
 import '../store/lock_platform.dart';
 import '../store/lock_policy.dart';
 import '../store/pin.dart';
+import '../transfer/net_policy.dart';
 import '../transfer/net_state.dart';
 import '../transfer/transfer_api.dart';
 import '../transfer/transfer_platform.dart';
@@ -52,7 +53,10 @@ class AppState extends ChangeNotifier {
     TransferPlatform? transferPlatform,
     OfflineStore? offline,
     ListingCache? listingCache,
-  })  : api = api ?? ApiClient(),
+    SecretKv? netSettings,
+    this.netWaitLimit = const Duration(seconds: 3),
+  })  : _netSettings = netSettings ?? const KvSecretKv(),
+        api = api ?? ApiClient(),
         _offlineRoot = offline ?? OfflineStore(),
         listingCache = listingCache ?? ListingCache.platform(),
         transferPlatform = transferPlatform ?? PlatformTransferBridge(),
@@ -61,6 +65,12 @@ class AppState extends ChangeNotifier {
         _isWeb = isWeb ?? kIsWeb;
 
   final ApiClient api;
+
+  /// 回線の設定の置き場。テストで読み書きの失敗を作る
+  final SecretKv _netSettings;
+
+  /// Wi‑Fi 限定の時に、最初の回線の知らせを待つ上限
+  final Duration netWaitLimit;
   final String bakedEndpoint;
   final String bakedToken;
 
@@ -157,6 +167,7 @@ class AppState extends ChangeNotifier {
     ledger: kIsWeb ? null : const KvWebLedgerStore(),
     persistentStageDir: kIsWeb ? null : WebTransferQueue.defaultStageDir,
     connOf: () => api.conn,
+    netReady: _netReady,
   );
 
   /// 転送を裏でも続けるサービスと回線の知らせ。
@@ -263,6 +274,7 @@ class AppState extends ChangeNotifier {
     makeThumb: thumbFromFile,
     configured: () => api.conn != null,
     connOf: () => api.conn,
+    netReady: _netReady,
   );
 
   // 写真タブは IndexedStack で生き続けて一覧を持ち続ける。ゴミ箱から戻すなど写真タブの外で中身が
@@ -292,6 +304,76 @@ class AppState extends ChangeNotifier {
   bool _transfersWired = false;
   bool _keepAlive = false;
   StreamSubscription<NetState>? _onlineSub;
+  int _keepAliveWaiting = 0;
+  bool _foreground = true;
+  bool _disposed = false;
+
+  // ---------- 回線の条件（#27） ----------
+
+  TransferNetPolicy netPolicy = const TransferNetPolicy();
+  Future<void>? _netPolicyLoad;
+  Future<void>? _netLoad;
+  bool _netOpen = false;
+  final Completer<void> _firstNet = Completer<void>();
+
+  // キューが始めようとした時に読み込みも起こす。配線より先に積まれた行が止まったままにならないように
+  bool _netReady() {
+    if (!_netOpen) unawaited(_loadNet());
+    return _netOpen;
+  }
+
+  Future<void> loadNetPolicy() => _netPolicyLoad ??= () async {
+        Future<bool> read(String key) async {
+          try {
+            return await _netSettings.get(key) == '1';
+          } catch (e) {
+            debugPrint('network setting not read: $e');
+            return false;
+          }
+        }
+
+        final up = await read(Keys.uploadWifiOnly);
+        final down = await read(Keys.downloadWifiOnly);
+        if (_disposed) return;
+        netPolicy = TransferNetPolicy(
+            uploadWifiOnly: up, downloadWifiOnly: down);
+        notifyListeners();
+      }();
+
+  Future<void> _loadNet() => _netLoad ??= _openNet();
+
+  Future<void> _openNet() async {
+    if (_disposed) return;
+    void seen() {
+      if (!_firstNet.isCompleted) _firstNet.complete();
+    }
+
+    // 知らせの無い環境（Web など）は流れがすぐ閉じるので、待たずに進む
+    // ここで失敗したまま抜けると、門が開かず転送が1件も始まらない
+    try {
+      _onlineSub = transferPlatform.network.listen((s) {
+        transfers.setNetwork(s);
+        webQueue.setNetwork(s);
+        seen();
+      }, onDone: seen);
+    } catch (e) {
+      debugPrint('connectivity feed unavailable: $e');
+      seen();
+    }
+    await loadNetPolicy();
+    if (_disposed) return;
+    // 知らせの前の回線は Wi‑Fi 扱いなので、Wi‑Fi 限定の行がモバイル回線で始まり得る
+    if ((netPolicy.uploadWifiOnly || netPolicy.downloadWifiOnly) &&
+        !_firstNet.isCompleted) {
+      await _firstNet.future.timeout(netWaitLimit, onTimeout: () {});
+    }
+    if (_disposed) return;
+    transfers.setPolicy(netPolicy);
+    webQueue.setPolicy(netPolicy);
+    _netOpen = true;
+    transfers.wake();
+    webQueue.wake();
+  }
 
   /// 前回の起動で残った転送を戻し、回線とサービスの見張りを始める。何度呼んでも1回だけ。
   void _wireTransfers() {
@@ -299,10 +381,9 @@ class AppState extends ChangeNotifier {
     _transfersWired = true;
     transfers.addListener(_syncKeepAlive);
     webQueue.addListener(_syncKeepAlive);
-    _onlineSub = transferPlatform.network.listen((s) {
-      transfers.setOnline(s.online);
-      webQueue.setOnline(s.online);
-    });
+    transfers.setForeground(_foreground);
+    webQueue.setForeground(_foreground);
+    unawaited(_loadNet());
     unawaited(transfers.restore());
     unawaited(webQueue.restore());
     // 目録を先に読み、一覧で「保存済み」を同期で引けるようにする
@@ -312,9 +393,33 @@ class AppState extends ChangeNotifier {
 
   void _syncKeepAlive() {
     final want = transfers.hasActiveWork || webQueue.activeCount > 0;
-    if (want == _keepAlive) return;
-    _keepAlive = want;
-    unawaited(transferPlatform.setKeepAlive(want));
+    // 通知の「Wi‑Fi を待っています」は、何も動いていない時だけ出す
+    final waiting =
+        !want || transfers.hasRunningWork || webQueue.hasRunningWork
+            ? 0
+            : transfers.waitingCount + webQueue.waitingCount;
+    if (want != _keepAlive) {
+      _keepAlive = want;
+      _keepAliveWaiting = waiting;
+      unawaited(transferPlatform.setKeepAlive(want, waiting: waiting));
+    } else if (want && waiting != _keepAliveWaiting) {
+      // 裏からサービスを起動し直すと OS に拒まれ得るので、通知だけを差し替える
+      _keepAliveWaiting = waiting;
+      unawaited(transferPlatform.updateKeepAlive(waiting: waiting));
+    }
+  }
+
+  // PIN ロック中の早期 return より前で呼ぶ。ロック中に裏へ回っても回線の判定は要る
+  void _setForeground(bool v) {
+    _foreground = v;
+    if (!_transfersWired) return;
+    transfers.setForeground(v);
+    webQueue.setForeground(v);
+    // Android の時間切れでサービスだけが止まると、ここからは分からない。張ってあっても害は無い
+    if (v && _keepAlive) {
+      unawaited(
+          transferPlatform.setKeepAlive(true, waiting: _keepAliveWaiting));
+    }
   }
 
   /// 失敗した転送を積み直し、待ちを解く（接続・ロック解除・アプリへの復帰の後。KMP 版と同じ）。
@@ -936,6 +1041,7 @@ class AppState extends ChangeNotifier {
 
   /// アプリがバックグラウンドへ。認証ダイアログ由来の一時停止は数えない。
   void onBackground() {
+    _setForeground(false);
     if (authenticating || locked || _backgroundedAt != null) return;
     _backgroundGeneration++;
     // 戻った時には外部画面の結果が先に返って数が減っていることがあるので、裏へ回った時点で覚える
@@ -971,6 +1077,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> onForeground() {
+    _setForeground(true);
     _foregroundRequestedGeneration = _backgroundGeneration;
     final pending = _foregroundRun;
     if (pending != null) return pending;
@@ -1068,6 +1175,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _onlineSub?.cancel();
     _resumed.close();
     _contentChanged.close();

@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 
@@ -30,10 +31,18 @@ class TransferService : Service() {
         ensureChannel()
         // intent ではなく companion の件数を読む。start の直後に届いた update を古い値で上書きしないため
         val notification = buildNotification(this, waiting)
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (e: IllegalStateException) {
+            // dataSync の時間枠を使い切った後はここで拒まれる。受けないとアプリごと落ちる。
+            // 親の型で受けるのは、ForegroundServiceStartNotAllowedException が無い版の分岐を作らないため
+            Log.w("TransferService", "foreground start refused", e)
+            giveUp { stopSelf(startId) }
+            return START_NOT_STICKY
         }
         // 転送の処理は Flutter の画面側で動いている。プロセスごと作り直されても続きは次の起動で台帳から再開するので、
         // 中身の無いサービスだけを OS に立て直させない
@@ -46,16 +55,22 @@ class TransferService : Service() {
         super.onTaskRemoved(rootIntent)
     }
 
-    /**
-     * Android 15 以降は dataSync のサービスに時間の上限があり、数秒以内に止めないとアプリが落とされる。
-     * 行は台帳に残るので、画面が無ければエンジンも畳んで次の起動で戻す。残すと、守りの無いプロセスに
-     * 「サービスは張ってある」と思ったままの Dart が居座り、開き直しても張り直さない。
-     */
+    /** Android 15 以降は dataSync のサービスに時間の上限があり、数秒以内に止めないとアプリが落とされる。 */
     override fun onTimeout(startId: Int, fgsType: Int) {
+        giveUp {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    /**
+     * 前面で居続けられなくなった時の後始末。行は台帳に残るので、画面が無ければエンジンも畳んで次の起動で戻す。
+     * 残すと、守りの無いプロセスに「サービスは張ってある」と思ったままの Dart が居座り、開き直しても張り直さない。
+     */
+    private fun giveUp(stopService: () -> Unit) {
         // onDestroy より先に下ろす。後から来た update がサービスに付かない通知を出して残さないため
         running = false
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        stopService()
         SharedEngine.releaseIfDetached(applicationContext)
     }
 

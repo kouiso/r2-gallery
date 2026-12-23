@@ -147,6 +147,8 @@ class AppState extends ChangeNotifier {
   /// 画面ではなくここが持つ（KMP 版もキューは ViewModel 側にあった）。
   late final WebTransferQueue webQueue = WebTransferQueue(
     api: api,
+    // 落とされても確定済みのパートから送る。Web 版は台帳が無いので一度に送る
+    transferApi: kIsWeb ? null : ApiClientTransferApi(api),
     makeThumb: thumbFromFile,
     // 取得時の Cookie は送り先ごとに内蔵ブラウザから引き直す（別ホストへ漏らさない）
     fetcher: WebFetcher(cookieFor: webViewCookieFor),
@@ -297,8 +299,10 @@ class AppState extends ChangeNotifier {
     _transfersWired = true;
     transfers.addListener(_syncKeepAlive);
     webQueue.addListener(_syncKeepAlive);
-    _onlineSub = transferPlatform.network
-        .listen((s) => transfers.setOnline(s.online));
+    _onlineSub = transferPlatform.network.listen((s) {
+      transfers.setOnline(s.online);
+      webQueue.setOnline(s.online);
+    });
     unawaited(transfers.restore());
     unawaited(webQueue.restore());
     // 目録を先に読み、一覧で「保存済み」を同期で引けるようにする

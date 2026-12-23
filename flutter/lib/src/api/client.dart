@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -33,6 +34,16 @@ class TooLargeError implements Exception {
   @override
   String toString() => 'response exceeds $limit bytes';
 }
+
+bool _isDisconnect(Object? e) =>
+    e is SocketException || e is HttpException || e is TimeoutException;
+
+/// [ApiError.kind] に入れる失敗の種類。Dio は送受信の途中の切断も、証明書の誤りや壊れた応答も
+/// unknown にまとめるので、切断だけは通信断の種類に寄せて呼び手が待てるようにする。
+String dioErrorKind(DioException e) =>
+    e.type == DioExceptionType.unknown && _isDisconnect(e.error)
+        ? DioExceptionType.connectionError.name
+        : e.type.name;
 
 /// worker API クライアント。KMP版 ApiClient.kt と同等のエンドポイント群。
 class ApiClient {
@@ -73,9 +84,11 @@ class ApiClient {
       throw ApiError(e.response?.statusCode ?? 0, e.message ?? 'network error',
           code: code is String ? code : null,
           request: '${o.method} ${o.uri.path}',
-          kind: e.type.name);
+          kind: dioErrorKind(e));
     }
-    throw ApiError(0, e.toString());
+    // 応答を流しで読む途中の切断は Dio に包まれずに来る。種類が無いと呼び手が通信断と見分けられない
+    throw ApiError(0, e.toString(),
+        kind: _isDisconnect(e) ? DioExceptionType.connectionError.name : null);
   }
 
   String _lib(String id) => '/v1/${Uri.encodeComponent(id)}';
@@ -517,7 +530,8 @@ class ApiClient {
 
   void _verifyStoredObject(Object? data, String key, int size) {
     if (data is! Map || data['key'] != key || data['size'] != size) {
-      throw const ApiError(502, 'アップロード結果を確認できません。再試行してください');
+      throw const ApiError(502, 'アップロード結果を確認できません。再試行してください',
+          code: unverifiedUpload);
     }
   }
 
@@ -678,6 +692,11 @@ class ApiClient {
     });
   }
 
+  /// 続きから送る呼び手向けの完了。保存された大きさが [size] と違えば [unverifiedUpload]。
+  Future<void> completeMultipartVerified(String libId, String key,
+          String uploadId, List<Map<String, dynamic>> parts, int size) =>
+      _multipartComplete(libId, key, uploadId, parts, expectedSize: size);
+
   /// 大きいファイルは multipart で分割アップ（R2 の最小パート 5MB に合わせる）。
   Future<void> putLargeObject(
     String libId,
@@ -790,6 +809,9 @@ class ApiClient {
     }
   }
 }
+
+/// 完了の応答が手元の物と合わなかった時の [ApiError.code]。
+const unverifiedUpload = 'unverified_upload';
 
 /// 1回の albumAdd に載せるキー数。KMP 版と同じく大きな選択でもリクエストを太らせない。
 const albumAddChunk = 200;

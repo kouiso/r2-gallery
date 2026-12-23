@@ -1133,9 +1133,17 @@ class WebTransferQueue extends ChangeNotifier {
         t.key = key;
         break;
       } on ApiError catch (e) {
-        // 確かめた後に別の送信が同じ名前を取った。自分の物ではないので送り先の記録を外して次の名前へ
         if (e.status == 409 && !token.isCancelled) {
+          // 完了が保存まで済んで応答だけ失われても 409 になる。中身を見ずに次の名前へ行くと二重になる。
+          // 照合できない時は投げて送り先の記録を残し、次の再試行で確かめる
+          final mine = await _storedIsMine(t, token, file, key);
           await _abortSession(t);
+          if (mine) {
+            t.key = key;
+            t.loaded = t.size;
+            break;
+          }
+          // 別の送信が同じ名前を取った。送り先の記録を外して次の名前へ
           t.pendingKey = null;
           freeKey = null;
           continue;
@@ -1144,6 +1152,17 @@ class WebTransferQueue extends ChangeNotifier {
       }
     }
     await _thumb(t, file, t.key!);
+  }
+
+  /// [key] に今ある物が手元のファイルと同じ中身か。確かめられない時は例外のまま返す。
+  Future<bool> _storedIsMine(
+      WebTransferTask t, CancelToken token, File file, String key) async {
+    final there = await api.objectAt(t.lib, key);
+    _checkCancelled(token);
+    if (there == null || there.size != t.size) return false;
+    final same = await api.fileMatches(there.url, file, cancelToken: token);
+    _checkCancelled(token);
+    return same;
   }
 
   Future<void> _send(

@@ -146,6 +146,8 @@ class AppState extends ChangeNotifier {
   /// 画面ではなくここが持つ（KMP 版もキューは ViewModel 側にあった）。
   late final WebTransferQueue webQueue = WebTransferQueue(
     api: api,
+    // 落とされても確定済みのパートから送る。Web 版は台帳が無いので一度に送る
+    transferApi: kIsWeb ? null : ApiClientTransferApi(api),
     makeThumb: thumbFromFile,
     // 取得時の Cookie は送り先ごとに内蔵ブラウザから引き直す（別ホストへ漏らさない）
     fetcher: WebFetcher(cookieFor: webViewCookieFor),

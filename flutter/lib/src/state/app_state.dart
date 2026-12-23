@@ -298,7 +298,10 @@ class AppState extends ChangeNotifier {
     _transfersWired = true;
     transfers.addListener(_syncKeepAlive);
     webQueue.addListener(_syncKeepAlive);
-    _onlineSub = transferPlatform.online.listen(transfers.setOnline);
+    _onlineSub = transferPlatform.online.listen((online) {
+      transfers.setOnline(online);
+      webQueue.setOnline(online);
+    });
     unawaited(transfers.restore());
     unawaited(webQueue.restore());
     // 目録を先に読み、一覧で「保存済み」を同期で引けるようにする

@@ -730,6 +730,15 @@ void main() {
       expect(platform.keepAlive, [true, false, true, false]);
     });
 
+    test('AppState が回線の知らせを取り込みにも渡す', () async {
+      final app = makeApp(api: ApiClient());
+      await app.init();
+      platform.net.add(false);
+      await until(() => !app.webQueue.online);
+      platform.net.add(true);
+      await until(() => app.webQueue.online);
+    });
+
     test('回線の知らせで待機と再開が切り替わる', () async {
       final app = makeApp(api: ApiClient());
       await app.init();

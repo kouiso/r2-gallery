@@ -307,7 +307,7 @@ Evidence: Line 88 inside forEach. Impact: O(n) DB calls for n users."
 | Do NOT | Do Instead |
 |--------|-----------|
 | Present subagent findings without reading diff | Read diff → filter each finding → report verified subset |
-| Include findings you cannot cite a line number for | Remove the finding |
+| Include findings you cannot ground in a file line, or in the PR's own text / settings（本文・タイトル・証跡・紐づけ・milestone・担当者などの今の値） | Remove the finding |
 | Use "so what" findings to appear thorough | Delete. 0 findings is trustworthy |
 | Resolve review threads without reading the comment body | Read body → evaluate content → decide per-thread |
 | Flag project-wide patterns as PR-specific bugs | Search codebase: if pattern appears 5+ times it is convention |
@@ -894,7 +894,7 @@ Agent({
     === Constraints ===
     - Use ONLY line numbers that appear in the diff above; do NOT infer or guess
     - Do NOT propose changes outside the PR diff (scope violation)
-    - If a finding has no catalog match → drop it
+    - If a finding has no catalog match → drop it（PR そのものへの指摘（本文・タイトル・テンプレ・証跡・issue の紐づけ・milestone・Status・labels・担当者など）と、この PR が原因で差分の外が壊れる指摘は落とさない。行の代わりに `PR 本文` などの場所かファイル名を書く）
     - For [MUST] catalog, check the Exception clauses before flagging
     - Author's self-comments may explain intent; read them before critiquing
   `
@@ -974,8 +974,8 @@ Procedure:
    - (c) end with `=== FINAL VERDICT ===` + per-finding verdict lines + `NEW: <n>` + `CONSENSUS: YES|NO`.
 
    The prompt MUST carry the same two scope constraints the 2a subagent template carries, verbatim in intent:
-   - Do NOT report anything whose line is outside the PR diff — pre-existing code is out of scope
-     (mirrors Phase 3b `PR diff 外の既存コード → drop`).
+   - Do NOT report problems that already existed outside the PR diff — pre-existing code is out of scope
+     (mirrors Phase 3b `PR diff 外の既存コードにもとからある問題 → drop`). PR そのものへの指摘（本文・タイトル・テンプレ・証跡・issue の紐づけ・milestone・Status・labels・担当者など）と、この PR が原因で差分の外が壊れる指摘は出してよい。
    - Do NOT report cosmetic/preference items where nothing observably breaks; every NEW finding must
      name the behavior that is wrong, not the style that differs.
 
@@ -1000,7 +1000,8 @@ Fallback: Codex unavailable (binary absent / auth failure / 429 / cap reached / 
 
 #### 2e — Round-2 miss audit (mandatory when this reviewer already reviewed this PR)
 
-Trigger: `gh pr view --json reviews` shows a submitted review authored by the posting account at an earlier head. The posting account is the one that actually posts under the 投稿 rule (find it with `gh api user --jq .login`); it is not always kouiso.
+Trigger: `gh pr view --json reviews` shows a submitted review authored by the posting account, at an earlier head or the same head. The posting account is the one that actually posts under the 投稿 rule (find it with `gh api user --jq .login`); it is not always kouiso.
+返信だけの review（`body` が空で、コメントが全部 `in_reply_to_id` を持つ物）と、作者が実装の説明を付けただけの review は数えない。投稿者と PR 作者が同じでも、`body` に結論の行がある review は数える。
 This is round N≥2. Every finding you are about to raise gets one of two labels:
 
 | label | test | consequence |
@@ -1017,6 +1018,9 @@ immediately just repeats the drip that made round 2 necessary.
 
 State the split in the Phase 3d hand-off: `round: N / new-code M件 / round-1-miss K件`. When K ≥ 1,
 say in the first line that the previous round missed them. Do not present a drip as thoroughness.
+前の回に自分が投稿した指摘と、ほかの人や bot がもう書いた指摘は見落としではない。この2つのラベルを付けず、Phase 3b.5・3c・3e の扱いに従う（まだ直っていない MUST・SHOULD は 3e の件数に残す）。
+round-1-miss で投稿するのは MUST だけにし、review の `body` に「見落とし N件」（投稿する MUST の数）と書く。MUST でない物は返事にだけ書き、Phase 3e の件数にも本文の件数にも数えない。
+この2つのラベルは差分の行への指摘だけに付ける。行が無い指摘（PR の本文・タイトル・紐づけ・証跡など）は今の状態への指摘なので、いつ気付いても投稿し、Phase 3e の件数にも本文の件数にも入れる。
 
 ### Phase 3: Classification, Filtering, Summary
 
@@ -1031,6 +1035,8 @@ Phase 3a applies to every candidate finding regardless of origin — subagent ou
 For each candidate finding, run two checks:
 
 **Check 1 — Catalog match** (parent overrides subagent severity if disagreement):
+
+PR そのものへの指摘（本文・タイトル・テンプレ・証跡・issue の紐づけ・milestone・Status・labels・担当者など）は、この表に当てる前に重さを決める。MUST の条件に当たれば MUST、当たらなければ SHOULD。`[SUGGEST]`・`[Q]`・`[IMO]`・`[NITS]` にはしない。コードが無くても落とさない。1つでも残れば Approve しない。
 
 | Try in order | Catalog source |
 | --- | --- |
@@ -1048,6 +1054,7 @@ A finding is **kept** only if all three hold:
 
 - (A) Contributes to PR improvement (not a no-op observation)
 - (B) Factually correct — re-read the actual diff line `git show origin/<branch>:<path>` and verify symbols / line numbers match
+  （行が無い指摘は、PR 本文や証跡のその箇所を読み直して確かめる）
 - (C) Not duplicate (deferred to Phase 3b.5)
 - (D) **Reachable** — the surface the finding says breaks is actually live for the users it names
 
@@ -1102,7 +1109,7 @@ Origin: 2026-07-30 kouiso 「webはいままいぺーじや課金管理以外の
 | --- | --- |
 | `*.test.ts` / `__tests__/` / `cypress/` / `e2e/` | -1 step (MUST→SHOULD, SHOULD→SUGGEST, etc.) |
 | generated / lockfile / `*.snap` / `*.lock` | -1 step |
-| PR diff 外の既存コード | **drop** (scope violation) |
+| PR diff 外の既存コードにもとからある問題 | **drop** (scope violation) |
 | domain core / shared util / shared schema | no adjustment |
 
 #### Phase 3b.5 — Duplicate-indication filter (all reviewers + bots + self-comments)
@@ -1126,7 +1133,7 @@ Compare each finding against all existing review comments fetched in Phase 1.
 | The reviewer's own past posted comment | Hand off to Phase 3c (existing posted comments) — do NOT drop here |
 | Weak symbol match | Keep finding, annotate `重複候補あり: <reviewer> #thread` in summary; the AI decides in Phase 4 |
 
-**Multi-file finding**: if one finding logically applies to multiple files, prefer keeping it as a single conceptual finding but post N threads (one per file, one line range each, cross-referencing the others by URL). Do NOT post a thread on file A that mentions file B's lines — GitHub line resolution requires the comment be on the actual line.
+**Multi-file finding**: if one finding logically applies to multiple files, prefer keeping it as a single conceptual finding but post N threads (one per file, one line range each, cross-referencing the others by file name — 投稿前に URL は無い). Do NOT post a thread on file A that mentions file B's lines — GitHub line resolution requires the comment be on the actual line.
 
 #### Phase 3c — Existing posted comments (自分が過去に投稿した物との照合)
 
@@ -1212,9 +1219,9 @@ Branch based on Phase 3e gate ②.
 Execution order within Phase 4a:
 
 1. **First**: pre-post SHA drift check (Step 0 below)
-2. **Then**: per-comment build → post, in catalog order: MUST → SHOULD → SUGGEST → Q → IMO → NITS, plus reply-reserved entries to bot threads.
+2. **Then**: build every comment in catalog order (MUST → SHOULD → SUGGEST → Q → IMO → NITS), then post them all as one review, plus reply-reserved entries to bot threads.
 
-For each finding, build the comment first (4a-build), then post (4a-post).
+全部の指摘の文を先に作り（4a-build）、作り終えてから1つの review にまとめて1回で投稿する（4a-post）。
 
 ##### 4a-build: Construct the posted-ready comment
 
@@ -1254,23 +1261,20 @@ Detection: 確信度 90% 未満の finding の本文に、自分の不確かさ�
 Detection: 本文が断定形のまま末尾にだけ謝辞を付けた = VIOLATION（保険が本文にかかってへん）。
 Detection: 90% 以上の finding に保険文が付いとる = VIOLATION（信号が薄まる）。
 
-###### Step build-h: Inline-anchorable or not posted
+###### Step build-h: 行に付ける指摘と、本文だけの指摘を分ける
 
-A comment is posted only when it anchors to a concrete line range in this PR's diff.
-Anything that cannot be anchored — release ordering, which PR should ship first, spec
-arbitration, a point that spans several files with no single owning line — **does not get
-posted at all.** It goes in the chat summary only, outside the Step build-v code block. It is not part of the review `body` that gets posted.
+差分の行に付けられる指摘は、重さを問わず全部インライン（`comments[]`）にする。直す場所が差分の外でも、原因の行が差分にあればその行に付ける。関係の薄い近くの行には付けない。文を書く前に、指摘ごとに path・開始行・終了行・side（追加行と文脈行は `RIGHT`、削除行は `LEFT`）を差分から決める。
 
-Reason: an unanchored comment lands as a PR-level wall of text the author cannot act on in
-place. It reads as a blocker without a location, and the thread cannot be resolved by an edit.
+この PR の欠陥なのに付ける行が差分に無い指摘（PR の本文・タイトル・紐づけ・証跡・差分に入っていないファイルなど）だけ、同じ review の `body` に1件2行までで書く。`comments[]` には入れない（差分外の行が1件でも混じると、422 で全部が投稿されない）。
 
-Before writing prose, answer for each finding: which file, which start line, which end line.
-No answer → drop it from the post set. Do not convert it into a review-body paragraph as a
-workaround. Do not attach it to the nearest loosely-related line.
+リリース順・どの PR を先に出すか・仕様の相談は、この差分の欠陥ではないので投稿しない。返事の「投稿しなかった指摘」に、コードブロックの外で書く。
+
+Origin: 2026-11-21 kouiso「指摘コメントはインラインコメントのみを原則として、ソースコード箇所以外の指摘コメント（PRがテンプレ通りではないなど）はsubmit時のコメントに入れるように」。2026-12-25 kouiso「レビューはちゃんとサブミットでインラインコメントでやらないとダメ」。
 
 Exception: a single PR-level comment is allowed when kouiso explicitly asks for one this round.
 
-Detection: a posted comment has no `path` + `startLine`/`line` = VIOLATION.
+Detection: 差分の行に付けられる指摘が `comments[]` に無い、または `body` にも書いてある = VIOLATION。
+Detection: この PR の欠陥で付ける行が無い指摘が `body` に無い = VIOLATION。
 Detection: a finding about release order, ship sequence, or spec choice appears in posted text
   (inline or review body) without kouiso asking for it this round = VIOLATION.
 Detection: a body contains `相談させてください` / `別PRで先に入れるか` / `〜は出せない前提` = VIOLATION
@@ -1381,7 +1385,7 @@ For every suggestion block:
 | Consistent terminology | Variable names, type names match across all comments |
 | No catalog code in body | No `(BUG)` / `(CATEGORY-CODE)` appears anywhere in the posted text |
 | No tag in body | No `[MUST]` / `[SHOULD]` / `[SUGGEST]` / `[Q]` / `[IMO]` / `[NITS]` in the posted text |
-| Inline-anchorable | The comment has `path` + `startLine`/`line`; unanchorable findings were dropped |
+| Inline-anchorable | The comment has `path` + `startLine`/`line`; 行が無い指摘は `comments[]` に無い（Step build-h のとおり `body` か返事へ） |
 | Suggestion present or excused | Contiguous concrete fix → suggestion block; otherwise the body states why not |
 | Hedge present when needed | Every finding under 90% code-confidence carries one own-fallibility sentence |
 | Length limits met | Counted on this exact body (200 / 80 / 3), before posting |
@@ -1458,27 +1462,27 @@ Detection: a report/summary mentions a PR by number without its title on first m
 
 ###### Step build-v: Review text (before posting)
 
-返すのはコードブロック1つのレビュー本文だけ。チャットにはこのコードブロックをそのまま返す。4a では、この中身を2つに割って投稿する: 開示部分（結論1行・head SHA・cross-review の未解決の異議・「前回の指摘が未対応」の1行・既存スレッドの未対応指摘の参照・UI 未確認時の画面と確認にかかる手間・自分の PR のため承認は出さない旨）だけを review の `body` に入れ、アンカー付きの指摘は各項目の `投稿する文面` だけを `comments[]` に載せて `body` には重ねない（二重に見える物を無くす）。丸番号・題・`どうなる`・`どうする`・確信度はチャットの報告だけに残し、inline comment へは入れない。4b では報告にコードブロック全体を使う（4b の Approve body は画像だけのまま）。ファイルや別ページは作らん。1つのレビューを複数の返事に割らん。
+返すのはコードブロック1つのレビュー本文だけ。チャットにはこのコードブロックをそのまま返す。4a では、この中身を2つに割って投稿する: 開示部分（結論1行・head SHA・cross-review の未解決の異議・「前回の指摘が未対応」の1行・既存スレッドの未対応指摘の参照・UI 未確認時の画面と確認にかかる手間・自分の PR のため承認は出さない旨・件数（インライン N件・本文 N件）・見落としの件数（2e）・付ける行が無い指摘・Devin の PR の `@devin` などほかの決まりで書く行）だけを review の `body` に入れ、アンカー付きの指摘は各項目の `投稿する文面` だけを `comments[]` に載せて `body` には重ねない（二重に見える物を無くす）。丸番号・題・`どうなる`・`どうする`・確信度はチャットの報告だけに残し、inline comment へは入れない。4b では報告にコードブロック全体を使う（4b の Approve body は画像だけのまま。手順2の例外を除く）。ファイルや別ページは作らん。1つのレビューを複数の返事に割らん。
 
-差分の行に結び付かず投稿しない指摘（Step build-h）は、コードブロックの外のチャットにだけ1行ずつ書く。コードブロックにも `body` にも入れない。
+投稿しない物（リリース順・仕様の相談・2e で投稿しなかった見落とし。Step build-h）は、コードブロックの外のチャットにだけ1行ずつ書く。コードブロックにも `body` にも入れない。
 
 1. 結論1行（Approve するか、コメントを投稿するか）。続けて `owner/repo#N` + PR タイトル + 照合した head SHA。複数 PR の時は PBI ごとに並べ、推奨するマージ順を1行で書く。
 2. 指摘ごとに、丸番号 + 題、`どうなる`、`どうする`、確信度（コードを読んで言える NN% / 実機込み NN%）、`投稿する文面`。専門語は初めて出た所に括弧で訳す。丸番号は改版でも詰め直さない。
 3. PR ごとのマージ可否: `はい` / `いいえ`（何が残るか）/ `はい（ただし<PR>のマージが先）`。赤い `reviewDecision`・失敗チェック・古い Approve だけを理由に `いいえ` と書かない（Phase 4c の3手で確かめる）。
 
-`body` に入るのは 1 と 3、および前段の開示（結論1行・head SHA・cross-review の未解決の異議・「前回の指摘が未対応」の1行・既存スレッドの未対応指摘の参照・UI 未確認時の画面と確認にかかる手間・自分の PR のため承認は出さない旨）だけ。2 のうち `投稿する文面` だけが `comments[]` 専用で、`body` には重ねて入れない。題・`どうなる`・`どうする`・確信度は `comments[]` にも入れない。既存スレッドにだけある指摘は、開示部分に reviewer・thread URL・題を1行ずつ書き、`comments[]` には載せない。
+`body` に入るのは 1 と 3（推奨するマージ順と「<PR>のマージが先」は除く。返事にだけ書く。「何が残るか」は件数だけ書く）、および前段の開示（結論1行・head SHA・cross-review の未解決の異議・「前回の指摘が未対応」の1行・既存スレッドの未対応指摘の参照・UI 未確認時の画面と確認にかかる手間・自分の PR のため承認は出さない旨・件数（インライン N件・本文 N件）・見落としの件数（2e）・付ける行が無い指摘・Devin の PR の `@devin` などほかの決まりで書く行）だけ。2 のうち `投稿する文面` だけが `comments[]` 専用で、`body` には重ねて入れない。題・`どうなる`・`どうする`・確信度は `comments[]` にも入れない。付ける行が無い指摘は、`投稿する文面` を `body` に入れる。既存スレッドにだけある指摘は、開示部分に reviewer・thread URL・題を1行ずつ書き、`comments[]` には載せない。
 
 Detection: `REQUEST_CHANGES` を出した AND 件数に入れた指摘が既存の未解決スレッドにだけある AND `body` にその reviewer・thread URL・題が無い = VIOLATION。
 Detection: UI 未確認で `APPROVE` を見送った AND `body` に未確認の画面と確認にかかる手間が無い = VIOLATION。
 
-**投稿規則の確認（各コメント）.** 投稿する各コメントに4つの規則を当てる: (1) inline-only — a finding with no diff-line anchor is not posted,
+**投稿規則の確認（各コメント）.** 投稿する各コメントに4つの規則を当てる: (1) 差分の行に付けられる指摘は全部インライン、付ける行が無い指摘は Step build-h のとおり,
 (2) a single-location fix of ≤10 lines carries a `suggestion` block and the `修正案つき` tag
 agrees with it, (3) a finding under 90% confidence carries fallible framing inside the body,
 (4) prose stays under ~350 chars, casual standard Japanese, 🙏 at most once.
 
 Origin: 2026-07-30 kouiso — 「フランクにするのと簡潔単純明快にするのと、suggestion入れられるところには
 suggestionいれるのと、インラインコメントにできないやつは基本的にはupしないのと、90%以下のときは保険にする
-って言うルール守ってなくない？」.
+って言うルール守ってなくない？」. 行が無い指摘の扱いは 2026-11-21 の指示で `body` 行きに変わった（Step build-h）。
 
 ##### 4a-post: Post
 
@@ -1501,21 +1505,21 @@ Before posting, run the bot-finding refresh whose canonical procedure is in 2d. 
 **Step 1 — Return the review text.** Step build-v のコードブロックをそのまま返事に書く（開示部分も丸番号ごとの指摘もまとめて）。
 
 **Step 2 — Post.**
-- New threads: one `POST /repos/<O>/<R>/pulls/<N>/reviews` with `commit_id`（Step 0 で確かめたレビュー対象 head）, `body`（Step 1 のコードブロックのうち開示部分だけ — 丸番号ごとの指摘本文は入れない）, `comments[]` (path / line / side / body。body は Step 1 のコードブロックの該当する丸番号にある `投稿する文面` だけ。題・`どうなる`・`どうする`・確信度は入れない。複数行の指摘と suggestion は `start_line` と `start_side` も付ける。`line`・`side` は終了行、`start_line`・`start_side` は開始行で、Step build-ii で読み直した範囲から作る。`line` だけを送ると、複数行の suggestion が終了行1行だけを置き換える). `comments[]` には新規スレッドだけを載せる。`event` は Phase 3e の表で決めた値をそのまま使う（ここで選び直さん）。`REQUEST_CHANGES` が使えない時は `COMMENT`。pending にしない。
+- New threads: one `POST /repos/<O>/<R>/pulls/<N>/reviews` with `commit_id`（Step 0 で確かめたレビュー対象 head）, `body`（Step 1 のコードブロックのうち開示部分と付ける行が無い指摘だけ — インラインにした指摘の本文は入れない）, `comments[]` (path / line / side / body。body は Step 1 のコードブロックの該当する丸番号にある `投稿する文面` だけ。題・`どうなる`・`どうする`・確信度は入れない。複数行の指摘と suggestion は `start_line` と `start_side` も付ける。`line`・`side` は終了行、`start_line`・`start_side` は開始行で、Step build-ii で読み直した範囲から作る。`line` だけを送ると、複数行の suggestion が終了行1行だけを置き換える). `comments[]` には新規スレッドだけを載せる。`event` は Phase 3e の表で決めた値をそのまま使う（ここで選び直さん）。`REQUEST_CHANGES` が使えない時は `COMMENT`。pending にしない。
 - Reply to an existing bot thread (from Phase 3b.5): REST `POST /repos/<O>/<R>/pulls/<N>/comments/<COMMENT_ID>/replies` with `@<author>` mention.
 
 **Step 3 — Report.** `投稿済み: [<TAG>] <1 行 title> — <thread URL>` を1件ずつ。最後に件数と `投稿済み一覧:` の番号付き本文。
 
-**Post-post verification**: After posting, fetch the review comments via GraphQL and verify the count matches the built list. No content review needed.
+**Post-post verification**: 投稿した review を id で読み戻し、`state` が `PENDING` でない事と、「今回新しく出す指摘の件数 = インラインの件数（`GET /pulls/<N>/reviews/<REVIEW_ID>/comments?per_page=100`）+ `body` だけの件数」になる事を確かめる。1つの指摘を複数の行に付けた時は行の数で数え、既存スレッドへの返信と前の回から残る指摘は数えない（Phase 3c で新しく出し直した物は数える）。足りない分は1つの review にまとめて `event: COMMENT` で出し直す（最初の判定は残る）。出し直した時は、両方の review の件数を足して比べる。`PENDING` なら `POST /pulls/<N>/reviews/<REVIEW_ID>/events` に `event` を渡して submit する。
 
 #### Phase 4b — Approve sub-flow (when Phase 3e takes the Approve branch)
 
-先に 4a の Step 0（head の再確認）を行う。head が動いていたら、Step 0 のとおり作り直し、新しい Phase 3e の結果で枝を選び直す。新しい差分を全部読み直していない head へ `APPROVE` は出さない。head が動いていない時だけ、Step build-v のレビュー本文を作り、返事へ返す（古い head の報告を返さん）。Approve の投稿 body は画像だけのままにする。
+先に 4a の Step 0（head の再確認）を行う。head が動いていたら、Step 0 のとおり作り直し、新しい Phase 3e の結果で枝を選び直す。新しい差分を全部読み直していない head へ `APPROVE` は出さない。head が動いていない時だけ、Step build-v のレビュー本文を作り、返事へ返す（古い head の報告を返さん）。Approve の投稿 body は画像だけのままにする（手順2の例外を除く）。
 
 1. **LGTM image fetch** (2-tier fallback):
    - Tier 1: `WebFetch(url="https://lgtmeow.com/", prompt="Extract one LGTM cat image URL in the form https://lgtm-images.lgtmeow.com/<date>/<uuid>.webp. Return only the URL, nothing else.")`
    - Tier 2: if Tier 1 returns no URL or returns prose instead, use `Bash`: `curl -sL https://lgtmeow.com/ | grep -oE 'https://lgtm-images\.lgtmeow\.com/[^"'\'']+\.(webp|png|jpg|gif)' | head -1`
-   - If both fail, Approve with an empty body.
+   - If both fail, Approve without the image（本文は手順2の `@devin` の行と付ける行が無い指摘だけ。どちらも無ければ空）.
 
    Retry once on transient failure per tier.
 2. **Approve body construction — image only, zero prose**:
@@ -1526,13 +1530,15 @@ Before posting, run the bot-finding refresh whose canonical procedure is in 2d. 
    verified, no follow-up request, no emoji line, no blank-line-separated sentence.
    Anything the reviewee must act on belongs in an inline comment or a separate issue,
    never in an Approve body.
+   例外は、付ける行が無い SUGGEST 以下の指摘が残る時だけ。画像の下に1件2行までで足す（Step build-h）。
+   Devin の PR の時は、本文の先頭に `@devin` の行も書く。
 3. **Post**: 冒頭の Step 0 で確かめた head を使う。`POST /repos/<O>/<R>/pulls/<N>/reviews` with `commit_id`（Step 0 で確かめたレビュー対象 head）, Phase 3e の表で決めた `event`（この枝では `APPROVE`） and `body: <approve_body>`. SUGGEST 以下の指摘が残っていれば、同じ呼び出しの `comments[]`（項目は 4a Step 2 と同じ。新規スレッドだけ）に載せる。Phase 3b.5 で予約した既存のボットスレッドへの返信は、review の投稿後に 4a Step 2 と同じ返信 API（`POST /repos/<O>/<R>/pulls/<N>/comments/<COMMENT_ID>/replies`、`@<author>` 付き）で出す。`APPROVE` が使えない時（自分の PR など）は `COMMENT`。この時だけ、画像の下に「自分の PR のため承認は出さない」と1行足す。
-4. **Confirm**: report the PR URL and re-display the body verbatim.
+4. **Confirm**: 4a-post の Post-post verification を同じように行い、report the PR URL and re-display the body verbatim.
 
 **Prohibited in 4b**:
 - ANY non-image text in the Approve body — kudos, verification summary, follow-up
   request, `LGTM 🙏`. The Approve body is the image markdown line and nothing else.
-  例外は `APPROVE` が使えず `COMMENT` で出す時だけで、その時は画像の下へ
+  手順2の、`@devin` の行と付ける行が無い指摘のほかは、例外は `APPROVE` が使えず `COMMENT` で出す時だけで、その時は画像の下へ
   「自分の PR のため承認は出さない」と1行だけ足す。
   Check it yourself before posting (the hook was removed 2026-11-17).
 
@@ -1606,7 +1612,7 @@ After all comments / Approve body are posted:
    ones that no longer land on an existing line and re-post only the ones whose defect still applies (new `REVIEW_ID`, so step 2 below tracks both `REVIEW_ID`s), and report in one line
    `head が <old>→<new> に動いたので <N> 件を貼り直した（直っていた <M> 件は貼らなかった）`. Stop and report only when the new diff no
    longer contains the file at all. この手は inline comment の貼り直しだけで、Phase 4 で投稿した `event`（submitted review の状態）は選び直さん — Phase 4 の「ここで選び直さん」規則どおり。貼り直しの review は必ず `event: COMMENT` にする。新しい差分を全部読み直していない head へ `APPROVE` を付け直さない。`REQUEST_CHANGES` の後の貼り直しでも、元の変更依頼は残るので COMMENT で弱くはならない。その head での判定自体は、次にこの PR をレビューする回が新しい head で Phase 3e を回してその回の `event` を出す。それまでは直前の `event`（例: `REQUEST_CHANGES`）の表示が、MUST が無くなった後も残る——これは仕様で、放置ではない。
-2. **Posted-count check**: re-fetch the posted review via `gh api repos/<O>/<R>/pulls/<N>/reviews/<REVIEW_ID>/comments` and confirm the count matches the built list, and that no thread duplicates an earlier posted comment (Phase 3c). 1 で貼り直して新しい review が増えた時は、元の `REVIEW_ID` と新しい `REVIEW_ID` の両方を fetch し、両方に生き残っている comment を合わせた数を、作り直した一覧の件数と比べる（片方だけでは件数が合わない）。
+2. **Posted-count check**: re-fetch the posted review via `gh api repos/<O>/<R>/pulls/<N>/reviews/<REVIEW_ID>/comments` and confirm the count with the 4a-post Post-post verification formula, and that no thread duplicates an earlier posted comment (Phase 3c). 1 で貼り直して新しい review が増えた時は、元の `REVIEW_ID` と新しい `REVIEW_ID` の両方を fetch し、両方に生き残っている comment を合わせた数を、作り直した一覧の件数と比べる（片方だけでは件数が合わない）。
 
 Fix any issues immediately (投稿済みの comment は直さず、必要なら新しい review で訂正を1件出す。例外は head のずれで行が消えた時だけで、その物だけを消し、新しい head で指摘を見直して、まだ当てはまる時だけ貼り直す).
 
@@ -1723,4 +1729,4 @@ PRの差分に含まれるコメントを全てチェックし、以下に該当
 3. **不要なコードの追加** - 使われていないimport、変数、console.log
 
 ## Inline posting is mandatory (kouiso personal, every repo)
-Every reviewer round has a poster step: findings are posted to the PR's Files changed as inline comments (`POST /pulls/{n}/reviews`, `comments[]` with path/line, `event` は Phase 3e の表で決めた値, one call per round; findings on lines outside the diff are not posted (chat only, Step build-h); one out-of-range entry in comments[] makes the whole call fail with 422), as a human reviewer would. A reviewer that only returns findings (JSON) to an orchestrator is not a review unless the caller posts them inline. Fixes are answered in the inline threads, never silently. This applies to every PR review, hand-written Workflows included, not only when this skill or a repo code-review skill runs. A script or prompt must contain `POST /pulls/{n}/reviews` with `comments`, or the literal line `inline-post: caller`. Check it yourself before launch (the hook was removed 2026-11-17). Origin: 2026-10-28 kouiso, a Workflow posted only a final LGTM.
+Every reviewer round has a poster step: findings are posted to the PR's Files changed as inline comments (`POST /pulls/{n}/reviews`, `comments[]` with path/line, `event` は Phase 3e の表で決めた値, one call per round; findings with no line in the diff go in the review body (Step build-h); one out-of-range entry in comments[] makes the whole call fail with 422), as a human reviewer would. A reviewer that only returns findings (JSON) to an orchestrator is not a review unless the caller posts them inline. Fixes are answered in the inline threads, never silently. This applies to every PR review, hand-written Workflows included, not only when this skill or a repo code-review skill runs. A script or prompt must contain `POST /pulls/{n}/reviews` with `comments`, or the literal line `inline-post: caller`. Check it yourself before launch (the hook was removed 2026-11-17). Origin: 2026-10-28 kouiso, a Workflow posted only a final LGTM.

@@ -92,10 +92,19 @@ describe('review-pr skill の投稿契約', () => {
     expect(line).toContain('side')
   })
 
-  it('投稿しない指摘はコードブロックにも body にも入れない', () => {
+  it('仕様の相談などは投稿せず、付ける行が無い指摘は body に入れる', () => {
     const buildV = section('###### Step build-v', '##### 4a-post')
     expect(buildV).toContain('コードブロックにも `body` にも入れない')
-    expect(body).toContain('It is not part of the review `body` that gets posted.')
+    expect(buildV).toContain('付ける行が無い指摘は、`投稿する文面` を `body` に入れる')
+    const buildH = section('###### Step build-h', '###### Step build-i')
+    expect(buildH).toContain('重さを問わず全部インライン')
+    expect(buildH).toContain('この PR の欠陥で付ける行が無い指摘が `body` に無い = VIOLATION')
+  })
+
+  it('投稿後に submit 済みと件数を読み戻す', () => {
+    const post = section('##### 4a-post', '#### Phase 4b')
+    expect(post).toContain('`PENDING` でない事')
+    expect(post).toContain('今回新しく出す指摘の件数 = インラインの件数')
   })
 
   it('head drift で落とすのは該当の指摘だけで、全体を止めない', () => {

@@ -1019,7 +1019,7 @@ immediately just repeats the drip that made round 2 necessary.
 State the split in the Phase 3d hand-off: `round: N / new-code M件 / round-1-miss K件`. When K ≥ 1,
 say in the first line that the previous round missed them. Do not present a drip as thoroughness.
 前の回に自分が投稿した指摘と、ほかの人や bot がもう書いた指摘は見落としではない。この2つのラベルを付けず、Phase 3b.5・3c・3e の扱いに従う（まだ直っていない MUST・SHOULD は 3e の件数に残す）。前の回に自分が本文だけで出した指摘のうち、今の head でまだ直っておらず、差分の行に付けられるのに行のスレッドが無い物は、重さを問わずインラインで付け直し、今回新しく出す指摘に数える。
-round-1-miss で投稿するのは MUST だけにし、review の `body` に「見落とし N件」（投稿する MUST の数）と書く。MUST でない物は返事にだけ書き、Phase 3e の件数にも本文の件数にも数えない。
+round-1-miss も重さを問わず、今回の1つの review の `comments[]` にインラインで入れ、Phase 3e の件数にも数える。review の `body` に「見落とし N件」（round-1-miss の合計）と書く。
 この2つのラベルは差分の行への指摘だけに付ける。行が無い指摘（PR の本文・タイトル・紐づけ・証跡など）は今の状態への指摘なので、いつ気付いても投稿し、Phase 3e の件数にも本文の件数にも入れる。
 
 ### Phase 3: Classification, Filtering, Summary
@@ -1128,7 +1128,7 @@ Compare each finding against all existing review comments fetched in Phase 1.
 | --- | --- |
 | CodeRabbit / other bot, thread NOT resolved | Reserve as `reply` to existing thread. Reply body mentions PR author + adds the reviewer's perspective + reminds author to reply to the original bot comment。**元の指摘の重さのまま** Phase 3d・3e の `[MUST]`・`[SHOULD]` にも数える（Phase 3c の carry-over と同じ扱い。返信にとどめることと、判定から外すことは別） |
 | CodeRabbit / other bot, thread resolved | Treat as new finding (resolved = the conversation is closed; raise fresh thread if still relevant) |
-| Human reviewer (not kouiso) | Drop the finding from new comments. If the same defect is still verified at the current head, count it with its original severity in Phase 3d・3e even though it is not re-posted. Record `重複により drop: <reviewer> #thread <topic>` in summary |
+| Human reviewer (not the posting account) | Drop the finding from new comments. If the same defect is still verified at the current head, count it with its original severity in Phase 3d・3e even though it is not re-posted. Record `重複により drop: <reviewer> #thread <topic>` in summary |
 | PR author's self-comment (reasoning explanation) | If parent needs to challenge → re-tag as `[Q]`. Otherwise drop |
 | The reviewer's own past posted comment | Hand off to Phase 3c (existing posted comments) — do NOT drop here |
 | Weak symbol match | Keep finding, annotate `重複候補あり: <reviewer> #thread` in summary; the AI decides in Phase 4 |
@@ -1464,7 +1464,7 @@ Detection: a report/summary mentions a PR by number without its title on first m
 
 返すのはコードブロック1つのレビュー本文だけ。チャットにはこのコードブロックをそのまま返す。4a では、この中身を2つに割って投稿する: 開示部分（結論1行・head SHA・cross-review の未解決の異議・「前回の指摘が未対応」の1行・既存スレッドの未対応指摘の参照・UI 未確認時の画面と確認にかかる手間・自分の PR のため承認は出さない旨・件数（インライン N件・本文 N件）・見落としの件数（2e）・付ける行が無い指摘・Devin の PR の `@devin` などほかの決まりで書く行）だけを review の `body` に入れ、アンカー付きの指摘は各項目の `投稿する文面` だけを `comments[]` に載せて `body` には重ねない（二重に見える物を無くす）。丸番号・題・`どうなる`・`どうする`・確信度はチャットの報告だけに残し、inline comment へは入れない。4b では報告にコードブロック全体を使う（4b の Approve body は画像だけのまま。手順2の例外を除く）。ファイルや別ページは作らん。1つのレビューを複数の返事に割らん。
 
-投稿しない物（リリース順・仕様の相談・2e で投稿しなかった見落とし。Step build-h）は、コードブロックの外のチャットにだけ1行ずつ書く。コードブロックにも `body` にも入れない。
+投稿しない物（リリース順・仕様の相談。Step build-h）は、コードブロックの外のチャットにだけ1行ずつ書く。コードブロックにも `body` にも入れない。
 
 1. 結論1行（Approve するか、コメントを投稿するか）。続けて `owner/repo#N` + PR タイトル + 照合した head SHA。複数 PR の時は PBI ごとに並べ、推奨するマージ順を1行で書く。
 2. 指摘ごとに、丸番号 + 題、`どうなる`、`どうする`、確信度（コードを読んで言える NN% / 実機込み NN%）、`投稿する文面`。専門語は初めて出た所に括弧で訳す。丸番号は改版でも詰め直さない。
@@ -1510,7 +1510,7 @@ Before posting, run the bot-finding refresh whose canonical procedure is in 2d. 
 
 **Step 3 — Report.** `投稿済み: [<TAG>] <1 行 title> — <thread URL>` を1件ずつ。最後に件数と `投稿済み一覧:` の番号付き本文。
 
-**Post-post verification**: 投稿した review を id で読み戻し、`state` が `PENDING` でない事と、「今回新しく出す指摘の件数 = インラインの件数（`GET /pulls/<N>/reviews/<REVIEW_ID>/comments?per_page=100`）+ `body` だけの件数」になる事を確かめる。1つの指摘を複数の行に付けた時は行の数で数え、既存スレッドへの返信と前の回から残る指摘は数えない（Phase 3c で新しく出し直した物は数える）。足りない分は1つの review にまとめて `event: COMMENT` で出し直す（最初の判定は残る）。出し直した時は、両方の review の件数を足して比べる。`PENDING` なら `POST /pulls/<N>/reviews/<REVIEW_ID>/events` に `event` を渡して submit する。
+**Post-post verification**: 投稿した review を id で読み戻し、`state` が `PENDING` でない事と、「今回新しく出す指摘の件数 = インラインの件数（`GET /pulls/<N>/reviews/<REVIEW_ID>/comments?per_page=100`）+ `body` だけの件数」になる事を確かめる。1つの指摘を別々のコメントで付けた時はコメントの数で数え（行の範囲に付けた1件は1件）、既存スレッドへの返信と前の回から残る指摘は数えない（Phase 3c で新しく出し直した物は数える）。足りない分は1つの review にまとめて `event: COMMENT` で出し直す（最初の判定は残る）。出し直した時は、両方の review の件数を足して比べる。`PENDING` なら `POST /pulls/<N>/reviews/<REVIEW_ID>/events` に `event` を渡して submit する。
 
 #### Phase 4b — Approve sub-flow (when Phase 3e takes the Approve branch)
 
@@ -1519,7 +1519,7 @@ Before posting, run the bot-finding refresh whose canonical procedure is in 2d. 
 1. **LGTM image fetch** (2-tier fallback):
    - Tier 1: `WebFetch(url="https://lgtmeow.com/", prompt="Extract one LGTM cat image URL in the form https://lgtm-images.lgtmeow.com/<date>/<uuid>.webp. Return only the URL, nothing else.")`
    - Tier 2: if Tier 1 returns no URL or returns prose instead, use `Bash`: `curl -sL https://lgtmeow.com/ | grep -oE 'https://lgtm-images\.lgtmeow\.com/[^"'\'']+\.(webp|png|jpg|gif)' | head -1`
-   - If both fail, Approve without the image（本文は手順2の `@devin` の行と付ける行が無い指摘だけ。どちらも無ければ空）.
+   - If both fail, Approve without the image（本文は手順2の `@devin` の行と付ける行が無い指摘と「見落とし N件」の行だけ。どれも無ければ空）.
 
    Retry once on transient failure per tier.
 2. **Approve body construction — image only, zero prose**:
@@ -1530,7 +1530,7 @@ Before posting, run the bot-finding refresh whose canonical procedure is in 2d. 
    verified, no follow-up request, no emoji line, no blank-line-separated sentence.
    Anything the reviewee must act on belongs in an inline comment or a separate issue,
    never in an Approve body.
-   例外は、付ける行が無い SUGGEST 以下の指摘が残る時だけ。画像の下に1件2行までで足す（Step build-h）。
+   例外は、付ける行が無い SUGGEST 以下の指摘が残る時だけ。画像の下に1件2行までで足す（Step build-h）。2e の見落としがある時は「見落とし N件」の1行も足す。
    Devin の PR の時は、本文の先頭に `@devin` の行も書く。
 3. **Post**: 冒頭の Step 0 で確かめた head を使う。`POST /repos/<O>/<R>/pulls/<N>/reviews` with `commit_id`（Step 0 で確かめたレビュー対象 head）, Phase 3e の表で決めた `event`（この枝では `APPROVE`） and `body: <approve_body>`. SUGGEST 以下の指摘が残っていれば、同じ呼び出しの `comments[]`（項目は 4a Step 2 と同じ。新規スレッドだけ）に載せる。Phase 3b.5 で予約した既存のボットスレッドへの返信は、review の投稿後に 4a Step 2 と同じ返信 API（`POST /repos/<O>/<R>/pulls/<N>/comments/<COMMENT_ID>/replies`、`@<author>` 付き）で出す。`APPROVE` が使えない時（自分の PR など）は `COMMENT`。この時だけ、画像の下に「自分の PR のため承認は出さない」と1行足す。
 4. **Confirm**: 4a-post の Post-post verification を同じように行い、report the PR URL and re-display the body verbatim.
@@ -1538,7 +1538,7 @@ Before posting, run the bot-finding refresh whose canonical procedure is in 2d. 
 **Prohibited in 4b**:
 - ANY non-image text in the Approve body — kudos, verification summary, follow-up
   request, `LGTM 🙏`. The Approve body is the image markdown line and nothing else.
-  手順2の、`@devin` の行と付ける行が無い指摘のほかは、例外は `APPROVE` が使えず `COMMENT` で出す時だけで、その時は画像の下へ
+  手順2の、`@devin` の行と付ける行が無い指摘と「見落とし N件」の行のほかは、例外は `APPROVE` が使えず `COMMENT` で出す時だけで、その時は画像の下へ
   「自分の PR のため承認は出さない」と1行だけ足す。
   Check it yourself before posting (the hook was removed 2026-11-17).
 

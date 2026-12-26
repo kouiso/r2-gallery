@@ -992,7 +992,7 @@ Procedure:
    `AGREE`, or R3 ends. Until the loop terminates, Phase 3e MUST NOT take the Approve branch (4b)
    AND MUST NOT post the finding set while a debate round is unfinished. Posting after R1 while any
    verdict is `REFUTED` posts a half-finished debate — run R2 first. If W ≥ 1 after R3, list each as
-   `レビュアー異議あり: <finding-id> <1行>` in the Phase 3d summary and in the first line of the review text;
+   `レビュアー異議あり: <finding-id> <1行>` in the Phase 3d summary and in the review text（位置は Step build-v の1）;
    post the findings that stay uncontested and do not Approve.
 
 Fallback: Codex unavailable (binary absent / auth failure / 429 / cap reached / 600s-bound expiry ×2 on the same round — after the first expiry, retry that round once before declaring unavailable) → run the same rounds on a fresh read-only Claude subagent (model set explicitly) and name it in the summary line. Both unavailable → proceed with the parent's review only, but state the fallback explicitly in the Phase 3d summary, retaining any verdicts/NEW findings already validated from completed rounds. Findings still contested at the moment of fallback count toward `unresolved W` — step 9's Approve block applies to them exactly as if R3 had ended contested. NEVER silently skip 2d.
@@ -1464,15 +1464,15 @@ Detection: a report/summary mentions a PR by number without its title on first m
 
 ###### Step build-v: Review text (before posting)
 
-返すのはコードブロック1つのレビュー本文だけ。チャットにはこのコードブロックをそのまま返す。4a では、この中身を2つに割って投稿する: 開示部分（結論1行・head SHA・cross-review の未解決の異議・「前回の指摘が未対応」の1行・既存スレッドの未対応指摘の参照・UI 未確認時の画面と確認にかかる手間・自分の PR のため承認は出さない旨・件数（インライン N件・本文 N件）・見落としの件数（2e）・付ける行が無い指摘・Devin の PR の `@devin` などほかの決まりで書く行）だけを review の `body` に入れ、アンカー付きの指摘は各項目の `投稿する文面` だけを `comments[]` に載せて `body` には重ねない（二重に見える物を無くす）。丸番号・題・`どうなる`・`どうする`・確信度はチャットの報告だけに残し、inline comment へは入れない。4b では報告にコードブロック全体を使う（4b の Approve body は画像だけのまま。手順2の例外を除く）。ファイルや別ページは作らん。1つのレビューを複数の返事に割らん。
+返すのはコードブロック1つのレビュー本文だけ。チャットにはこのコードブロックをそのまま返す。4a では、この中身を2つに割って投稿する: 開示部分（結論1行・`owner/repo#N` の行（PR タイトルと head SHA も）・cross-review の未解決の異議・「前回の指摘が未対応」の1行・既存スレッドの未対応指摘の参照・UI 未確認時の画面と確認にかかる手間・自分の PR のため承認は出さない旨・件数（インライン N件・本文 N件）・見落としの件数（2e）・付ける行が無い指摘・Devin の PR の `@devin` などほかの決まりで書く行）だけを review の `body` に入れ、アンカー付きの指摘は各項目の `投稿する文面` だけを `comments[]` に載せて `body` には重ねない（二重に見える物を無くす）。丸番号・題・`どうなる`・`どうする`・確信度はチャットの報告だけに残し、inline comment へは入れない。4b では報告にコードブロック全体を使う（4b の Approve body は画像だけのまま。手順2の例外を除く）。ファイルや別ページは作らん。1つのレビューを複数の返事に割らん。
 
 投稿しない物（リリース順・仕様の相談。Step build-h）は、コードブロックの外のチャットにだけ1行ずつ書く。コードブロックにも `body` にも入れない。
 
-1. 結論1行（Approve するか、コメントを投稿するか）。続けて `owner/repo#N` + PR タイトル + 照合した head SHA。複数 PR の時は PBI ごとに並べ、推奨するマージ順を1行で書く。
+1. 結論1行（Approve するか、コメントを投稿するか）。続けて `owner/repo#N` + PR タイトル + 照合した head SHA。複数 PR の時は PBI ごとに並べ、推奨するマージ順を1行で書く。本文の先頭の並びは、`@devin`（Devin の PR だけ）→ 結論の行 → `レビュアー異議あり:`（1件1行。ある時だけ）→ `owner/repo#N` の行。Phase 3e で Approve の枝に入った時は、Phase 4b の手順2と手順3の並びに従う。
 2. 指摘ごとに、丸番号 + 題、`どうなる`、`どうする`、確信度（コードを読んで言える NN% / 実機込み NN%）、`投稿する文面`。専門語は初めて出た所に括弧で訳す。丸番号は改版でも詰め直さない。
 3. PR ごとのマージ可否: `はい` / `いいえ`（何が残るか）/ `はい（ただし<PR>のマージが先）`。赤い `reviewDecision`・失敗チェック・古い Approve だけを理由に `いいえ` と書かない（Phase 4c の3手で確かめる）。
 
-`body` に入るのは 1 と 3（推奨するマージ順と「<PR>のマージが先」は除く。返事にだけ書く。「何が残るか」は件数だけ書く）、および前段の開示（結論1行・head SHA・cross-review の未解決の異議・「前回の指摘が未対応」の1行・既存スレッドの未対応指摘の参照・UI 未確認時の画面と確認にかかる手間・自分の PR のため承認は出さない旨・件数（インライン N件・本文 N件）・見落としの件数（2e）・付ける行が無い指摘・Devin の PR の `@devin` などほかの決まりで書く行）だけ。2 のうち `投稿する文面` だけが `comments[]` 専用で、`body` には重ねて入れない。題・`どうなる`・`どうする`・確信度は `comments[]` にも入れない。付ける行が無い指摘は、`投稿する文面` を `body` に入れる。既存スレッドにだけある指摘は、開示部分に reviewer・thread URL・題を1行ずつ書き、`comments[]` には載せない。
+`body` に入るのは 1 と 3（推奨するマージ順と「<PR>のマージが先」は除く。返事にだけ書く。「何が残るか」は件数だけ書く）、および前段の開示（結論1行・`owner/repo#N` の行（PR タイトルと head SHA も）・cross-review の未解決の異議・「前回の指摘が未対応」の1行・既存スレッドの未対応指摘の参照・UI 未確認時の画面と確認にかかる手間・自分の PR のため承認は出さない旨・件数（インライン N件・本文 N件）・見落としの件数（2e）・付ける行が無い指摘・Devin の PR の `@devin` などほかの決まりで書く行）だけ。2 のうち `投稿する文面` だけが `comments[]` 専用で、`body` には重ねて入れない。題・`どうなる`・`どうする`・確信度は `comments[]` にも入れない。付ける行が無い指摘は、`投稿する文面` を `body` に入れる。既存スレッドにだけある指摘は、開示部分に reviewer・thread URL・題を1行ずつ書き、`comments[]` には載せない。
 
 Detection: `REQUEST_CHANGES` を出した AND 件数に入れた指摘が既存の未解決スレッドにだけある AND `body` にその reviewer・thread URL・題が無い = VIOLATION。
 Detection: UI 未確認で `APPROVE` を見送った AND `body` に未確認の画面と確認にかかる手間が無い = VIOLATION。
@@ -1534,14 +1534,14 @@ Before posting, run the bot-finding refresh whose canonical procedure is in 2d. 
    never in an Approve body.
    例外は、SUGGEST 以下の指摘を今回新しく出す時だけ。画像の下に「インライン N件・本文 N件」の1行を足し、付ける行が無い指摘はその下に1件2行までで足す（Step build-h）。今回新しく出す指摘が1件も無ければ（既存スレッドへの返信だけの時も）、件数の行は書かない。2e の見落としがある時は「見落とし N件」の1行も足す。
    Devin の PR の時は、本文の先頭に `@devin` の行も書く。
-3. **Post**: 冒頭の Step 0 で確かめた head を使う。`POST /repos/<O>/<R>/pulls/<N>/reviews` with `commit_id`（Step 0 で確かめたレビュー対象 head）, Phase 3e の表で決めた `event`（この枝では `APPROVE`） and `body: <approve_body>`. SUGGEST 以下の指摘が残っていれば、同じ呼び出しの `comments[]`（項目は 4a Step 2 と同じ。新規スレッドだけ）に載せる。Phase 3b.5 で予約した既存のボットスレッドへの返信は、review の投稿後に 4a Step 2 と同じ返信 API（`POST /repos/<O>/<R>/pulls/<N>/comments/<COMMENT_ID>/replies`、`@<author>` 付き）で出す。`APPROVE` が使えない時（自分の PR など）は `COMMENT`。この時だけ、画像の下に「自分の PR のため承認は出さない」と1行足す。
+3. **Post**: 冒頭の Step 0 で確かめた head を使う。`POST /repos/<O>/<R>/pulls/<N>/reviews` with `commit_id`（Step 0 で確かめたレビュー対象 head）, Phase 3e の表で決めた `event`（この枝では `APPROVE`） and `body: <approve_body>`. SUGGEST 以下の指摘が残っていれば、同じ呼び出しの `comments[]`（項目は 4a Step 2 と同じ。新規スレッドだけ）に載せる。Phase 3b.5 で予約した既存のボットスレッドへの返信は、review の投稿後に 4a Step 2 と同じ返信 API（`POST /repos/<O>/<R>/pulls/<N>/comments/<COMMENT_ID>/replies`、`@<author>` 付き）で出す。`APPROVE` が使えない時（自分の PR など）は `COMMENT`。この時だけ、画像のすぐ下に結論の行「must 0 件・should 0 件。自分の PR のため承認は出さない」を1行足す。
 4. **Confirm**: 4a-post の Post-post verification を同じように行い、report the PR URL and re-display the body verbatim.
 
 **Prohibited in 4b**:
 - ANY non-image text in the Approve body — kudos, verification summary, follow-up
   request, `LGTM 🙏`. The Approve body is the image markdown line and nothing else.
   手順2の、`@devin` の行と件数の行と付ける行が無い指摘と「見落とし N件」の行のほかは、例外は `APPROVE` が使えず `COMMENT` で出す時だけで、その時は画像の下へ
-  「自分の PR のため承認は出さない」と1行だけ足す。
+  その結論の行を1行だけ足す。
   Check it yourself before posting (the hook was removed 2026-11-17).
 
 ### Phase 4c: Merge-readiness by evidence, never by flags

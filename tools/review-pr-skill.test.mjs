@@ -41,7 +41,7 @@ describe('review-pr skill の投稿契約', () => {
 
   it('APPROVE を COMMENT へ落とす時だけ、自分の PR である断りを画像の下へ足す', () => {
     const approve = section('#### Phase 4b', '### Phase 4c')
-    expect(approve).toContain('この時だけ、画像の下に「自分の PR のため承認は出さない」と1行足す')
+    expect(approve).toContain('この時だけ、画像のすぐ下に結論の行「must 0 件・should 0 件。自分の PR のため承認は出さない」を1行足す')
     expect(approve).toContain('例外は `APPROVE` が使えず `COMMENT` で出す時だけ')
   })
 

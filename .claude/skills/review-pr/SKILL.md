@@ -1011,6 +1011,7 @@ This is round N≥2. Every finding you are about to raise gets one of two labels
 | `round-1-miss` | those lines were already present at the earlier head | a miss, not a discovery |
 
 Get the earlier head from the review's `commit_id`, then `git diff <old-head>..<new-head> -- <path>`.
+Phase 5 で貼り直しただけの review の `commit_id` は、全部読んだ head ではないので使わない。その前に出した、差分を全部読んだ review の `commit_id` を使う。
 
 If any finding is `round-1-miss`, do not post the finding set yet. The presence of one miss means the
 first sweep was incomplete, so re-run Phase 2 across **every** changed file × dimension at the current
@@ -1615,8 +1616,8 @@ After all comments / Approve body are posted:
    PR head moved AFTER posting: re-fetch the diff, rebuild the affected comments, re-evaluate each finding against the new head (the author may have fixed it), delete the posted
    ones that no longer land on an existing line and re-post only the ones whose defect still applies (new `REVIEW_ID`, so step 2 below tracks both `REVIEW_ID`s), and report in one line
    `head が <old>→<new> に動いたので <N> 件を貼り直した（直っていた <M> 件は貼らなかった）`. Stop and report only when the new diff no
-   longer contains the file at all. この手は inline comment の貼り直しだけで、Phase 4 で投稿した `event`（submitted review の状態）は選び直さん — Phase 4 の「ここで選び直さん」規則どおり。貼り直しの review は必ず `event: COMMENT` にする。新しい差分を全部読み直していない head へ `APPROVE` を付け直さない。`REQUEST_CHANGES` の後の貼り直しでも、元の変更依頼は残るので COMMENT で弱くはならない。その head での判定自体は、次にこの PR をレビューする回が新しい head で Phase 3e を回してその回の `event` を出す。それまでは直前の `event`（例: `REQUEST_CHANGES`）の表示が、MUST が無くなった後も残る——これは仕様で、放置ではない。
-2. **Posted-count check**: re-fetch the posted review via `gh api --paginate repos/<O>/<R>/pulls/<N>/reviews/<REVIEW_ID>/comments` and confirm the count with the 4a-post Post-post verification formula, and that no thread duplicates an earlier posted comment (Phase 3c). 1 で消した物がある時、または新しい review が増えた時は、最初の回と新しい review を分けて比べる（消しただけで新しい review が無い時も同じ）。元の `REVIEW_ID` と新しい `REVIEW_ID` の両方を fetch する。最初の回は、4a-post で不足分を出し直した review も足して1つに数え、「投稿直後に確かめた件数 − 1 で消した件数」と比べる。新しい review は、投稿の前に決めた件数（貼り直すと決めた指摘）と比べ、`PENDING` でない事も確かめる。それぞれ「今のインラインの件数 + `body` だけの件数」と合えばよい。消した件数は「貼り直すと決めた件数 + 直っていて貼らなかった件数」と合わせる。直っていた指摘は不足に数えず、出し直さない。
+   longer contains the file at all. この手は inline comment の貼り直しだけで、Phase 4 で投稿した `event`（submitted review の状態）は選び直さん — Phase 4 の「ここで選び直さん」規則どおり。貼り直しの review は必ず `event: COMMENT` にする。貼り直しの review の `body` には「head が <old>→<new> に動いたので貼り直した」の1行を書く。新しい差分を全部読み直していない head へ `APPROVE` を付け直さない。`REQUEST_CHANGES` の後の貼り直しでも、元の変更依頼は残るので COMMENT で弱くはならない。その head での判定自体は、次にこの PR をレビューする回が新しい head で Phase 3e を回してその回の `event` を出す。それまでは直前の `event`（例: `REQUEST_CHANGES`）の表示が、MUST が無くなった後も残る——これは仕様で、放置ではない。
+2. **Posted-count check**: re-fetch the posted review via `gh api --paginate repos/<O>/<R>/pulls/<N>/reviews/<REVIEW_ID>/comments` and confirm the count with the 4a-post Post-post verification formula, and that no thread duplicates an earlier posted comment (Phase 3c). 1 で消した物がある時、または新しい review が増えた時は、最初の回と新しい review を分けて比べる（消しただけで新しい review が無い時も同じ）。元の `REVIEW_ID` と新しい `REVIEW_ID` の両方を fetch する。最初の回は、4a-post で不足分を出し直した review も足して1つに数え、「投稿直後に確かめた件数 − 1 で消した件数」と比べる。新しい review は、投稿の前に決めた件数（貼り直すと決めた指摘）と比べ、`PENDING` でない事も確かめる。それぞれ「今のインラインの件数 + `body` だけの件数」と合えばよい。消した件数は「消してから貼り直した件数 + 直っていて、行も無くなったので消しただけの件数」と合わせる。直っていても行が残っていて消さなかった指摘は、この式に入れず、そのまま残す。直っていた指摘は不足に数えず、出し直さない。
 
 Fix any issues immediately (投稿済みの comment は直さず、必要なら新しい review で訂正を1件出す。例外は head のずれで行が消えた時だけで、その物だけを消し、新しい head で指摘を見直して、まだ当てはまる時だけ貼り直す).
 

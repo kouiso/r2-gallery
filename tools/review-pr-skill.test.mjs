@@ -104,7 +104,8 @@ describe('review-pr skill の投稿契約', () => {
   it('投稿後に submit 済みと件数を読み戻す', () => {
     const post = section('##### 4a-post', '#### Phase 4b')
     expect(post).toContain('`PENDING` でない事')
-    expect(post).toContain('今回新しく出す指摘の件数 = インラインの件数')
+    expect(post).toMatch(/今回新しく出す指摘の件数 = インラインの件数（[^）]*）\+ `body` だけの件数/)
+    expect(post).toContain('`gh api --paginate` で全ページ')
   })
 
   it('head drift で落とすのは該当の指摘だけで、全体を止めない', () => {

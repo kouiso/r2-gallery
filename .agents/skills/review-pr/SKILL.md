@@ -1018,7 +1018,7 @@ immediately just repeats the drip that made round 2 necessary.
 
 State the split in the Phase 3d hand-off: `round: N / new-code M件 / round-1-miss K件`. When K ≥ 1,
 say in the first line that the previous round missed them. Do not present a drip as thoroughness.
-前の回に自分が投稿した指摘と、ほかの人や bot がもう書いた指摘は見落としではない。この2つのラベルを付けず、Phase 3b.5・3c・3e の扱いに従う（まだ直っていない MUST・SHOULD は 3e の件数に残す）。前の回に本文だけで出した指摘のうち、差分の行に付けられるのに行のスレッドが無い物が残っていれば、重さを問わずインラインで付け直し、今回新しく出す指摘に数える。
+前の回に自分が投稿した指摘と、ほかの人や bot がもう書いた指摘は見落としではない。この2つのラベルを付けず、Phase 3b.5・3c・3e の扱いに従う（まだ直っていない MUST・SHOULD は 3e の件数に残す）。前の回に自分が本文だけで出した指摘のうち、今の head でまだ直っておらず、差分の行に付けられるのに行のスレッドが無い物は、重さを問わずインラインで付け直し、今回新しく出す指摘に数える。
 round-1-miss で投稿するのは MUST だけにし、review の `body` に「見落とし N件」（投稿する MUST の数）と書く。MUST でない物は返事にだけ書き、Phase 3e の件数にも本文の件数にも数えない。
 この2つのラベルは差分の行への指摘だけに付ける。行が無い指摘（PR の本文・タイトル・紐づけ・証跡など）は今の状態への指摘なので、いつ気付いても投稿し、Phase 3e の件数にも本文の件数にも入れる。
 

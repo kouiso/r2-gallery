@@ -1,0 +1,9 @@
+appId: app.r2gallery
+---
+# 一覧の長押しからオフライン保存を積む
+- tapOn: "写真(\\s.*)?"
+- extendedWaitUntil:
+    visible: "seed-clip\\.mp4(\\s.*)?"
+    timeout: 30000
+- longPressOn: "seed-clip\\.mp4(\\s.*)?"
+- tapOn: "オフライン"

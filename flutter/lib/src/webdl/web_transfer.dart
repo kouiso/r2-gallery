@@ -775,6 +775,9 @@ class WebTransferQueue extends ChangeNotifier {
     t.cancel = token;
     t.netStopRequested = false;
     try {
+      // 取り終えた後に一時ファイルが消えると、送る段だけを何度やり直しても通らないので取り直す
+      final staged = t.staged;
+      if (staged != null && !await staged.exists()) await _dropStaged(t);
       if (t.staged == null) {
         // 取り直した中身が前と同じとは限らず、古いパートと混ぜると壊れた物が完了する
         await _abortSession(t);
@@ -1073,6 +1076,10 @@ class WebTransferQueue extends ChangeNotifier {
         () => fetcher.fetchBytes(segs[t.hlsSeg], t.headers,
             origin: t.url, cancelToken: token),
       );
+      // 消えた一時ファイルへ追記すると作り直されて、前の区間が欠けたまま完了してしまう
+      if ((await dest.exists() ? await dest.length() : 0) != t.hlsBytes) {
+        throw StateError('取得中に一時ファイルが欠けました。もう一度試してください');
+      }
       // 追記と添字の更新は一組。ここで切れても、次は実サイズとの突き合わせで安全に取り直せる
       await dest.writeAsBytes(bytes, mode: FileMode.append, flush: true);
       t.hlsBytes = await dest.length();

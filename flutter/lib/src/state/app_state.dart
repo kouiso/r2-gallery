@@ -1612,10 +1612,13 @@ class GalleryState extends ChangeNotifier {
   ///
   /// 回線の先頭ページが取れないまま失敗の帯を出している一覧（控えを出している・空のまま）は、
   /// URL の期限に関わらず先頭から取り直す。URL の差し替えだけでは帯と古い控えが残る。
-  /// 控えは先頭ページだけなので、読んでいた位置は変わらない（#24）
+  /// 控えは先頭ページだけなので、読んでいた位置は変わらない（#24）。
+  /// 続きの取得の失敗は続きの待ち（backoff）に任せる。ここで取り直すと戻るたびに待ちが消える
   Future<void> refreshIfExpired(String lib) {
     if (_disposed || loading || _softRun != null) return Future.value();
-    if (error != null && (items.isEmpty || _needsFirstPage)) {
+    final firstPageFailed =
+        _needsFirstPage || (items.isEmpty && !_lastErrorFromMore);
+    if (error != null && firstPageFailed) {
       final failedAt = _firstPageFailedAt;
       if (failedAt != null &&
           nowForRetry().difference(failedAt) < AppState._librariesRetryGap) {

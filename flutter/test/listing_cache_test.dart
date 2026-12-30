@@ -7,6 +7,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:r2_gallery/src/api/client.dart';
 import 'package:r2_gallery/src/api/models.dart';
+import 'package:r2_gallery/src/grid/media_kind.dart';
 import 'package:r2_gallery/src/grid/sort_mode.dart';
 import 'package:r2_gallery/src/state/app_state.dart';
 import 'package:r2_gallery/src/store/listing_cache.dart';
@@ -171,6 +172,28 @@ void main() {
       expect(api.calls, hasLength(before));
       await f;
       expect(g.error, isNotNull);
+    });
+
+    test('続きの取得の失敗で空の一覧は、前面へ戻っても頼まず続きの待ちに任せる', () async {
+      now = DateTime(2026, 1, 1, 12);
+      final api = _GateApi('https://w1');
+      // 絞り込みを無視する古い Worker。先頭ページが全部除かれるので、続けて次のページを頼む
+      final g = GalleryState(api, kind: MediaKind.photo)..nowForRetry = () => now;
+      final f = g.refresh('a');
+      api.answer([const MediaItem(key: 'v.mp4', type: 'video', url: 'https://w.example/m/v.mp4')],
+          cursor: 'c1');
+      await pumpEventQueue();
+      api.fail();
+      await f;
+      expect(_keys(g), isEmpty);
+      expect(g.error, isNotNull);
+
+      now = now.add(const Duration(seconds: 31));
+      final before = api.calls.length;
+      unawaited(g.refreshIfExpired('a'));
+      await pumpEventQueue();
+      expect(api.calls, hasLength(before));
+      g.dispose();
     });
 
     test('控えが無くて空のまま失敗した一覧も取り直す', () async {

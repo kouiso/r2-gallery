@@ -536,6 +536,10 @@ row_saver_os() {
   say "PASS 省データの対照"
 }
 
+# エミュレータが途中で落ちると logcat などは端末を待ち続けるので、時間を切る
+logcat_dump() { timeout 60 adb logcat -d "$@"; }
+device_alive() { [ "$(timeout 30 adb get-state 2>/dev/null)" = device ]; }
+
 run_row() {
   local name=$1 st
   say "=== $name"
@@ -549,7 +553,7 @@ run_row() {
   st=$?
   set -e
   local anr
-  anr=$(adb logcat -d | grep -c "ANR in $ID" || true)
+  anr=$(logcat_dump | grep -c "ANR in $ID" || true)
   [ "$anr" = 0 ] || say "アプリの ANR が $anr 件（$name）"
   if [ "$st" -eq 0 ]; then
     printf '%s\tPASS\n' "$name" >> "$WORK/results.tsv"
@@ -557,10 +561,10 @@ run_row() {
     printf '%s\tFAIL\n' "$name" >> "$WORK/results.tsv"
     say "FAIL $name。画面とアプリのログ:"
     screen || true
-    adb logcat -d -s flutter:V AndroidRuntime:E | tail -60
+    logcat_dump -s flutter:V AndroidRuntime:E | tail -60 || true
     tail -30 "$WORK/net.log"
-    adb shell svc wifi enable || true
-    adb install -r "$MAIN_APK" >/dev/null || true
+    timeout 30 adb shell svc wifi enable || true
+    timeout 120 adb install -r "$MAIN_APK" >/dev/null || true
   fi
   kill "$tailer" 2>/dev/null || true
   { echo "=== $name"; cat "$WORK/net.log.row"; } >> "$WORK/net-all.log"
@@ -621,7 +625,12 @@ main() {
 
   local r
   for r in ${ROWS:-row_1_2 row_3 row_state row_4 row_offline row_dlswitch row_5 row_6 row_kill row_7 row_8 row_saver_wait row_saver_os}; do
-    run_row "$r"
+    if device_alive; then
+      run_row "$r"
+    else
+      say "エミュレータが落ちているので $r は流せない"
+      printf '%s\tFAIL(エミュレータ停止)\n' "$r" >> "$WORK/results.tsv"
+    fi
   done
   echo "----- 結果"
   cat "$WORK/results.tsv"

@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+# 復帰・失敗時の動きを確かめる（#24）。位置の保持、期限切れの署名 URL、圏外、
+# ライブラリの切り替え、再ロック。先に手元の Worker（URL_TTL_SECONDS=60）と中継が動いている事。
+# 使い方: check-24.sh <plain の APK> <版の名前> <作業ディレクトリ> <strict|record>
+# strict は期待と違えば終了コード 1。record は変更前の版の記録用で、落とさない。
+set -euo pipefail
+
+APK=$1
+NAME=$2
+WORK=$3
+STRICT=$4
+# shellcheck source=measure/device.sh
+. "$(dirname "$0")/measure/device.sh"
+OUT=$WORK/check-$NAME.tsv
+FAILED=0
+LOCK_PIN=1234
+
+screen() { { maestro hierarchy 2>/dev/null || true; } | python3 "$MEASURE_DIR/ui.py" "$@"; }
+
+result() { # $1=項目 $2=OK|NG|INFO $3=見えた事
+  printf '%s\t%s\t%s\t%s\n' "$NAME" "$1" "$2" "$3" | tee -a "$OUT"
+  if [ "$2" = NG ] && [ "$STRICT" = strict ]; then FAILED=1; fi
+}
+
+judge() { # $1=項目 $2=見えた事 $3...=条件
+  local item=$1 seen=$2
+  shift 2
+  if "$@"; then result "$item" OK "$seen"; else result "$item" NG "$seen"; fi
+}
+
+# 画面に出るまで待つ。画面の読み取りが 1 回数秒かかるので、間は空けない
+see() { # $1=正規表現 $2=上限秒
+  local end=$((SECONDS + ${2:-60}))
+  while ((SECONDS < end)); do
+    if screen has "$1"; then return 0; fi
+  done
+  return 1
+}
+
+tap() { # $1=正規表現
+  local xy
+  see "$1" 60 || return 1
+  xy=$(screen center "$1") || return 1
+  # shellcheck disable=SC2086
+  adb shell input tap $xy
+}
+
+swipe_up() { adb shell input swipe 540 1800 540 700 400; }
+
+open_photos() {
+  # 画面ロックの無い端末では案内が出るので閉じる
+  if see '(ロックなしで続ける|写真(\s.*)?)' 60 && screen has 'ロックなしで続ける'; then tap 'ロックなしで続ける'; fi
+  tap '写真(\s.*)?'
+  see 'seed-.*' 60
+}
+
+connect_device
+adb uninstall "$ID" >/dev/null 2>&1 || true
+adb install -r "$APK" >/dev/null
+: >"$OUT"
+SINCE=0
+
+launch
+open_photos || { echo "::error::写真の一覧が出ません: $(screen texts)"; exit 1; }
+for _ in 1 2 3 4 5 6; do swipe_up; done
+sleep 3
+top=$(screen names)
+result scroll INFO "$top"
+
+# 短い復帰: 位置が変わらず、一覧を取り直さない
+home
+sleep 5
+launch
+sleep 8
+now=$(screen names)
+judge short-resume-position "$now" [ "$now" = "$top" ]
+req=$(requests)
+judge short-resume-no-full-reload "$req / $(perf_lines | grep -c '"ev":"page.ask"' || true) page.ask" \
+  [ "$(perf_lines | grep -c '"ev":"page.ask"' || true)" = 0 ]
+
+# 署名 URL の期限（この確認では 60〜120 秒）を越えた復帰
+home
+sleep 130
+launch
+sleep 10
+now=$(screen names)
+judge expired-resume-position "$now" [ "$now" = "$top" ]
+result expired-resume-events INFO "$(perf_lines | grep -E '"ev":"(resume|resign.done|page.ask)"' | tr '\n' ' ')"
+result expired-resume-requests INFO "$(requests)"
+# 復帰の後にまだ読んでいないサムネを出し、断られた（401/403）数を数える
+SINCE=$(now_ms)
+for _ in 1 2 3 4; do swipe_up; done
+sleep 8
+req=$(requests)
+judge expired-scroll-thumbnails "$req" grep -q 'denied=0' <<<"$req"
+shown=$(screen names)
+target=${shown%% *}
+SINCE=$(now_ms)
+tap "${target//./\\.}.*"
+sleep 8
+req=$(requests)
+judge expired-open-item "$target $req" grep -Eq 'media=[1-9][0-9]* denied=0' <<<"$req"
+adb shell input keyevent KEYCODE_BACK
+see 'seed-.*' 30 || true
+top=$(screen names)
+
+# 圏外で戻る: 出ていた一覧が残る
+home
+touch "$WORK/offline"
+adb shell svc wifi disable
+adb shell svc data disable
+sleep 5
+launch
+sleep 10
+now=$(screen names)
+judge offline-resume-keeps-list "$now" [ "$now" = "$top" ]
+result offline-resume-screen INFO "$(screen texts)"
+
+# 圏外で起動し直す: 控えの一覧が出て、落ちない
+adb shell am force-stop "$ID"
+launch
+sleep 3
+if screen has 'ロックなしで続ける'; then tap 'ロックなしで続ける'; fi
+tap '写真(\s.*)?' || true
+sleep 5
+now=$(screen names)
+judge offline-cold-shows-cached-list "${now:-なし}" [ -n "$now" ]
+result offline-cold-screen INFO "$(screen texts)"
+result offline-cold-events INFO "$(perf_lines | grep -E '"ev":"(libs.cached|grid.cached|libs.net)"' | tr '\n' ' ')"
+alive=$(adb shell pidof "$ID" | tr -d '\r' || true)
+judge offline-no-crash "pid=$alive" [ -n "$alive" ]
+
+# 回線が戻った後
+rm -f "$WORK/offline"
+adb shell svc wifi enable
+adb shell svc data enable
+home
+sleep 5
+SINCE=$(now_ms)
+launch
+sleep 15
+now=$(screen names)
+judge online-again "$now / $(requests)" [ -n "$now" ]
+
+# ライブラリの切り替え
+tap '読み取り専用B(\s.*)?' || true
+see 'b-001\.jpg.*' 30 || true
+now=$(screen names)
+judge library-switch-to-b "$now" [ "$now" = 'b-001.jpg b-002.jpg b-003.jpg' ]
+tap '書けるA(\s.*)?' || true
+see 'seed-.*' 30 || true
+now=$(screen names)
+judge library-switch-back "$now" [ "${now#seed-}" != "$now" ]
+
+# 再ロック: 端末の PIN を付け、猶予 1 分にする。猶予の内はそのまま、越えたら認証して同じ位置へ
+if [ "$STRICT" = strict ]; then
+  adb shell locksettings set-pin "$LOCK_PIN"
+  unlock_app() {
+    see '.*(PIN|ロック解除|画面ロック|R2 Gallery).*' 30 || true
+    adb shell input text "$LOCK_PIN"
+    adb shell input keyevent KEYCODE_ENTER
+    sleep 4
+  }
+  adb shell am force-stop "$ID"
+  launch
+  sleep 6
+  result lock-on-start INFO "$(screen texts)"
+  if screen has 'seed-.*'; then result lock-on-start-hides-list NG "一覧が認証の前に見える"; else result lock-on-start-hides-list OK "認証の前は一覧が見えない"; fi
+  unlock_app
+  tap '設定(\s.*)?'
+  tap '再ロックまでの時間.*'
+  tap '1分'
+  tap '写真(\s.*)?'
+  see 'seed-.*' 30 || true
+  for _ in 1 2 3 4; do swipe_up; done
+  sleep 3
+  top=$(screen names)
+  home
+  sleep 5
+  launch
+  sleep 6
+  now=$(screen names)
+  judge relock-within-grace "$now" [ "$now" = "$top" ]
+  home
+  sleep 75
+  launch
+  sleep 6
+  result relock-after-grace-screen INFO "$(screen texts)"
+  if screen has 'seed-.*'; then result relock-after-grace NG "猶予を越えても一覧が見える"; else result relock-after-grace OK "認証を求めて一覧を隠す"; fi
+  unlock_app
+  see 'seed-.*' 30 || true
+  now=$(screen names)
+  judge relock-position-after-unlock "$now" [ "$now" = "$top" ]
+  adb shell locksettings clear --old "$LOCK_PIN"
+fi
+
+exit "$FAILED"

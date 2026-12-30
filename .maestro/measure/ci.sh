@@ -40,6 +40,7 @@ PROXY=$!
 # 版ごとに、中継を通った要求の内訳を出す。前後で同じ荷だった事を後から確かめるため
 load() { # $1=版の名前 $2=その版の前までの行数
   tail -n "+$(($2 + 1))" "$WORK/proxy.tsv" | awk -F'\t' -v name="$1" '
+    $4 == "pending" { next }
     { path = $3 }
     path ~ /^\/(t|m|v)\// { path = substr(path, 1, 3) "*" }
     { n[$2 " " path " " $4]++ }

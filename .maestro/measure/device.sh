@@ -49,22 +49,30 @@ wait_quiet() { # $1=上限秒
 }
 
 # この起動・復帰の間に中継を通った要求の数。failed は画像・動画の要求のうち中身が返らなかった数
-# （401・403 も含む）、apifail は一覧などの要求のうち 200 が返らなかった数
+# （401・403 も含む）、apifail は一覧などの要求のうち 200 が返らなかった数。返り切っていない
+# （pending の）要求はどちらにも失敗として数える
 requests() {
   awk -F'\t' -v since="$SINCE" '
     $1 >= since {
-      if ($3 ~ /^\/v1\// && $4 != "200" && $4 != "201") apifail++
-      if ($3 == "/v1/libraries") libs++
-      else if ($3 ~ /^\/v1\/[^/]+\/folders$/) folders++
-      else if ($3 ~ /^\/(t|m|v)\//) {
-        media++
-        if ($4 !~ /^(200|206|304)$/) failed++
-      }
-      if ($4 ~ /^(401|403)$/) denied++
-      if ($4 == "offline") offline++
-      if ($2 == "PUT" && $3 ~ /\/thumb$/) backfill++
+      id = $5 == "" ? "line" NR : $5
+      method[id] = $2; path[id] = $3; status[id] = $4
     }
-    END { printf "libs=%d folders=%d media=%d denied=%d offline=%d backfill=%d failed=%d apifail=%d", libs, folders, media, denied, offline, backfill, failed, apifail }
+    END {
+      for (id in status) {
+        p = path[id]; s = status[id]
+        if (p ~ /^\/v1\// && s != "200" && s != "201") apifail++
+        if (p == "/v1/libraries") libs++
+        else if (p ~ /^\/v1\/[^\/]+\/folders$/) folders++
+        else if (p ~ /^\/(t|m|v)\//) {
+          media++
+          if (s !~ /^(200|206|304)$/) failed++
+        }
+        if (s ~ /^(401|403)$/) denied++
+        if (s == "offline") offline++
+        if (method[id] == "PUT" && p ~ /\/thumb$/) backfill++
+      }
+      printf "libs=%d folders=%d media=%d denied=%d offline=%d backfill=%d failed=%d apifail=%d", libs, folders, media, denied, offline, backfill, failed, apifail
+    }
   ' "$WORK/proxy.tsv" 2>/dev/null || true
 }
 

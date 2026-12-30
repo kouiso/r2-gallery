@@ -152,10 +152,12 @@ describe('proxy.mjs', () => {
   const listen = (server) =>
     new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 
-  it('本文を渡し切る前は成功と数えず、途中で切れた物は aborted にする', async () => {
+  // 本文を途中で止める上流と、その前に立てた中継。名前に done が入る物だけは最後まで返す
+  const withProxy = async (run) => {
     const held = [];
     const upstream = createServer((req, res) => {
       res.writeHead(200, { 'Content-Length': '4' });
+      if (req.url.includes('done')) return res.end('abcd');
       res.write('ab');
       held.push(res);
     });
@@ -170,32 +172,63 @@ describe('proxy.mjs', () => {
       '0',
       work,
     ]);
-    const tsv = path.join(work, 'proxy.tsv');
-    const logged = () => (existsSync(tsv) ? readFileSync(tsv, 'utf8') : '');
+    const open = (name) =>
+      new Promise((resolve) => {
+        const req = get(`http://127.0.0.1:${port}/t/a/${name}`, (res) => {
+          res.once('data', () => resolve({ req, res }));
+        });
+      });
     try {
       await new Promise((resolve) => proxy.stdout.once('data', resolve));
-      const open = () =>
-        new Promise((resolve) => {
-          const req = get(`http://127.0.0.1:${port}/t/a/x.jpg`, (res) => {
-            res.once('data', () => resolve({ req, res }));
-          });
-        });
-
-      const first = await open();
-      expect(logged()).toBe('');
-      const ended = new Promise((resolve) => first.res.on('end', resolve));
-      held[0].end('cd');
-      await ended;
-      await expect.poll(logged).toMatch(/\t\/t\/a\/x\.jpg\t200\n$/);
-
-      const second = await open();
-      second.req.destroy();
-      await expect.poll(logged).toMatch(/\taborted\n$/);
+      await run({ held, open });
     } finally {
       proxy.kill();
       upstream.closeAllConnections();
       upstream.close();
     }
+  };
+  const logged = () => {
+    const tsv = path.join(work, 'proxy.tsv');
+    return existsSync(tsv) ? readFileSync(tsv, 'utf8') : '';
+  };
+  // 中継が書いた記録をそのまま数える
+  const judgeLog = () =>
+    execFileSync(
+      'bash',
+      ['-c', '. "$1"; SINCE=0; if loaded_ok "$(requests)"; then echo OK; else echo NG; fi', 'bash', device],
+      { encoding: 'utf8', env: { ...process.env, WORK: work } },
+    ).trim();
+
+  it('本文を渡し切る前は成功と数えず、途中で切れた物は aborted にする', async () => {
+    await withProxy(async ({ held, open }) => {
+      const first = await open('x.jpg');
+      expect(logged()).not.toMatch(/\t200\t/);
+      const ended = new Promise((resolve) => first.res.on('end', resolve));
+      held[0].end('cd');
+      await ended;
+      await expect.poll(logged).toMatch(/\t\/t\/a\/x\.jpg\t200\b/);
+
+      const second = await open('y.jpg');
+      second.req.destroy();
+      await expect.poll(logged).toMatch(/\t\/t\/a\/y\.jpg\taborted\b/);
+    });
+  });
+
+  it('読み込めた物があっても、返り切らない要求が残っていれば合格にしない', async () => {
+    await withProxy(async ({ held, open }) => {
+      const done = await open('done.jpg');
+      done.res.resume();
+      await expect.poll(logged).toMatch(/\t\/t\/a\/done\.jpg\t200\b/);
+      expect(judgeLog()).toBe('OK');
+
+      const waiting = await open('waiting.jpg');
+      expect(judgeLog()).toBe('NG');
+
+      const ended = new Promise((resolve) => waiting.res.on('end', resolve));
+      held[0].end('cd');
+      await ended;
+      await expect.poll(judgeLog).toBe('OK');
+    });
   });
 });
 

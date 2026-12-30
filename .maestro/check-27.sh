@@ -87,6 +87,16 @@ launch() { adb shell am start -W -n "$ACT" >/dev/null; }
 home() { adb shell input keyevent KEYCODE_HOME; say "ホームへ"; }
 open_app() { launch; flow start; }
 
+# 混んだランナーではランチャーが固まり（ANR）、その案内が前に出たままアプリの画面を隠すので、出さない・出ていれば閉じる
+dismiss_anr() {
+  local p x y
+  adb shell settings put global hide_error_dialogs 1
+  p=$(node 'android:id/aerr_wait') || return 0
+  read -r x y _ <<<"$p"
+  adb shell input tap "$x" "$y"
+  say "システムの ANR の案内を閉じた"
+}
+
 # ---------- 手元の Worker ----------
 keys() { curl -sf --noproxy '*' -H "$AUTH" "$API/v1/a/folders?prefix=${1:-}" | jq -r '.items[].key'; }
 # 同名の時の「name (2).ext」も数えて、二重に上がっていないかを見る
@@ -149,6 +159,7 @@ fresh() {
   adb shell 'rm -f /sdcard/Download/*.mp4'
   adb shell content call --method scan_volume --uri content://media --arg external_primary >/dev/null
   wifi
+  dismiss_anr
   adb logcat -c
   open_app
 }
@@ -341,6 +352,23 @@ wait_point() { # 正規表現
   echo "$p"
 }
 
+# 最近のアプリから消す。払う操作がこの端末で効かない時は、払った時と同じ removeTask を呼ぶ am stack remove を使う
+remove_from_recents() {
+  local p x y task
+  adb shell input keyevent KEYCODE_APP_SWITCH
+  p=$(wait_point 'com\.android\.launcher3:id/snapshot') || { fail "タスク一覧が出ない"; return 1; }
+  read -r x y _ <<<"$p"
+  adb shell input swipe "$x" "$y" "$x" 0 150
+  sleep 3
+  if ! in_recents; then say "タスク一覧から上へ払って消した"; return 0; fi
+  task=$(adb shell dumpsys activity recents | tr -d '\r' | sed -n "s/.*Recent #[0-9]*: Task{[^ ]* #\([0-9]*\) .*$ID.*/\1/p" | head -1)
+  say "払う操作が効かなかったので am stack remove $task で消す"
+  adb shell am stack remove "$task"
+  adb shell input keyevent KEYCODE_HOME
+  sleep 3
+  if in_recents; then adb shell dumpsys activity recents | grep -E 'Recent #[0-9]'; fail "タスク一覧に残っている"; return 1; fi
+}
+
 # 表の行5（待ちのままタスク一覧から消す→Wi‑Fi で裏のまま完了）
 row_5() {
   fresh; set_switch "$UP" on; mobile
@@ -348,12 +376,7 @@ row_5() {
   expect 'Wi‑Fi接続待ち' 180
   home
   in_recents || { fail "タスク一覧の読み方が合わない"; return 1; }
-  adb shell input keyevent KEYCODE_APP_SWITCH
-  tap_point=$(wait_point 'com\.android\.launcher3:id/snapshot') || { fail "タスク一覧が出ない"; return 1; }
-  read -r x y _ <<<"$tap_point"
-  adb shell input swipe "$x" "$y" "$x" 0 150
-  sleep 3
-  if in_recents; then adb shell dumpsys activity recents | grep -E 'Recent #[0-9]'; screen; fail "タスク一覧に残っている"; return 1; fi
+  remove_from_recents
   say "タスク一覧から消した。サービス: $(adb shell dumpsys activity services "$ID" | grep -c 'ServiceRecord.*TransferService') 件"
   adb shell input keyevent KEYCODE_HOME
   not_uploaded r5.mp4
@@ -528,6 +551,9 @@ run_row() {
   (set -euo pipefail; "$name")
   st=$?
   set -e
+  local anr
+  anr=$(adb logcat -d | grep -c "ANR in $ID" || true)
+  [ "$anr" = 0 ] || say "アプリの ANR が $anr 件（$name）"
   if [ "$st" -eq 0 ]; then
     printf '%s\tPASS\n' "$name" >> "$WORK/results.tsv"
   else

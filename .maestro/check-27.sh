@@ -341,6 +341,23 @@ wait_point() { # 正規表現
   echo "$p"
 }
 
+# 最近のアプリから消す。払う操作がこの端末で効かない時は、払った時と同じ removeTask を呼ぶ am stack remove を使う
+remove_from_recents() {
+  local p x y task
+  adb shell input keyevent KEYCODE_APP_SWITCH
+  p=$(wait_point 'com\.android\.launcher3:id/snapshot') || { fail "タスク一覧が出ない"; return 1; }
+  read -r x y _ <<<"$p"
+  adb shell input swipe "$x" "$y" "$x" 0 150
+  sleep 3
+  if ! in_recents; then say "タスク一覧から上へ払って消した"; return 0; fi
+  task=$(adb shell dumpsys activity recents | tr -d '\r' | sed -n "s/.*Recent #[0-9]*: Task{[^ ]* #\([0-9]*\) .*$ID.*/\1/p" | head -1)
+  say "払う操作が効かなかったので am stack remove $task で消す"
+  adb shell am stack remove "$task"
+  adb shell input keyevent KEYCODE_HOME
+  sleep 3
+  if in_recents; then adb shell dumpsys activity recents | grep -E 'Recent #[0-9]'; fail "タスク一覧に残っている"; return 1; fi
+}
+
 # 表の行5（待ちのままタスク一覧から消す→Wi‑Fi で裏のまま完了）
 row_5() {
   fresh; set_switch "$UP" on; mobile
@@ -348,12 +365,7 @@ row_5() {
   expect 'Wi‑Fi接続待ち' 180
   home
   in_recents || { fail "タスク一覧の読み方が合わない"; return 1; }
-  adb shell input keyevent KEYCODE_APP_SWITCH
-  tap_point=$(wait_point 'com\.android\.launcher3:id/snapshot') || { fail "タスク一覧が出ない"; return 1; }
-  read -r x y _ <<<"$tap_point"
-  adb shell input swipe "$x" "$y" "$x" 0 150
-  sleep 3
-  if in_recents; then adb shell dumpsys activity recents | grep -E 'Recent #[0-9]'; screen; fail "タスク一覧に残っている"; return 1; fi
+  remove_from_recents
   say "タスク一覧から消した。サービス: $(adb shell dumpsys activity services "$ID" | grep -c 'ServiceRecord.*TransferService') 件"
   adb shell input keyevent KEYCODE_HOME
   not_uploaded r5.mp4

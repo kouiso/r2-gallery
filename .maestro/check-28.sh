@@ -9,7 +9,6 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/check-27.sh"
 
 # ---------- 部品 ----------
-services() { adb shell dumpsys activity services "$ID" | grep -c 'ServiceRecord.*TransferService' || true; }
 app_pid() { adb shell pidof "$ID" 2>/dev/null | tr -d '\r' || true; }
 wake() { adb shell input keyevent KEYCODE_WAKEUP; adb shell input keyevent 82; }
 status_line() { say "サービス: $(services) 件、プロセス: $(app_pid | grep -q . && echo 有り || echo 無し)、通知: $(notes)"; }
@@ -31,9 +30,11 @@ rec_stop() { # 名前
 swipe_away() {
   home
   in_recents || { fail "タスク一覧の読み方が合わない"; return 1; }
+  local point x y
   adb shell input keyevent KEYCODE_APP_SWITCH
-  sleep 3
-  adb shell input swipe 540 1200 540 100 200
+  point=$(wait_point 'com\.android\.launcher3:id/snapshot') || { fail "タスク一覧が出ない"; return 1; }
+  read -r x y _ <<<"$point"
+  adb shell input swipe "$x" "$y" "$x" 0 150
   sleep 3
   if in_recents; then fail "タスク一覧に残っている"; return 1; fi
   adb shell input keyevent KEYCODE_HOME
@@ -277,11 +278,11 @@ r9_process_death() {
   sleep 5
   if [ "$(app_pid)" = "$pid" ]; then say "am kill ではプロセスは落ちない（サービスが前面にある）"; else say "am kill でプロセスが落ちた"; fi
   # OS がメモリ不足で落とすのと同じく、後始末をさせずに落とす
-  adb root >/dev/null; adb wait-for-device
+  as_root
   pid=$(app_pid)
   [ -z "$pid" ] || adb shell kill -9 $pid
   say "プロセスを kill -9"
-  adb unroot >/dev/null || true; adb wait-for-device
+  unroot
   sleep 10
   status_line
   open_app
@@ -292,17 +293,21 @@ r9_process_death() {
   say "PASS 行9 プロセス破棄"
 }
 
+as_root() {
+  adb root >/dev/null
+  wait_until 60 adb_uid 0 || { fail "adb が root にならない"; return 1; }
+}
 staged_file() {
   adb shell "find /data/data/$ID -type f -path '*web-stage*'" | tr -d '\r' | head -1
 }
 drop_staged() {
   local f
-  adb root >/dev/null; adb wait-for-device
+  as_root
   f=$(staged_file)
   [ -n "$f" ] || { fail "一時ファイルが見つからない"; return 1; }
   adb shell rm "'$f'"
   say "取得中の一時ファイルを消した: ${f##*/}"
-  adb unroot >/dev/null || true; adb wait-for-device
+  unroot
 }
 failed_then_retry() {
   expect '失敗' 300

@@ -22,7 +22,7 @@ const titlesPath = (lib: string) => `${SYSTEM_PREFIX}titles-${lib}.json`;
 export function normalizeTitle(raw: unknown): string {
   if (typeof raw !== "string") throw new HttpError(400, "bad_title");
   const t = raw.replace(/\s+/g, " ").trim();
-  // eslint-disable-next-line no-control-regex
+  // oxlint-disable-next-line no-control-regex
   if (!t || /[\u0000-\u001f\u007f]/.test(t)) throw new HttpError(400, "bad_title");
   if ([...t].length > TITLE_MAX) throw new HttpError(400, "title_too_long");
   return t;

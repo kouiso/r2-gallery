@@ -10,6 +10,7 @@ import 'package:r2_gallery/src/state/app_state.dart';
 import 'package:r2_gallery/src/state/pairing.dart';
 import 'package:r2_gallery/src/store/device_auth.dart';
 import 'package:r2_gallery/src/store/kv.dart';
+import 'package:r2_gallery/src/transfer/net_state.dart';
 import 'package:r2_gallery/src/transfer/transfer_platform.dart';
 import 'package:r2_gallery/src/transfer/transfer_queue.dart';
 import 'package:r2_gallery/src/ui/settings_tab.dart';
@@ -42,9 +43,11 @@ class _Api extends ApiClient {
 // 端末の口を通らない転送の見張り。回線の知らせは出さない
 class _NoPlatform implements TransferPlatform {
   @override
-  Future<void> setKeepAlive(bool active) async {}
+  Future<void> setKeepAlive(bool active, {int waiting = 0}) async {}
   @override
-  Stream<bool> get online => const Stream.empty();
+  Future<void> updateKeepAlive({required int waiting}) async {}
+  @override
+  Stream<NetState> get network => const Stream.empty();
 }
 
 class _NoAuth implements DeviceAuth {

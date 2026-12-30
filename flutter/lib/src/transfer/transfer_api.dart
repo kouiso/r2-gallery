@@ -96,7 +96,7 @@ class ApiClientTransferApi implements TransferApi {
       return ApiError(e.response?.statusCode ?? 0, e.message ?? 'network error',
           code: code is String ? code : null,
           request: '${o.method} ${o.uri.path}',
-          kind: e.type.name);
+          kind: dioErrorKind(e));
     }
     return ApiError(0, e.toString());
   }

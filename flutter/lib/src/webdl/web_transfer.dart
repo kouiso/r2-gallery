@@ -11,6 +11,10 @@ import '../diag/error_details.dart';
 import '../state/pairing.dart';
 import '../store/kv.dart';
 import '../store/private_storage.dart';
+import '../transfer/multipart_sender.dart';
+import '../transfer/net_policy.dart';
+import '../transfer/net_state.dart';
+import '../transfer/transfer_api.dart';
 import '../transfer/transfer_queue.dart' show LedgerStore;
 import 'detected.dart';
 import 'hls.dart';
@@ -67,6 +71,11 @@ class WebTransferTask {
   File? staged;
   CancelToken? cancel;
 
+  /// 送りかけの multipart と確定済みパート。落とされても続きから送るために台帳に残す。
+  /// 送り先のキーは [pendingKey]。
+  String? uploadId;
+  List<UploadPart> parts = [];
+
   bool get active =>
       status == WebTaskStatus.queued ||
       status == WebTaskStatus.fetching ||
@@ -92,6 +101,8 @@ class WebTransferTask {
         if (hlsVariant != null) 'hlsVariant': hlsVariant,
         if (pendingKey != null) 'pendingKey': pendingKey,
         'keyAttempt': keyAttempt,
+        if (uploadId != null) 'uploadId': uploadId,
+        if (parts.isNotEmpty) 'parts': [for (final p in parts) p.toJson()],
         // 端末に取り終えたか。取り終えていれば次は送るだけで済む
         'fetched': staged != null,
         if (connEndpoint != null) 'connEndpoint': connEndpoint,
@@ -100,6 +111,9 @@ class WebTransferTask {
 
   /// 一時停止を頼まれた。止まった時に取り消しと区別し、落とした分を残すため。
   bool pauseRequested = false;
+
+  /// 回線が合わなくなって止めた。利用者の取り消し・一時停止と区別し、順番待ちに戻すため。
+  bool netStopRequested = false;
 
   /// 一覧に出す進捗。HLS は総バイト数が分からんのでセグメント数で数える。
   int get percent {
@@ -152,13 +166,21 @@ class WebTransferQueue extends ChangeNotifier {
     this.ledger,
     Future<Directory> Function()? persistentStageDir,
     Connection? Function()? connOf,
+    this.transferApi,
+    this.partSize = 8 * 1024 * 1024,
+    bool Function()? netReady,
   })  : _connOf = connOf ?? (() => null),
+        _netReady = netReady ?? (() => true),
         fetcher = fetcher ?? WebFetcher(),
         history = history ?? WebHistoryStore(),
         _persistentDirFn = persistentStageDir,
         _dir = stageDir;
 
   final ApiClient api;
+
+  /// 大きいファイルを続きから送る口。無い時（Web 版）は [ApiClient.putFile] で一度に送る。
+  final TransferApi? transferApi;
+  final int partSize;
   final WebFetcher fetcher;
   final WebHistoryStore history;
   final ThumbMaker? makeThumb;
@@ -174,6 +196,9 @@ class WebTransferQueue extends ChangeNotifier {
 
   /// いまの接続。行がどの接続の物かを見るのに使う
   final Connection? Function() _connOf;
+
+  /// 利用者の回線の設定を読み終えたか。読む前に始めるとモバイル回線を使い得る
+  final bool Function() _netReady;
 
   /// 取り込みの台帳。無ければ記録しない（テストや Web 版）。
   final LedgerStore? ledger;
@@ -200,6 +225,12 @@ class WebTransferQueue extends ChangeNotifier {
   bool _disposed = false;
 
   List<WebTransferTask> get tasks => List.unmodifiable(_tasks);
+
+  /// 今の回線。知らせが来るまでは今まで通り動ける値
+  NetState net = NetState.unknownOnline;
+  TransferNetPolicy policy = const TransferNetPolicy();
+  bool foreground = true;
+  bool get online => net.online;
   int get activeCount => _tasks.where((t) => t.active).length;
 
   /// 保存を積む。同じ保存先で処理中の同じ URL は積み直さない。積んだ行を返す。
@@ -332,12 +363,21 @@ class WebTransferQueue extends ChangeNotifier {
     t.pendingKey = str('pendingKey');
     t.connEndpoint = str('connEndpoint');
     t.connToken = str('connToken');
+    // uploadId は送り先のキーと組でしか使えない（閉じることもできない）
+    final uploadId = str('uploadId');
+    if (uploadId != null && uploadId.isNotEmpty && t.pendingKey != null) {
+      t.uploadId = uploadId;
+      final parts = e['parts'];
+      if (parts is List) {
+        t.parts = [for (final p in parts) ?UploadPart.fromJson(p)];
+      }
+    }
     final file = _stagePath(dir, t);
     final exists = await file.exists();
     if (e['fetched'] == true) {
       if (exists && await file.length() > 0) {
         t.staged = file;
-        t.loaded = 0;
+        t.loaded = confirmedBytes(t.parts, partSize, await file.length());
       } else {
         // 取り終えたはずの一時ファイルが消えていた。最初から取り直す
         t.hlsSeg = 0;
@@ -463,9 +503,11 @@ class WebTransferQueue extends ChangeNotifier {
     final t = _find(id);
     if (t == null || !(t.active || t.status == WebTaskStatus.paused)) return;
     t.pauseRequested = false;
+    t.netStopRequested = false;
     if (t.cancel == null || t.status == WebTaskStatus.paused) {
       t.cancel = null;
       unawaited(_dropStaged(t));
+      unawaited(_abortSession(t));
       t.status = WebTaskStatus.cancelled;
       _changed();
       unawaited(_persist());
@@ -480,6 +522,7 @@ class WebTransferQueue extends ChangeNotifier {
     final t = _find(id);
     if (t == null || !t.active) return;
     t.pauseRequested = true;
+    t.netStopRequested = false;
     if (t.cancel == null) {
       t.status = WebTaskStatus.paused;
       _changed();
@@ -523,6 +566,79 @@ class WebTransferQueue extends ChangeNotifier {
   /// 接続が戻った・ロックが解けたあとに、待っている行を動かし直す。
   void wake() => _pump();
 
+  // 取得済みのファイルがあれば送信の段
+  NetWait? _netWait(WebTransferTask t) => transferWait(
+      net, policy, t.staged == null ? TransferLeg.download : TransferLeg.upload,
+      foreground: foreground);
+
+  /// オフラインは含めない。動いている行は通信の失敗として返ってくるのを待つ
+  bool _mustStop(WebTransferTask t) {
+    final w = _netWait(t);
+    return w == NetWait.wifi || w == NetWait.dataSaver;
+  }
+
+  /// 順番待ちの行が回線を待っている理由
+  NetWait? waitOf(String id) {
+    final t = _find(id);
+    return t == null ? null : waitFor(t);
+  }
+
+  /// 一覧用。行を持っている側が id で引き直すと、全行を作る時に件数の2乗になる
+  NetWait? waitFor(WebTransferTask t) =>
+      t.status == WebTaskStatus.queued ? _netWait(t) : null;
+
+  /// Wi‑Fi を待っている件数。別の接続の行は Wi‑Fi に繋いでも動かないので数えない
+  int get waitingCount => _tasks
+      .where((t) =>
+          t.status == WebTaskStatus.queued &&
+          _forThisConn(t) &&
+          _netWait(t) == NetWait.wifi)
+      .length;
+
+  bool get hasRunningWork => _tasks.any((t) =>
+      t.status == WebTaskStatus.fetching ||
+      t.status == WebTaskStatus.uploading);
+
+  void setNetwork(NetState s) {
+    if (net == s) return;
+    net = s;
+    _applyNet();
+  }
+
+  void setPolicy(TransferNetPolicy p) {
+    policy = p;
+    _applyNet();
+  }
+
+  void setForeground(bool v) {
+    if (foreground == v) return;
+    foreground = v;
+    _applyNet();
+  }
+
+  @visibleForTesting
+  void setOnline(bool value) =>
+      setNetwork(value ? NetState.unknownOnline : NetState.offline);
+
+  void _applyNet() {
+    for (final t in _tasks) {
+      final token = t.cancel;
+      // 利用者が先に止めた行と、完了を記録している行は触らない
+      if (!_running.contains(t.id) ||
+          token == null ||
+          token.isCancelled ||
+          t.pauseRequested ||
+          _completing.contains(t) ||
+          !_mustStop(t)) {
+        continue;
+      }
+      t.netStopRequested = true;
+      token.cancel('network');
+    }
+    _changed();
+    _pump();
+  }
+
   /// 失敗・取り消しの行をやり直す。途中まで落とせていれば続きから取る。
   void retry(String id) {
     final t = _find(id);
@@ -558,6 +674,7 @@ class WebTransferQueue extends ChangeNotifier {
     _tasks.removeWhere((t) => t.finished);
     for (final t in gone) {
       _dropStaged(t);
+      unawaited(_abortSession(t));
     }
     _changed();
     unawaited(_persist());
@@ -574,9 +691,7 @@ class WebTransferQueue extends ChangeNotifier {
 
   /// 積んだものが全部片付くまで待つ（テスト用）。
   Future<void> idle() {
-    if (_running.isEmpty &&
-        !_tasks.any(
-            (t) => t.status == WebTaskStatus.queued && _forThisConn(t))) {
+    if (_running.isEmpty && !_tasks.any(_startable)) {
       return Future.value();
     }
     final c = Completer<void>();
@@ -631,20 +746,23 @@ class WebTransferQueue extends ChangeNotifier {
     return cur != null && isSameEndpoint(cur.endpoint, e);
   }
 
+  bool _startable(WebTransferTask t) =>
+      t.status == WebTaskStatus.queued &&
+      _forThisConn(t) &&
+      _netWait(t) == null;
+
   void _pump() {
+    // 設定を読み終えると wake で呼び直される
+    if (_disposed || !_netReady()) return;
     for (final t in _tasks) {
       if (_running.length >= parallel) break;
-      if (t.status == WebTaskStatus.queued &&
-          !_running.contains(t.id) &&
-          _forThisConn(t)) {
+      if (!_running.contains(t.id) && _startable(t)) {
         _running.add(t.id);
         unawaited(_run(t));
       }
     }
-    // 別の接続の行は残ったまま数えない。戻した時に動くので待機中とはみなさない
-    if (_running.isEmpty &&
-        !_tasks.any(
-            (t) => t.status == WebTaskStatus.queued && _forThisConn(t))) {
+    // 別の接続や回線待ちの行は残ったまま数えない。戻した時に動くので、待つと終わらない
+    if (_running.isEmpty && !_tasks.any(_startable)) {
       for (final c in _idleWaiters) {
         if (!c.isCompleted) c.complete();
       }
@@ -655,26 +773,54 @@ class WebTransferQueue extends ChangeNotifier {
   Future<void> _run(WebTransferTask t) async {
     final token = CancelToken();
     t.cancel = token;
+    t.netStopRequested = false;
     try {
       if (t.staged == null) {
+        // 取り直した中身が前と同じとは限らず、古いパートと混ぜると壊れた物が完了する
+        await _abortSession(t);
         t.status = WebTaskStatus.fetching;
         _changed();
         await _persist(requireSuccess: true);
+        _checkCancelled(token);
         t.staged = t.hls ? await _fetchHls(t, token) : await _fetchFile(t, token);
         _checkCancelled(token);
         await _persist(requireSuccess: true);
       }
+      // 記録を書く間の取り消し・一時停止を、下の「待機に戻す」で捨てないように先に見る
+      _checkCancelled(token);
       // 取り込み中に接続先が替わっていたら、取れた一時ファイルは残したまま待機に戻す。
       // 新しい送り先へは送らない。元の接続に戻れば続きから上げる（#149）
       if (!_forThisConn(t)) {
         t.status = WebTaskStatus.queued;
         return;
       }
+      // 取得の段は動けても、送信の段は待つ設定のことがある
+      if (_netWait(t) != null) {
+        t.status = WebTaskStatus.queued;
+        return;
+      }
       t.status = WebTaskStatus.uploading;
-      t.loaded = 0;
+      // 続きから送る行は、確定済みの分から数える
+      t.loaded = t.uploadId == null
+          ? 0
+          : confirmedBytes(t.parts, partSize, await t.staged!.length());
       _changed();
-      await _upload(t, token);
-      _checkCancelled(token);
+      // 機内モードや回線の切り替えでは、回線の知らせより先に切断が届く。すぐ失敗にすると
+      // 裏で止まったままになるので待って送り直す。確定済みのパートと送りかけの名前は _upload が拾う
+      final sent = await _withNetRetry(token, () async {
+        _checkCancelled(token);
+        // 待つ間に接続先が替わっていたら、新しい送り先へは送らない（#149）
+        if (!_forThisConn(t) || _mustStop(t)) return false;
+        await _upload(t, token);
+        return true;
+      }, retryable: _isNetworkLoss);
+      if (!sent) {
+        t.status = WebTaskStatus.queued;
+        return;
+      }
+      // サーバーが受け取った後に回線で止めた分は、完了を優先する。
+      // 待機に戻すと、次の照合で大きいファイルを丸ごと取り直すことになる
+      if (!t.netStopRequested || t.pauseRequested) _checkCancelled(token);
       // 履歴と台帳に完了を書き終えてから完了にする。完了にした途端に転送中の通知（サービス）が外れ、
       // 画面の無いエンジンは畳まれる。書き終える前に畳まれると、次の起動で同じ物を取り直してしまう
       _completing.add(t);
@@ -692,15 +838,26 @@ class WebTransferQueue extends ChangeNotifier {
       } else if (_disposed) {
         // キューごと畳まれただけ。一時ファイルと台帳は次の起動の再開に残す
         t.status = WebTaskStatus.cancelled;
+      } else if (token.isCancelled && t.netStopRequested) {
+        // 落とせた分と送りかけは残し、合う回線で続きからやる
+        t.status = WebTaskStatus.queued;
       } else if (token.isCancelled) {
         t.status = WebTaskStatus.cancelled;
         await _dropStaged(t);
+        // 通信を待つ間、行の表示と次の行を止めない
+        unawaited(_abortSession(t));
+      } else if (_netWait(t) != null && _isNetworkLoss(e)) {
+        // 失敗にすると動く行が無くなって裏のサービスが外れ、回線が戻っても前面に出るまで再開しない
+        t.status = WebTaskStatus.queued;
       } else {
         // 落とせた分は残す。再試行は続きから取る／上げ直すだけで済む
         t.status = WebTaskStatus.error;
         t.error = _describe(e);
       }
     } finally {
+      // 待機に戻る行に終わった token を残すと、取り消し・一時停止がそれに向かって効かない
+      t.cancel = null;
+      t.netStopRequested = false;
       _running.remove(t.id);
       _changed();
       unawaited(_persist());
@@ -784,17 +941,34 @@ class WebTransferQueue extends ChangeNotifier {
     return e is SocketException || e is HttpException || e is TimeoutException;
   }
 
+  // 送信側（API）の失敗は ApiError(status 0) に包まれる。status 0 には設定なし・応答の欠け・
+  // 証明書の誤りも混じるので、回線が戻れば通る見込みのある種類だけを通信断とみなす
+  static const _lostKinds = {
+    'connectionError',
+    'connectionTimeout',
+    'receiveTimeout',
+    'sendTimeout',
+  };
+
+  bool _isNetworkLoss(Object e) =>
+      _isTransient(e) ||
+      (e is ApiError && e.status == 0 && _lostKinds.contains(e.kind));
+
   /// 通信が切れた時は少し待って取り直す。ここでは回線の揺れだけを救い、HTTP エラーは救わない。
-  Future<R> _withNetRetry<R>(CancelToken token, Future<R> Function() body) async {
+  Future<R> _withNetRetry<R>(CancelToken token, Future<R> Function() body,
+      {bool Function(Object e)? retryable}) async {
+    final canRetry = retryable ?? _isTransient;
     var tries = 0;
     while (true) {
       try {
         return await body();
       } catch (e) {
-        if (token.isCancelled || !_isTransient(e) || ++tries > maxNetRetries) {
+        if (token.isCancelled || !canRetry(e) || ++tries > maxNetRetries) {
           rethrow;
         }
         await Future<void>.delayed(retryDelay * tries);
+        // 待つ間に止められていたら、次の通信を出さない
+        _checkCancelled(token);
       }
     }
   }
@@ -843,6 +1017,7 @@ class WebTransferQueue extends ChangeNotifier {
         }
         if (!token.isCancelled && _isTransient(e) && ++netTries <= maxNetRetries) {
           await Future<void>.delayed(retryDelay * netTries);
+          _checkCancelled(token);
           continue;
         }
         rethrow;
@@ -929,10 +1104,13 @@ class WebTransferQueue extends ChangeNotifier {
           await api.fileMatches(there.url, file, cancelToken: token)) {
         _checkCancelled(token);
         t.key = pending;
+        // 送信済みなので、続きとして持っていた multipart は要らない
+        await _abortSession(t);
         await _thumb(t, file, pending);
         return;
       } else {
         // 落ちている間に別のファイルがその名前に置かれた。次の名前から探す
+        await _abortSession(t);
         first++;
       }
     }
@@ -945,27 +1123,27 @@ class WebTransferQueue extends ChangeNotifier {
         _checkCancelled(token);
         continue;
       }
+      // multipart はキーに紐づくので、名前を変える時は閉じてから
+      if (key != t.pendingKey) await _abortSession(t);
       t.pendingKey = key;
       t.keyAttempt = attempt;
       await _persist(requireSuccess: true);
       try {
-        await api.putFile(
-          t.lib,
-          key,
-          file,
-          t.mime,
-          cancelToken: token,
-          onProgress: (sent, total) {
-            t.loaded = sent;
-            t.size = total;
-            _progress();
-          },
-        );
+        await _send(t, token, file, key);
         t.key = key;
         break;
       } on ApiError catch (e) {
-        // 確かめた後に別の送信が同じ名前を取った。自分の物ではないので送り先の記録を外して次の名前へ
         if (e.status == 409 && !token.isCancelled) {
+          // 完了が保存まで済んで応答だけ失われても 409 になる。中身を見ずに次の名前へ行くと二重になる。
+          // 照合できない時は投げて送り先の記録を残し、次の再試行で確かめる
+          final mine = await _storedIsMine(t, token, file, key);
+          await _abortSession(t);
+          if (mine) {
+            t.key = key;
+            t.loaded = t.size;
+            break;
+          }
+          // 別の送信が同じ名前を取った。送り先の記録を外して次の名前へ
           t.pendingKey = null;
           freeKey = null;
           continue;
@@ -974,6 +1152,110 @@ class WebTransferQueue extends ChangeNotifier {
       }
     }
     await _thumb(t, file, t.key!);
+  }
+
+  /// [key] に今ある物が手元のファイルと同じ中身か。確かめられない時は例外のまま返す。
+  Future<bool> _storedIsMine(
+      WebTransferTask t, CancelToken token, File file, String key) async {
+    final there = await api.objectAt(t.lib, key);
+    _checkCancelled(token);
+    if (there == null || there.size != t.size) return false;
+    final same = await api.fileMatches(there.url, file, cancelToken: token);
+    _checkCancelled(token);
+    return same;
+  }
+
+  Future<void> _send(
+      WebTransferTask t, CancelToken token, File file, String key) async {
+    final transfer = transferApi;
+    if (transfer == null || t.size <= ApiClient.multipartThreshold) {
+      await api.putFile(
+        t.lib,
+        key,
+        file,
+        t.mime,
+        cancelToken: token,
+        onProgress: (sent, total) {
+          t.loaded = sent;
+          t.size = total;
+          _progress();
+        },
+      );
+      return;
+    }
+    final size = t.size;
+    final raf = await file.open();
+    try {
+      await sendMultipart(
+        api: transfer,
+        lib: t.lib,
+        key: key,
+        mime: t.mime,
+        size: size,
+        partSize: partSize,
+        read: (offset, len) async {
+          await raf.setPosition(offset);
+          // read は要求より短く返ることがある。足りんまま送ると壊れた動画になる
+          final buf = Uint8List(len);
+          var got = 0;
+          while (got < len) {
+            final n = await raf.readInto(buf, got, len);
+            if (n <= 0) throw const ApiError(0, 'file ended unexpectedly');
+            got += n;
+          }
+          return buf;
+        },
+        uploadId: t.uploadId,
+        parts: t.parts,
+        onCheckpoint: (id, parts) async {
+          t.uploadId = id;
+          t.parts = [...parts];
+          if (parts.isNotEmpty) {
+            t.loaded = confirmedBytes(parts, partSize, size);
+          }
+          _changed();
+          // 記録できないまま進むと、落とされた時に開いた multipart を閉じる手掛かりも失う
+          await _persist(requireSuccess: true);
+        },
+        onProgress: (v) {
+          if (v > t.loaded) t.loaded = v;
+          _progress();
+        },
+        abandon: () async {
+          await _abortSession(t);
+          t.loaded = 0;
+        },
+        // 一括で送る時（putFile）と同じく、保存された大きさを確かめてから完了にする
+        complete: (id, parts) => api.completeMultipartVerified(
+            t.lib, key, id, [for (final p in parts) p.toJson()], size),
+        cancelToken: token,
+      );
+    } finally {
+      await raf.close();
+    }
+    t.uploadId = null;
+    t.parts = [];
+  }
+
+  /// 開いたままの multipart を閉じる。欄は通信の前に空にする（取り消し直後のやり直しが
+  /// 閉じかけの uploadId を掴まないため）。失敗しても行の処理は止めない。
+  Future<void> _abortSession(WebTransferTask t) async {
+    final id = t.uploadId, key = t.pendingKey;
+    t.uploadId = null;
+    t.parts = [];
+    final transfer = transferApi;
+    if (transfer == null || id == null || key == null) return;
+    try {
+      // セッションは積んだ時の接続に開かれているので、切り替え後でもそちらへ送る（#149）
+      final e = t.connEndpoint, tok = t.connToken;
+      if (e != null && tok != null) {
+        await transfer.multipartAbortOn(e, tok, t.lib, key, id);
+      } else {
+        await transfer.multipartAbort(t.lib, key, id);
+      }
+    } catch (e) {
+      debugPrint('web multipart not aborted: $e');
+    }
   }
 
   Future<void> _thumb(WebTransferTask t, File file, String key) async {

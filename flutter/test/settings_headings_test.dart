@@ -5,7 +5,9 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:r2_gallery/src/api/client.dart';
 import 'package:r2_gallery/src/api/models.dart';
 import 'package:r2_gallery/src/state/app_state.dart';
+import 'package:r2_gallery/src/offline/offline_store.dart' show SecretKv;
 import 'package:r2_gallery/src/store/device_auth.dart';
+import 'package:r2_gallery/src/store/kv.dart';
 import 'package:r2_gallery/src/ui/settings_tab.dart';
 import 'package:r2_gallery/src/ui/theme.dart';
 
@@ -40,6 +42,21 @@ class _NoOfflineApp extends AppState {
   bool get offlineSupported => false;
 }
 
+/// 読み書きが失敗する保存先（端末の秘密置き場が一時的に使えない場面）
+class _BrokenKv implements SecretKv {
+  @override
+  Future<String?> get(String key) async => throw Exception('storage busy');
+  @override
+  Future<void> set(String key, String value) async =>
+      throw Exception('storage busy');
+}
+
+const _upTitle = 'アップロード：Wi‑Fi接続時のみ';
+const _downTitle = 'ダウンロード：Wi‑Fi接続時のみ';
+
+SwitchListTile _switch(WidgetTester t, String title) =>
+    t.widget<SwitchListTile>(find.widgetWithText(SwitchListTile, title));
+
 AppState _mk({bool offline = true, ApiClient? api, bool isWeb = false}) {
   if (!offline) {
     return _NoOfflineApp(
@@ -59,8 +76,9 @@ AppState _mk({bool offline = true, ApiClient? api, bool isWeb = false}) {
   );
 }
 
-Future<void> _pump(WidgetTester t, AppState app) async {
-  FlutterSecureStorage.setMockInitialValues({});
+Future<void> _pump(WidgetTester t, AppState app,
+    {Map<String, String> stored = const {}}) async {
+  FlutterSecureStorage.setMockInitialValues({...stored});
   PackageInfo.setMockInitialValues(
     appName: 'R2 Gallery',
     packageName: 'app.r2gallery',
@@ -90,12 +108,13 @@ void main() {
   testWidgets('設定タブは見出しで区切られ、今ある操作が全部残っている', (t) async {
     await _pump(t, _mk());
     // テストは VM なので OfflineStore.supported が true: オフライン保存の見出しも出る
-    for (final h in ['接続', 'ロック', 'オフライン保存', '不具合の調査', 'このアプリについて']) {
+    for (final h in ['接続', 'ロック', '転送', 'オフライン保存', '不具合の調査', 'このアプリについて']) {
       expect(_heading(h), findsOneWidget, reason: h);
     }
     double y(String s) => t.getTopLeft(_heading(s)).dy;
     expect(y('接続') < y('ロック'), isTrue);
-    expect(y('ロック') < y('オフライン保存'), isTrue);
+    expect(y('ロック') < y('転送'), isTrue);
+    expect(y('転送') < y('オフライン保存'), isTrue);
     expect(y('オフライン保存') < y('不具合の調査'), isTrue);
     expect(y('不具合の調査') < y('このアプリについて'), isTrue);
     for (final s in [
@@ -115,9 +134,9 @@ void main() {
 
   testWidgets('見出しごとに枠は1つで、行の間は線で区切る', (t) async {
     await _pump(t, _mk());
-    // 接続 / ロック / オフライン保存 / 不具合の調査 / このアプリについて
-    expect(find.byType(SettingsGroup), findsNWidgets(5));
-    expect(find.byType(Card), findsNWidgets(5));
+    // 接続 / ロック / 転送 / オフライン保存 / 不具合の調査 / このアプリについて
+    expect(find.byType(SettingsGroup), findsNWidgets(6));
+    expect(find.byType(Card), findsNWidgets(6));
     // ロックは3行（PINの行は web だけ #29）→ 線は2本
     expect(
       find.descendant(
@@ -152,6 +171,70 @@ void main() {
     for (final h in ['接続', 'ロック', 'このアプリについて']) {
       expect(_heading(h), findsOneWidget, reason: h);
     }
+  });
+
+  testWidgets('転送の見出しと 2 つのスイッチ', (t) async {
+    // 接続していなくても出す
+    final app = _mk();
+    await _pump(t, app);
+    expect(_heading('転送'), findsOneWidget);
+    for (final s in [
+      _upTitle,
+      '写真・動画のアップロードと、取り込んだ物の保存。モバイル回線では待機します',
+      _downTitle,
+      'ネットからの取り込みとオフライン保存。一覧の表示と再生は制限しません',
+    ]) {
+      expect(find.text(s), findsOneWidget, reason: s);
+    }
+    expect(_switch(t, _upTitle).value, isFalse);
+    expect(_switch(t, _downTitle).value, isFalse);
+
+    await t.tap(find.text(_upTitle));
+    await t.pumpAndSettle();
+    expect(_switch(t, _upTitle).value, isTrue);
+    expect(_switch(t, _downTitle).value, isFalse);
+    expect(await Kv.get(Keys.uploadWifiOnly), '1');
+    expect(await Kv.get(Keys.downloadWifiOnly), isNull);
+
+    await t.tap(find.text(_upTitle));
+    await t.tap(find.text(_downTitle));
+    await t.pumpAndSettle();
+    expect(await Kv.get(Keys.uploadWifiOnly), '0');
+    expect(await Kv.get(Keys.downloadWifiOnly), '1');
+    expect(app.netPolicy.downloadWifiOnly, isTrue);
+  });
+
+  testWidgets('保存してある値を読んでスイッチに出す', (t) async {
+    await _pump(t, _mk(), stored: {Keys.downloadWifiOnly: '1'});
+    expect(_switch(t, _upTitle).value, isFalse);
+    expect(_switch(t, _downTitle).value, isTrue);
+  });
+
+  testWidgets('設定の読み書きに失敗しても画面は壊れず、保存できない事を知らせる', (t) async {
+    final app = AppState(
+      api: ApiClient(),
+      bakedEndpoint: '',
+      bakedToken: '',
+      deviceAuth: _NoAuth(),
+      isWeb: false,
+      netSettings: _BrokenKv(),
+    );
+    await _pump(t, app);
+    expect(_switch(t, _upTitle).value, isFalse);
+    await t.tap(find.text(_upTitle));
+    await t.pumpAndSettle();
+    // 使う側に倒れないよう、この起動の間は効かせる
+    expect(_switch(t, _upTitle).value, isTrue);
+    expect(app.netPolicy.uploadWifiOnly, isTrue);
+    expect(find.text('設定を保存できませんでした。アプリを開き直すと元に戻ります'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('web は回線の種類が分からず効かないので、転送の設定を出さない', (t) async {
+    await _pump(t, _mk(isWeb: true));
+    expect(_heading('転送'), findsNothing);
+    expect(find.text(_upTitle), findsNothing);
+    expect(find.text(_downTitle), findsNothing);
   });
 
   testWidgets('接続中は切断が接続の枠に入り、押すと確認のうえ未接続に戻る', (t) async {

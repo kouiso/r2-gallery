@@ -65,4 +65,8 @@ class Keys {
 
   /// 失敗の詳しい理由を画面に出すか（#237）。'1' で ON
   static const errorDetails = 'r2g.errorDetails';
+
+  /// '1' の時は Wi‑Fi でだけ転送する。無ければ今まで通りモバイル回線でも動く（#27）
+  static const uploadWifiOnly = 'r2g.net.uploadWifiOnly';
+  static const downloadWifiOnly = 'r2g.net.downloadWifiOnly';
 }

@@ -43,7 +43,7 @@ flow() {
 }
 # adb も端末が落ちると「waiting for device」で戻らないことがある
 ADB_BIN=$(command -v adb)
-adb() { timeout 600 "$ADB_BIN" "$@"; }
+adb() { timeout 300 "$ADB_BIN" "$@"; }
 alive() { timeout 30 "$ADB_BIN" shell true >/dev/null 2>&1; }
 
 # 操作の前に終わっていたら、その行は何も確かめていない
@@ -220,10 +220,9 @@ r6_reboot() {
 }
 
 r7_hls() {
-  local base a b
+  local a b state
   start28
   rate src 700000
-  base=$(counter src)
   import_page h.html 1
   wait_until 300 grep -qE "GET[[:space:]]/h/h5\.ts[[:space:]]200" "$WORK/net.log" || fail "HLS が進まない"
   rec_start r7
@@ -238,27 +237,19 @@ r7_hls() {
   open_app
   tap '写真(\s.*)?'
   tap 'h\.ts(\s.*)?'
-  expect '件目 · h.ts' 60
+  sleep 10
   rec_start r7-play
-  a=$(position); sleep 10; b=$(position)
+  a=$(frame); state=$(playback); sleep 10; b=$(frame)
   rec_stop r7-play
-  say "再生の位置: ${a} 秒 → ${b} 秒。$(adb shell dumpsys media_session | grep -m1 'state=PlaybackState' | sed 's/^ *//' | cut -c1-120)"
+  say "再生の状態: ${state:-取れない}。10秒の前後の画面: ${a:0:16} → ${b:0:16}"
   absent '再生できませんでした' 5
-  [ "$b" -gt "$a" ] || { fail "再生の位置が進まない"; return 1; }
+  grep -qE '^(PLAYING\(3\)|3),' <<<"$state" || { fail "再生中になっていない"; return 1; }
+  [ "$a" != "$b" ] || { fail "画面が進まない"; return 1; }
   say "PASS 行7 HLS の取得中にタスク一覧から消して再生"
 }
-# 操作バーは数秒で隠れるので、出ていなければ画面の中央を押してから読む
-position() {
-  local out t i
-  for i in 1 2 3 4 5 6; do
-    out=$(screen || true)
-    t=$(grep -oE "'[0-9]+:[0-9]{2}" <<<"$out" | head -1 | tr -d "'")
-    if [ -n "$t" ]; then echo $((10#${t%:*} * 60 + 10#${t#*:})); return 0; fi
-    adb shell input tap 540 900
-  done
-  printf '%s\n' "$out" >&2
-  return 1
-}
+# 再生中の画面は読み上げの木が取れないので、OS が持つ再生の状態と画面の絵の変化で見る。素材は時刻が動く絵
+frame() { adb exec-out screencap -p | sha256sum | cut -d' ' -f1; }
+playback() { adb shell dumpsys media_session | tr -d '\r' | grep -A25 "package=$ID" | grep -m1 -oE 'state=PlaybackState \{state=[^,]+, position=[0-9]+' | sed 's/^state=PlaybackState {//; s/$/,/'; }
 
 r8_paused() {
   local a b
@@ -357,10 +348,17 @@ r11_lost_hls() {
   rate src 3000000
   rec_start r11
   cat "$WORK"/pages/h2/h{0..29}.ts > "$WORK/media/h2.ts"
+  # 失敗が出ない版は、欠けたまま完了にしている。届いた大きさを残す
+  wait_until 300 ui_has '失敗' || say "失敗は出ない。R2 の h2.ts は $(size_of h2.ts) bytes（元は $(stat -c %s "$WORK/media/h2.ts") bytes）"
   failed_then_retry h2.ts
   done_one h2.ts "$WORK/media/h2.ts"
   rec_stop r11
   say "PASS 一時ファイル欠損（HLS）"
+}
+
+ui_has() { screen | grep -qF -- "$1"; }
+size_of() {
+  curl -sf --noproxy '*' -H "$AUTH" "$API/v1/a/folders?prefix=downloads/" | jq -r --arg k "downloads/$1" '[.items[] | select(.key == $k) | .size][0] // 0'
 }
 
 make_media28() {
@@ -397,7 +395,8 @@ main28() {
   make_media28
   python3 "$FLOWS/netlab.py" "$WORK" >"$WORK/netlab.log" 2>&1 &
   local lab=$!
-  trap 'kill "$lab" 2>/dev/null || true' EXIT
+  # shellcheck disable=SC2064
+  trap "kill $lab 2>/dev/null || true" EXIT
   wait_until 30 curl -sf --noproxy '*' -o /dev/null http://127.0.0.1:8790/health || { cat "$WORK/netlab.log"; exit 1; }
 
   adb wait-for-device

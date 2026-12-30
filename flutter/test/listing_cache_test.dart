@@ -196,6 +196,51 @@ void main() {
       g.dispose();
     });
 
+    testWidgets('控えの末尾からの取り直しが待ちの間は前面へ戻っても頼まず、明けた後の失敗は回数を引き継ぐ',
+        (tester) async {
+      var now = DateTime(2026, 1, 1, 12);
+      final cache = MemoryListingCache();
+      final seedApi = _GateApi('https://w1');
+      final seed = GalleryState(seedApi, cache: cache);
+      final seeding = seed.refresh('a');
+      seedApi.answer([_it('a.jpg')]);
+      await seeding;
+      await tester.pump();
+
+      final api = _GateApi('https://w1');
+      final g = GalleryState(api, cache: cache)..nowForRetry = () => now;
+      Future<void> failing(Future<void> request) async {
+        await tester.pump();
+        api.fail();
+        await request;
+      }
+
+      await failing(g.refresh('a')); // 圏外で起動し直して控えを出す
+      await failing(g.loadMore('a')); // 控えの末尾まで送る。3秒の待ちが始まる
+      final calls = api.calls.length;
+
+      now = now.add(const Duration(seconds: 31));
+      unawaited(g.refreshIfExpired('a'));
+      await tester.pump();
+      expect(api.calls, hasLength(calls));
+
+      await tester.pump(const Duration(seconds: 3));
+      final resumed = g.refreshIfExpired('a');
+      await tester.pump();
+      expect(api.calls, hasLength(calls + 1));
+      api.fail();
+      await resumed;
+
+      // 2回目の失敗なので次の待ちは6秒。先頭の3秒に戻っていない
+      await tester.pump(const Duration(seconds: 4));
+      unawaited(g.loadMore('a'));
+      await tester.pump();
+      expect(api.calls, hasLength(calls + 1));
+
+      g.dispose();
+      seed.dispose();
+    });
+
     test('控えが無くて空のまま失敗した一覧も取り直す', () async {
       final (g, api) = await failedStart(MemoryListingCache());
       expect(_keys(g), isEmpty);

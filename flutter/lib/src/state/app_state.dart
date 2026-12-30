@@ -1613,18 +1613,23 @@ class GalleryState extends ChangeNotifier {
   /// 回線の先頭ページが取れないまま失敗の帯を出している一覧（控えを出している・空のまま）は、
   /// URL の期限に関わらず先頭から取り直す。URL の差し替えだけでは帯と古い控えが残る。
   /// 控えは先頭ページだけなので、読んでいた位置は変わらない（#24）。
-  /// 続きの取得の失敗は続きの待ち（backoff）に任せる。ここで取り直すと戻るたびに待ちが消える
+  /// 続きの取得の失敗は続きの待ち（backoff）に任せる。ここで取り直すと戻るたびに待ちが消える。
+  /// 控えの末尾からの取り直しが失敗して待っている時も同じで、明けた後は回数を引き継いで取り直す
   Future<void> refreshIfExpired(String lib) {
     if (_disposed || loading || _softRun != null) return Future.value();
     final firstPageFailed =
         _needsFirstPage || (items.isEmpty && !_lastErrorFromMore);
     if (error != null && firstPageFailed) {
+      if (_backoffTimer != null) return Future.value();
       final failedAt = _firstPageFailedAt;
       if (failedAt != null &&
           nowForRetry().difference(failedAt) < AppState._librariesRetryGap) {
         return Future.value();
       }
-      return refresh(lib);
+      // ただの refresh は続きの失敗の回数を消すので、続きの入口から失敗した物は同じ入口で取り直す
+      return _lastErrorFromMore
+          ? _refreshFromMore(lib, always: false)
+          : refresh(lib);
     }
     if (items.isEmpty) return Future.value();
     // 走っている間に重ねて頼まれても同じ取り直しを待たせる

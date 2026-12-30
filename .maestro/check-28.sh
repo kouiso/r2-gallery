@@ -41,7 +41,10 @@ flow() {
   local name=$1; shift
   timeout 300 maestro test "$@" "$FLOWS/$name.yaml" >"$WORK/flow.log" 2>&1 || { cat "$WORK/flow.log"; fail "flow $name"; }
 }
-alive() { timeout 30 adb shell true >/dev/null 2>&1; }
+# adb も端末が落ちると「waiting for device」で戻らないことがある
+ADB_BIN=$(command -v adb)
+adb() { timeout 600 "$ADB_BIN" "$@"; }
+alive() { timeout 30 "$ADB_BIN" shell true >/dev/null 2>&1; }
 
 # 操作の前に終わっていたら、その行は何も確かめていない
 still_running() { # 名前
@@ -201,8 +204,8 @@ r6_reboot() {
   for i in 1 2 3; do [ "$(copies "r6-$i.mp4" downloads/)" = 0 ] || { fail "再起動の前に届いていた"; return 1; }; done
   adb reboot
   say "再起動（3件とも未完了）"
-  timeout 60 adb wait-for-any-disconnect || true
-  timeout 300 adb wait-for-device
+  timeout 60 "$ADB_BIN" wait-for-any-disconnect || true
+  timeout 300 "$ADB_BIN" wait-for-device
   wait_until 300 booted || fail "起動しない"
   wake
   status_line
@@ -234,7 +237,6 @@ r7_hls() {
   say "メディア音量 0"
   open_app
   tap '写真(\s.*)?'
-  tap 'downloads(\s.*)?'
   tap 'h\.ts(\s.*)?'
   expect '件目 · h.ts' 60
   rec_start r7-play

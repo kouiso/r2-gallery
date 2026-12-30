@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript"],
+  "jsPlugins": [{ "name": "eslint-js", "specifier": "oxlint-plugin-eslint" }],
   "categories": {
     "correctness": "off"
   },
@@ -115,7 +116,7 @@
         "no-nonoctal-decimal-escape": "error",
         "no-prototype-builtins": "error",
         "no-regex-spaces": "error",
-        "no-self-assign": [
+        "eslint-js/no-self-assign": [
           "error",
           {
             "props": true

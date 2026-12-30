@@ -27,6 +27,9 @@ importers:
       oxlint:
         specifier: 1.91.0
         version: 1.91.0
+      oxlint-plugin-eslint:
+        specifier: 1.91.0
+        version: 1.91.0
       sharp:
         specifier: 0.35.6
         version: 0.35.6(@types/node@26.6.3)
@@ -1743,6 +1746,10 @@ packages:
       vite-plus:
         optional: true
 
+  oxlint-plugin-eslint@1.91.0:
+    resolution: {integrity: sha512-iWRxVfbHBMFRiHdrS/OxLfk2ekoTclN3/TF7x7PyO7now4KR2to96x7xIEiQh7en4JazSrEziPWPIpE8b6sRrA==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+
   oxlint@1.91.0:
     resolution: {integrity: sha512-vjy/cBZcEFcYh3dbxUoQK+bjc+QaY3ZWo86aJkZ5YAwp/HyiqP7dTdNgbvcIVJafhAH5sZbTqBp4sZcicEZngA==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -3431,6 +3438,8 @@ snapshots:
       '@oxfmt/binding-win32-arm64-msvc': 0.76.0
       '@oxfmt/binding-win32-ia32-msvc': 0.76.0
       '@oxfmt/binding-win32-x64-msvc': 0.76.0
+
+  oxlint-plugin-eslint@1.91.0: {}
 
   oxlint@1.91.0:
     optionalDependencies:

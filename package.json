@@ -28,6 +28,7 @@
     "onnxruntime-node": "1.31.1",
     "oxfmt": "0.76.0",
     "oxlint": "1.91.0",
+    "oxlint-plugin-eslint": "1.91.0",
     "sharp": "0.35.6",
     "typescript": "~6.0",
     "vitest": "3.2.7",

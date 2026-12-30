@@ -87,6 +87,24 @@ describe('summary.py', () => {
     ]);
   });
 
+  it('別の測定のファイルの行は、回の番号が同じでも組にしない', () => {
+    const files = [
+      ['first.tsv', 1000, 900],
+      ['second.tsv', 2000, 1500],
+    ].map(([name, before, after]) => {
+      const file = path.join(work, name);
+      const line = (version, grid) => [version, 'cold', 1, 'COLD', '-', '-', grid, '-', '-', 'ok'].join('\t');
+      writeFileSync(file, `${line('before', before)}\n${line('after', after)}\n`);
+      return file;
+    });
+    const out = execFileSync(
+      'python3',
+      ['-I', path.join(root, '.maestro/measure/summary.py'), '--pairs', ...files],
+      { encoding: 'utf8' },
+    );
+    expect(out.trim().split('\n').slice(1)).toEqual(['cold\tgrid.painted\t2\t-300\t2']);
+  });
+
   it('1 回も測れなかった場面も、0 件として残す', () => {
     const tsv = path.join(work, 'after.tsv');
     writeFileSync(tsv, `${row('cold', 1, '-', 'no-content')}\n`);

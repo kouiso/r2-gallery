@@ -19,14 +19,15 @@ METRICS = ('TotalTime', 'ui.ready', 'grid.painted', 'main->grid.painted')
 
 
 def read(paths):
-    """(版, 場面, 回, 有効か, {指標: 値}) を 1 行ずつ返す。"""
+    """(版, 場面, (ファイル, 回), 有効か, {指標: 値}) を 1 行ずつ返す。"""
     for path in paths:
         for line in open(path, encoding='utf-8'):
             cols = line.rstrip('\n').split('\t')
             main = re.search(r'\bmain@(\d+)', cols[7])
             from_main = str(int(cols[6]) - int(main[1])) if main and cols[6].isdigit() else '-'
             values = dict(zip(METRICS, [*cols[4:7], from_main]))
-            yield cols[0], cols[1], cols[2], cols[-1] == 'ok', values
+            # 回の番号は測定ごとに 1 から振るので、ファイルも含めて 1 つの回とする
+            yield cols[0], cols[1], (path, cols[2]), cols[-1] == 'ok', values
 
 
 def summary(rows):

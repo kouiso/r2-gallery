@@ -88,5 +88,5 @@ auth_hides_list() { # $1=ui.py texts の出力
 # 回線が戻った後に取り直せた。控えの一覧が出ているだけ（要求が無い）では合格にしない
 recovered() { # $1=requests の出力 $2=画面の項目 $3=ui.py texts の出力
   grep -q '^libs=[1-9][0-9]* folders=[1-9][0-9]* ' <<<"$1" && grep -q ' apifail=0$' <<<"$1" &&
-    [ -n "$2" ] && ! grep -q 'connection errored' <<<"$3"
+    [ -n "$2" ] && ! grep -Eq '(connection errored|再試行)' <<<"$3"
 }

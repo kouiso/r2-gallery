@@ -47,6 +47,18 @@ describe('summary.py', () => {
     ]);
   });
 
+  it('Dart の main から絵が載るまでの時間も出す', () => {
+    const tsv = path.join(work, 'after.tsv');
+    writeFileSync(
+      tsv,
+      'after\tcold\t1\tCOLD\t900\t1200\t1500\tmain@800 grid.painted@1500\t-\tok\n',
+    );
+    const out = execFileSync('python3', ['-I', path.join(root, '.maestro/measure/summary.py'), tsv], {
+      encoding: 'utf8',
+    });
+    expect(out).toContain('cold\tmain->grid.painted\tafter\t1\t700\t700\t700\t0\n');
+  });
+
   it('1 回も測れなかった場面も、0 件として残す', () => {
     const tsv = path.join(work, 'after.tsv');
     writeFileSync(tsv, `${row('cold', 1, '-', 'no-content')}\n`);
@@ -126,6 +138,7 @@ describe('device.sh の合否', () => {
     expect(verdict('recovered', reached.replace('apifail=0', 'apifail=1'), 'seed-0001.jpg', '書けるA')).toBe('NG');
     expect(verdict('recovered', reached, '', '書けるA')).toBe('NG');
     expect(verdict('recovered', reached, 'seed-0001.jpg', 'The connection errored: x | 再試行')).toBe('NG');
+    expect(verdict('recovered', reached, 'seed-0001.jpg', '通信できませんでした | 再試行')).toBe('NG');
   });
 
   it('中継の記録から、失敗した一覧の要求を数える', () => {

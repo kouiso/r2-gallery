@@ -50,7 +50,8 @@ load() { # $1=版の名前 $2=その版の前までの行数
 status=0
 case "$MODE" in
   timing)
-    for version in before after; do
+    # 後に走る版ほど実行機が温まって速く出るので、今の版を先に測る（改善を大きく見せない向き）
+    for version in after before; do
       from=$(wc -l <"$WORK/proxy.tsv")
       bash "$ROOT/.maestro/measure.sh" "$APKS/$version.apk" "$version" "$WORK"
       load "$version" "$from"

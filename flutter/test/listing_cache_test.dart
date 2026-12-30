@@ -121,6 +121,73 @@ void main() {
     });
   });
 
+  group('先頭ページを取れなかった一覧は、前面へ戻った時に取り直す（#24）', () {
+    var now = DateTime(2026, 1, 1, 12);
+
+    /// 圏外で起動し直した状態。控えがあれば控えを出し、取得は失敗している。
+    Future<(GalleryState, _GateApi)> failedStart(ListingCache cache) async {
+      now = DateTime(2026, 1, 1, 12);
+      final api = _GateApi('https://w1');
+      final g = GalleryState(api, cache: cache)..nowForRetry = () => now;
+      final f = g.refresh('a');
+      await pumpEventQueue();
+      api.fail();
+      await f;
+      expect(g.error, isNotNull);
+      return (g, api);
+    }
+
+    for (final (label, expiry) in [('切れていない', 0), ('切れた', _past)]) {
+      test('控えの URL が$label時も、帯を消して回線の先頭ページに置き換える', () async {
+        final cache = MemoryListingCache();
+        await _seed(cache, [_it('a.jpg', e: expiry), _it('b.jpg', e: expiry)]);
+        final (g, api) = await failedStart(cache);
+        expect(g.showingCached, isTrue);
+
+        now = now.add(const Duration(seconds: 31));
+        final f = g.refreshIfExpired('a');
+        await pumpEventQueue();
+        expect(api.pending, hasLength(1));
+        api.answer([_it('a.jpg'), _it('b.jpg')], cursor: 'c1');
+        await f;
+
+        expect(g.error, isNull);
+        expect(g.showingCached, isFalse);
+        // 控えに出していた行の並びは変わらないので、読んでいた位置は保てる
+        expect(_keys(g), ['a.jpg', 'b.jpg']);
+        expect(g.cursor, 'c1');
+      });
+    }
+
+    test('失敗から30秒の内は、戻るたびに頼まない', () async {
+      final cache = MemoryListingCache();
+      await _seed(cache, [_it('a.jpg')]);
+      final (g, api) = await failedStart(cache);
+
+      now = now.add(const Duration(seconds: 29));
+      final before = api.calls.length;
+      final f = g.refreshIfExpired('a');
+      await pumpEventQueue();
+      expect(api.calls, hasLength(before));
+      await f;
+      expect(g.error, isNotNull);
+    });
+
+    test('控えが無くて空のまま失敗した一覧も取り直す', () async {
+      final (g, api) = await failedStart(MemoryListingCache());
+      expect(_keys(g), isEmpty);
+
+      now = now.add(const Duration(seconds: 31));
+      final f = g.refreshIfExpired('a');
+      await pumpEventQueue();
+      expect(api.pending, hasLength(1));
+      api.answer([_it('a.jpg')]);
+      await f;
+      expect(g.error, isNull);
+      expect(_keys(g), ['a.jpg']);
+    });
+  });
+
   group('起動直後の一覧（控えを先に出して裏で取り直す）', () {
     test('回線の返事より前に控えの先頭ページが出て、返事が来たら置き換わる', () async {
       final cache = MemoryListingCache();

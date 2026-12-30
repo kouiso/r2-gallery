@@ -128,7 +128,6 @@ result offline-resume-screen INFO "$(screen texts)"
 # 圏外で起動し直す: 控えの一覧が出て、落ちない
 adb shell am force-stop "$ID"
 launch
-offline_launch=$SECONDS
 sleep 3
 if screen has 'ロックなしで続ける'; then tap 'ロックなしで続ける'; fi
 tap '写真(\s.*)?' || true
@@ -136,12 +135,14 @@ sleep 5
 now=$(screen names)
 judge offline-cold-shows-cached-list "${now:-なし}" [ -n "$now" ]
 result offline-cold-screen INFO "$(screen texts)"
+# ここまでに一覧の取得は失敗している（帯が出ている）。下の間隔はここから数える
+offline_failed_at=$SECONDS
 result offline-cold-events INFO "$(perf_lines | grep -E '"ev":"(libs.cached|grid.cached|libs.net)"' | tr '\n' ' ')"
 alive=$(adb shell pidof "$ID" | tr -d '\r' || true)
 judge offline-no-crash "pid=$alive" [ -n "$alive" ]
 
 # 回線が戻った後。アプリは一覧の取得に失敗してから 30 秒は取り直さないので、越えてから戻す
-while ((SECONDS - offline_launch < 35)); do sleep 1; done
+while ((SECONDS - offline_failed_at < 35)); do sleep 1; done
 rm -f "$WORK/offline"
 adb shell svc wifi enable
 adb shell svc data enable

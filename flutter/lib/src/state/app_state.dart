@@ -1263,6 +1263,12 @@ class GalleryState extends ChangeNotifier {
 
   SortMode sort;
 
+  /// 一覧の取り直しの間隔を測る時計。試験で差し替える。
+  DateTime Function() nowForRetry = DateTime.now;
+
+  /// 先頭ページの取得に失敗した時刻。圏外の間に、前面へ戻るたびに同じ要求を出さないため
+  DateTime? _firstPageFailedAt;
+
   /// 写真/動画の絞り込み（#26）。Worker の type パラメータで全件に効かせる
   MediaKind kind;
 
@@ -1447,6 +1453,7 @@ class GalleryState extends ChangeNotifier {
       if (e != epoch) return;
       // 控えを出していれば消さずに残し、失敗は上の帯で知らせる
       error = ErrorDetails.text(err);
+      _firstPageFailedAt = nowForRetry();
     }
     loading = false;
     notifyListeners();
@@ -1602,10 +1609,21 @@ class GalleryState extends ChangeNotifier {
   /// 裏へ回って戻った時の復帰。読み込み済みの行の署名URLが切れている時だけ、
   /// 先頭から必要な分だけ取り直して各行のURLを新しい物へ差し替える。
   /// 並び・読み進めた位置・cursor・folders・total はそのまま残す（#24 作業B）。
+  ///
+  /// 回線の先頭ページが取れないまま失敗の帯を出している一覧（控えを出している・空のまま）は、
+  /// URL の期限に関わらず先頭から取り直す。URL の差し替えだけでは帯と古い控えが残る。
+  /// 控えは先頭ページだけなので、読んでいた位置は変わらない（#24）
   Future<void> refreshIfExpired(String lib) {
-    if (_disposed || loading || _softRun != null || items.isEmpty) {
-      return Future.value();
+    if (_disposed || loading || _softRun != null) return Future.value();
+    if (error != null && (items.isEmpty || _needsFirstPage)) {
+      final failedAt = _firstPageFailedAt;
+      if (failedAt != null &&
+          nowForRetry().difference(failedAt) < AppState._librariesRetryGap) {
+        return Future.value();
+      }
+      return refresh(lib);
     }
+    if (items.isEmpty) return Future.value();
     // 走っている間に重ねて頼まれても同じ取り直しを待たせる
     final running = _resigning;
     // 並びを変えた後の行には、前の世代で始めた取り直しは効かん。同じ世代の間だけ使い回す

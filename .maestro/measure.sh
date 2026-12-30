@@ -27,7 +27,7 @@ row() { # $1=場面 $2=回 $3=備考
 # 「久しぶりに開く」前の状態（控えとサムネの保存）を作る
 launch
 wait_event grid.painted 90 || { echo "::error::最初の起動でサムネが出ません"; adb logcat -d -s flutter:V AndroidRuntime:E | tail -60; exit 1; }
-sleep 15
+wait_quiet 120
 
 for i in $(seq 1 "$RUNS"); do
   adb shell am force-stop "$ID"

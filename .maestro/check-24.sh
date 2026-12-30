@@ -74,9 +74,9 @@ launch
 sleep 8
 now=$(screen names)
 judge short-resume-position "$now" [ "$now" = "$top" ]
+# 一覧とライブラリを取り直していない事を、中継を通った要求の数で見る
 req=$(requests)
-judge short-resume-no-full-reload "$req / $(perf_lines | grep -c '"ev":"page.ask"' || true) page.ask" \
-  [ "$(perf_lines | grep -c '"ev":"page.ask"' || true)" = 0 ]
+judge short-resume-no-full-reload "$req" grep -q 'libs=0 folders=0' <<<"$req"
 
 # 署名 URL の期限（この確認では 60〜120 秒）を越えた復帰
 home
@@ -93,8 +93,8 @@ for _ in 1 2 3 4; do swipe_up; done
 sleep 8
 req=$(requests)
 judge expired-scroll-thumbnails "$req" grep -q 'denied=0' <<<"$req"
-# 端の行は下の帯に隠れて押せないことがあるので、真ん中の行を開く
-target=$(screen names | awk '{ print $(int((NF + 1) / 2)) }')
+# 端の行は下の帯に隠れて押せないことがあるので、真ん中の写真を開く
+target=$(screen names | tr ' ' '\n' | grep '\.jpg$' | awk '{ a[NR] = $0 } END { print a[int((NR + 1) / 2)] }')
 SINCE=$(now_ms)
 tap "${target//./\\.}.*"
 sleep 8

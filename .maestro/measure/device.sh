@@ -36,6 +36,18 @@ wait_event() { # $1=ev $2=上限秒
   return 1
 }
 
+# 中継を通る要求が 5 秒止まるまで待つ（裏の取得が残ったまま次を測らないため）
+wait_quiet() { # $1=上限秒
+  local end=$((SECONDS + $1)) seen=-1 now
+  while ((SECONDS < end)); do
+    now=$(wc -l <"$WORK/proxy.tsv")
+    [ "$now" = "$seen" ] && return 0
+    seen=$now
+    sleep 5
+  done
+  echo "::warning::要求が止まりません"
+}
+
 # この起動・復帰の間に中継を通った要求の数
 requests() {
   awk -F'\t' -v since="$SINCE" '
@@ -45,7 +57,8 @@ requests() {
       else if ($3 ~ /^\/(t|m|v)\//) media++
       if ($4 ~ /^(401|403)$/) denied++
       if ($4 == "offline") offline++
+      if ($2 == "PUT" && $3 ~ /\/thumb$/) backfill++
     }
-    END { printf "libs=%d folders=%d media=%d denied=%d offline=%d", libs, folders, media, denied, offline }
+    END { printf "libs=%d folders=%d media=%d denied=%d offline=%d backfill=%d", libs, folders, media, denied, offline, backfill }
   ' "$WORK/proxy.tsv" 2>/dev/null || true
 }

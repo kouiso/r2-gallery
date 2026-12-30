@@ -92,14 +92,14 @@ SINCE=$(now_ms)
 for _ in 1 2 3 4; do swipe_up; done
 sleep 8
 req=$(requests)
-judge expired-scroll-thumbnails "$req" grep -q 'denied=0' <<<"$req"
+judge expired-scroll-thumbnails "$req" loaded_ok "$req"
 # 端の行は下の帯に隠れて押せないことがあるので、真ん中の写真を開く
 target=$(screen names | tr ' ' '\n' | grep '\.jpg$' | awk '{ a[NR] = $0 } END { print a[int((NR + 1) / 2)] }')
 SINCE=$(now_ms)
 tap "${target//./\\.}.*"
 sleep 8
 req=$(requests)
-judge expired-open-item "$target $req" grep -Eq 'media=[1-9][0-9]* denied=0' <<<"$req"
+judge expired-open-item "$target $req" loaded_ok "$req"
 adb shell input keyevent KEYCODE_BACK
 see 'seed-.*' 30 || true
 top=$(screen names)

@@ -48,17 +48,27 @@ wait_quiet() { # $1=上限秒
   echo "::warning::要求が止まりません"
 }
 
-# この起動・復帰の間に中継を通った要求の数
+# この起動・復帰の間に中継を通った要求の数。failed は画像・動画の要求のうち、
+# 中身が返らなかった数（401・403 も含む）
 requests() {
   awk -F'\t' -v since="$SINCE" '
     $1 >= since {
       if ($3 == "/v1/libraries") libs++
       else if ($3 ~ /^\/v1\/[^/]+\/folders$/) folders++
-      else if ($3 ~ /^\/(t|m|v)\//) media++
+      else if ($3 ~ /^\/(t|m|v)\//) {
+        media++
+        if ($4 !~ /^(200|206|304)$/) failed++
+      }
       if ($4 ~ /^(401|403)$/) denied++
       if ($4 == "offline") offline++
       if ($2 == "PUT" && $3 ~ /\/thumb$/) backfill++
     }
-    END { printf "libs=%d folders=%d media=%d denied=%d offline=%d backfill=%d", libs, folders, media, denied, offline, backfill }
+    END { printf "libs=%d folders=%d media=%d denied=%d offline=%d backfill=%d failed=%d", libs, folders, media, denied, offline, backfill, failed }
   ' "$WORK/proxy.tsv" 2>/dev/null || true
+}
+
+# 画像・動画を 1 件以上取りに行き、断られず、全部返った時だけ真。
+# 401・403 が無いだけでは、404 や 5xx で絵が出ていなくても通ってしまう
+loaded_ok() { # $1=requests の出力
+  grep -q ' media=[1-9][0-9]* denied=0 .* failed=0$' <<<"$1"
 }

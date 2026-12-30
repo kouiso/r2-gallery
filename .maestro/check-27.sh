@@ -604,8 +604,9 @@ main() {
   : > "$WORK/results.tsv"
   make_media
   python3 "$FLOWS/netlab.py" "$WORK" >"$WORK/netlab.log" 2>&1 &
-  local lab=$!
-  trap 'kill "$lab" 2>/dev/null || true' EXIT
+  # EXIT の時には main の local は消えているので、大域に置く
+  LAB=$!
+  trap 'kill "$LAB" 2>/dev/null || true' EXIT
   wait_until 30 curl -sf --noproxy '*' -o /dev/null http://127.0.0.1:8790/health || { cat "$WORK/netlab.log"; exit 1; }
 
   adb wait-for-device

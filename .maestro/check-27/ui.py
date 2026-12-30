@@ -12,7 +12,7 @@ found = []
 
 def walk(node):
     a = node.get("attributes", {})
-    if any(pattern.fullmatch(a.get(k, "")) for k in ("text", "accessibilityText", "hintText")):
+    if any(pattern.fullmatch(a.get(k, "")) for k in ("text", "accessibilityText", "hintText", "resource-id")):
         m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", a.get("bounds", ""))
         if m:
             x1, y1, x2, y2 = map(int, m.groups())

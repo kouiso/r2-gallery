@@ -28,6 +28,15 @@ judge() { # $1=項目 $2=見えた事 $3...=条件
   if "$@"; then result "$item" OK "$seen"; else result "$item" NG "$seen"; fi
 }
 
+# 一覧の位置が同じ。画面の読み取りに失敗した時は、位置の違いと分けて書く
+judge_position() { # $1=項目 $2=基準 $3=今
+  if [ -z "$2" ] || [ -z "$3" ]; then
+    result "$1" NG "画面の項目が読めない（基準: ${2:-なし} / 今: ${3:-なし}）"
+  else
+    judge "$1" "$3" same_names "$2" "$3"
+  fi
+}
+
 # 画面に出るまで待つ。画面の読み取りが 1 回数秒かかるので、間は空けない
 see() { # $1=正規表現 $2=上限秒
   local end=$((SECONDS + ${2:-60}))
@@ -73,7 +82,7 @@ sleep 5
 launch
 sleep 8
 now=$(screen names)
-judge short-resume-position "$now" [ "$now" = "$top" ]
+judge_position short-resume-position "$top" "$now"
 # 一覧とライブラリを取り直していない事を、中継を通った要求の数で見る
 req=$(requests)
 judge short-resume-no-full-reload "$req" grep -q 'libs=0 folders=0' <<<"$req"
@@ -84,7 +93,7 @@ sleep 130
 launch
 sleep 10
 now=$(screen names)
-judge expired-resume-position "$now" [ "$now" = "$top" ]
+judge_position expired-resume-position "$top" "$now"
 result expired-resume-events INFO "$(perf_lines | grep -E '"ev":"(resume|resign.done|page.ask)"' | tr '\n' ' ')"
 result expired-resume-requests INFO "$(requests)"
 # 復帰の後にまだ読んでいないサムネを出し、断られた（401/403）数を数える
@@ -113,12 +122,13 @@ sleep 5
 launch
 sleep 10
 now=$(screen names)
-judge offline-resume-keeps-list "$now" [ "$now" = "$top" ]
+judge_position offline-resume-keeps-list "$top" "$now"
 result offline-resume-screen INFO "$(screen texts)"
 
 # 圏外で起動し直す: 控えの一覧が出て、落ちない
 adb shell am force-stop "$ID"
 launch
+offline_launch=$SECONDS
 sleep 3
 if screen has 'ロックなしで続ける'; then tap 'ロックなしで続ける'; fi
 tap '写真(\s.*)?' || true
@@ -130,17 +140,19 @@ result offline-cold-events INFO "$(perf_lines | grep -E '"ev":"(libs.cached|grid
 alive=$(adb shell pidof "$ID" | tr -d '\r' || true)
 judge offline-no-crash "pid=$alive" [ -n "$alive" ]
 
-# 回線が戻った後
+# 回線が戻った後。アプリは一覧の取得に失敗してから 30 秒は取り直さないので、越えてから戻す
+while ((SECONDS - offline_launch < 35)); do sleep 1; done
 rm -f "$WORK/offline"
 adb shell svc wifi enable
 adb shell svc data enable
 home
 sleep 5
-SINCE=$(now_ms)
 launch
 sleep 15
 now=$(screen names)
-judge online-again "$now / $(requests)" [ -n "$now" ]
+texts=$(screen texts)
+req=$(requests)
+judge online-again "$req / $now" recovered "$req" "$now" "$texts"
 
 # ライブラリの切り替え。前の段の圏外の影響を残さないよう、起動し直してから
 switch_lib() { # $1=行き先 $2=今の名前（切り替えが一覧の中にある版は、先に開く）
@@ -165,17 +177,21 @@ judge library-switch-back "$now" [ "${now#seed-}" != "$now" ]
 # 再ロック: 端末の PIN を付け、猶予 1 分にする。猶予の内はそのまま、越えたら認証して同じ位置へ
 if [ "$STRICT" = strict ]; then
   adb shell locksettings set-pin "$LOCK_PIN"
+  AUTH='.*(Authentication required|Verify identity|Enter your PIN).*'
   unlock_app() {
-    see '.*(PIN|ロック解除|画面ロック|R2 Gallery).*' 30 || true
+    if ! see "$AUTH" 30; then
+      result unlock-prompt NG "認証の画面が出ない: $(screen texts)"
+      return 0
+    fi
     adb shell input text "$LOCK_PIN"
     adb shell input keyevent KEYCODE_ENTER
     sleep 4
   }
   adb shell am force-stop "$ID"
   launch
-  sleep 6
-  result lock-on-start INFO "$(screen texts)"
-  if screen has 'seed-.*'; then result lock-on-start-hides-list NG "一覧が認証の前に見える"; else result lock-on-start-hides-list OK "認証の前は一覧が見えない"; fi
+  see "$AUTH" 30 || true
+  texts=$(screen texts)
+  judge lock-on-start-hides-list "$texts" auth_hides_list "$texts"
   unlock_app
   tap '設定(\s.*)?'
   tap '再ロックまでの時間.*'
@@ -190,17 +206,17 @@ if [ "$STRICT" = strict ]; then
   launch
   sleep 6
   now=$(screen names)
-  judge relock-within-grace "$now" [ "$now" = "$top" ]
+  judge_position relock-within-grace "$top" "$now"
   home
   sleep 75
   launch
-  sleep 6
-  result relock-after-grace-screen INFO "$(screen texts)"
-  if screen has 'seed-.*'; then result relock-after-grace NG "猶予を越えても一覧が見える"; else result relock-after-grace OK "認証を求めて一覧を隠す"; fi
+  see "$AUTH" 30 || true
+  texts=$(screen texts)
+  judge relock-after-grace "$texts" auth_hides_list "$texts"
   unlock_app
   see 'seed-.*' 30 || true
   now=$(screen names)
-  judge relock-position-after-unlock "$now" [ "$now" = "$top" ]
+  judge_position relock-position-after-unlock "$top" "$now"
   adb shell locksettings clear --old "$LOCK_PIN"
 fi
 

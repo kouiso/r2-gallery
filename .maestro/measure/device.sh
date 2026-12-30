@@ -48,11 +48,12 @@ wait_quiet() { # $1=上限秒
   echo "::warning::要求が止まりません"
 }
 
-# この起動・復帰の間に中継を通った要求の数。failed は画像・動画の要求のうち、
-# 中身が返らなかった数（401・403 も含む）
+# この起動・復帰の間に中継を通った要求の数。failed は画像・動画の要求のうち中身が返らなかった数
+# （401・403 も含む）、apifail は一覧などの要求のうち 200 が返らなかった数
 requests() {
   awk -F'\t' -v since="$SINCE" '
     $1 >= since {
+      if ($3 ~ /^\/v1\// && $4 != "200" && $4 != "201") apifail++
       if ($3 == "/v1/libraries") libs++
       else if ($3 ~ /^\/v1\/[^/]+\/folders$/) folders++
       else if ($3 ~ /^\/(t|m|v)\//) {
@@ -63,12 +64,29 @@ requests() {
       if ($4 == "offline") offline++
       if ($2 == "PUT" && $3 ~ /\/thumb$/) backfill++
     }
-    END { printf "libs=%d folders=%d media=%d denied=%d offline=%d backfill=%d failed=%d", libs, folders, media, denied, offline, backfill, failed }
+    END { printf "libs=%d folders=%d media=%d denied=%d offline=%d backfill=%d failed=%d apifail=%d", libs, folders, media, denied, offline, backfill, failed, apifail }
   ' "$WORK/proxy.tsv" 2>/dev/null || true
 }
 
 # 画像・動画を 1 件以上取りに行き、断られず、全部返った時だけ真。
 # 401・403 が無いだけでは、404 や 5xx で絵が出ていなくても通ってしまう
 loaded_ok() { # $1=requests の出力
-  grep -q ' media=[1-9][0-9]* denied=0 .* failed=0$' <<<"$1"
+  grep -q ' media=[1-9][0-9]* denied=0 .* failed=0 ' <<<"$1 "
+}
+
+# 画面の項目が同じ。どちらかが読めていなければ同じとは言わない
+same_names() { # $1=基準 $2=今
+  [ -n "$1" ] && [ -n "$2" ] && [ "$1" = "$2" ]
+}
+
+# 認証の画面が出ていて、一覧の項目が 1 つも無い。画面が読めていないだけでは合格にしない
+auth_hides_list() { # $1=ui.py texts の出力
+  grep -Eq '(Authentication required|Verify identity|Enter your PIN)' <<<"$1" &&
+    ! grep -Eq '(seed-[0-9a-z-]+\.(jpg|mp4|heic)|b-[0-9]+\.jpg)' <<<"$1"
+}
+
+# 回線が戻った後に取り直せた。控えの一覧が出ているだけ（要求が無い）では合格にしない
+recovered() { # $1=requests の出力 $2=画面の項目 $3=ui.py texts の出力
+  grep -q '^libs=[1-9][0-9]* folders=[1-9][0-9]* ' <<<"$1" && grep -q ' apifail=0$' <<<"$1" &&
+    [ -n "$2" ] && ! grep -q 'connection errored' <<<"$3"
 }

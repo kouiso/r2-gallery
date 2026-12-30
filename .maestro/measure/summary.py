@@ -17,9 +17,10 @@ for path in sys.argv[1:]:
         if not valid:
             excluded[(scene, version)] += 1
         for name, value in zip(('TotalTime', 'ui.ready', 'grid.painted'), cols[4:7]):
-            if value.isdigit():
+            # TotalTime の行は値が無くても作る。1 回も測れなかった場面が表から消えないように
+            if value.isdigit() or name == 'TotalTime':
                 values = groups[(scene, name)][version]
-                if valid:
+                if valid and value.isdigit():
                     values.append(int(value))
 
 print('scene\tmetric\tversion\tn\tmedian_ms\tmax_ms\tall_ms\texcluded')

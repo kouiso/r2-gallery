@@ -3,6 +3,7 @@
 #24 の完了条件「画面・一覧・スクロール位置を維持できる条件、再認証や再取得が必要な条件を明文化」の正本。
 コードの場所は `flutter/lib/src/state/app_state.dart`（`AppState`・`GalleryState`）と
 `flutter/lib/src/albums/album_states.dart`（アルバムの詳細）。
+エミュレータで確かめた結果と、起動・復帰の時間は `doc/evidence/24/README.md`。
 
 ## 保つ物と、その条件
 

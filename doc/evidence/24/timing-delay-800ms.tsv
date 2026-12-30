@@ -1,0 +1,31 @@
+version	scene	run	launchState	TotalTime	ui.ready	grid.painted	events(ms after START)	requests	note
+before	cold	1	COLD	1428	1537	3044	main@636 ui.ready@1537 grid.painted@3044	libs=1 folders=1 media=0 denied=0 offline=0 backfill=0	ok
+before	resume-idle	1	HOT	340	-	-	-	libs=0 folders=0 media=0 denied=0 offline=0 backfill=0	ok
+before	killed	1	COLD	1088	1251	2597	main@375 ui.ready@1251 grid.painted@2597	libs=1 folders=1 media=0 denied=0 offline=0 backfill=0	ok
+before	cold	2	COLD	1373	1653	2893	main@667 ui.ready@1653 grid.painted@2893	libs=1 folders=1 media=0 denied=0 offline=0 backfill=0	ok
+before	resume-idle	2	HOT	385	-	-	-	libs=0 folders=0 media=0 denied=0 offline=0 backfill=0	ok
+before	killed	2	COLD	1308	1499	2283	main@486 ui.ready@1499 grid.painted@2283	libs=1 folders=1 media=0 denied=0 offline=0 backfill=0	ok
+before	cold	3	COLD	1418	1670	2978	main@644 ui.ready@1670 grid.painted@2978	libs=1 folders=1 media=0 denied=0 offline=0 backfill=0	ok
+before	resume-idle	3	HOT	354	-	-	-	libs=0 folders=0 media=0 denied=0 offline=0 backfill=0	ok
+before	killed	3	COLD	1498	1182	2389	main@562 ui.ready@1182 grid.painted@2389	libs=1 folders=1 media=0 denied=0 offline=0 backfill=0	ok
+before	cold	4	COLD	1420	1157	2279	main@541 ui.ready@1157 grid.painted@2279	libs=1 folders=1 media=0 denied=0 offline=0 backfill=0	ok
+before	resume-idle	4	HOT	244	-	-	-	libs=0 folders=0 media=0 denied=0 offline=0 backfill=0	ok
+before	killed	4	COLD	1135	1359	2664	main@436 ui.ready@1359 grid.painted@2664	libs=1 folders=1 media=0 denied=0 offline=0 backfill=0	ok
+before	cold	5	COLD	1360	1508	2905	main@583 ui.ready@1508 grid.painted@2905	libs=1 folders=1 media=0 denied=0 offline=0 backfill=0	ok
+before	resume-idle	5	HOT	191	-	-	-	libs=0 folders=0 media=0 denied=0 offline=0 backfill=0	ok
+before	killed	5	COLD	1439	1097	2258	main@421 ui.ready@1097 grid.painted@2258	libs=1 folders=1 media=0 denied=0 offline=0 backfill=0	ok
+after	cold	1	COLD	1338	1586	2175	main@601 init.read@1129 libs.cached@1328(n=2) ui.ready@1586 grid.cached@1747(n=200) grid.painted@2175 libs.net@2219(n=2)	libs=1 folders=1 media=0 denied=0 offline=0 backfill=0	ok
+after	resume-idle	1	HOT	215	-	-	resume@313(awayMs=299890,locked=False)	libs=0 folders=0 media=0 denied=0 offline=0 backfill=0	ok
+after	killed	1	COLD	1184	1381	1962	main@439 init.read@965 libs.cached@1179(n=2) ui.ready@1381 grid.cached@1404(n=200) grid.painted@1962 libs.net@2352(n=2)	libs=1 folders=1 media=0 denied=0 offline=0 backfill=0	ok
+after	cold	2	COLD	1586	1185	2100	main@489 init.read@1052 libs.cached@1085(n=2) ui.ready@1185 grid.cached@1543(n=200) libs.net@2002(n=2) grid.painted@2100	libs=1 folders=1 media=0 denied=0 offline=0 backfill=0	ok
+after	resume-idle	2	HOT	221	-	-	resume@289(awayMs=299887,locked=False)	libs=0 folders=0 media=0 denied=0 offline=0 backfill=0	ok
+after	killed	2	COLD	1117	1238	1840	main@357 init.read@873 libs.cached@906(n=2) ui.ready@1238 grid.cached@1274(n=200) grid.painted@1840 libs.net@2271(n=2)	libs=1 folders=1 media=0 denied=0 offline=0 backfill=0	ok
+after	cold	3	COLD	1500	1698	2305	main@739 init.read@1481 libs.cached@1487(n=2) ui.ready@1698 grid.cached@1773(n=200) grid.painted@2305 libs.net@2686(n=2)	libs=1 folders=1 media=0 denied=0 offline=0 backfill=0	ok
+after	resume-idle	3	HOT	279	-	-	resume@311(awayMs=299812,locked=False)	libs=0 folders=0 media=0 denied=0 offline=0 backfill=0	ok
+after	killed	3	COLD	1166	1439	1788	main@372 init.read@951 libs.cached@1179(n=2) ui.ready@1439 grid.cached@1452(n=200) grid.painted@1788 libs.net@2562(n=2)	libs=1 folders=1 media=0 denied=0 offline=0 backfill=0	ok
+after	cold	4	COLD	1368	1550	1981	main@619 init.read@1128 libs.cached@1356(n=2) ui.ready@1550 grid.cached@1620(n=200) grid.painted@1981 libs.net@2532(n=2)	libs=1 folders=1 media=0 denied=0 offline=0 backfill=0	ok
+after	resume-idle	4	HOT	166	-	-	resume@228(awayMs=299762,locked=False)	libs=0 folders=0 media=0 denied=0 offline=0 backfill=0	ok
+after	killed	4	COLD	1108	1218	1834	main@397 init.read@903 libs.cached@1103(n=2) ui.ready@1218 grid.cached@1342(n=200) grid.painted@1834 libs.net@1967(n=2)	libs=1 folders=1 media=0 denied=0 offline=0 backfill=0	ok
+after	cold	5	COLD	1257	1407	2002	main@527 init.read@1057 libs.cached@1248(n=2) ui.ready@1407 grid.cached@1502(n=200) grid.painted@2002 libs.net@2444(n=2)	libs=1 folders=1 media=0 denied=0 offline=0 backfill=0	ok
+after	resume-idle	5	HOT	273	-	-	resume@296(awayMs=299890,locked=False)	libs=0 folders=0 media=0 denied=0 offline=0 backfill=0	ok
+after	killed	5	COLD	1135	1238	1773	main@387 init.read@895 libs.cached@1137(n=2) ui.ready@1238 grid.cached@1504(n=200) grid.painted@1773 libs.net@2276(n=2)	libs=1 folders=1 media=0 denied=0 offline=0 backfill=0	ok

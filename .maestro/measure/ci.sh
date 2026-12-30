@@ -17,7 +17,13 @@ if [ "$MODE" = behavior ]; then
   sed -i 's/^URL_TTL_SECONDS = .*/URL_TTL_SECONDS = "60"/' "$ROOT/.maestro/wrangler.maestro.toml"
   grep -q '^URL_TTL_SECONDS = "60"$' "$ROOT/.maestro/wrangler.maestro.toml"
 fi
-bash "$ROOT/.maestro/prepare.sh" "$ROOT" "$WORK" >/dev/null
+# 手元の Worker は裏で動き続けるので、終わりに止めないとエミュレータの段が終わらない。
+# prepare.sh を別のプロセスグループで流し、グループごと止める
+PROXY=
+setsid bash "$ROOT/.maestro/prepare.sh" "$ROOT" "$WORK" >/dev/null &
+PREPARE=$!
+trap 'kill ${PROXY:+"$PROXY"} 2>/dev/null || true; kill -- "-$PREPARE" 2>/dev/null || true' EXIT
+wait "$PREPARE"
 
 # 件数の多いライブラリにする（合成の写真 1000 枚）。読み取り専用のライブラリにも 3 枚置く
 node "$HERE/seed.mjs" "$WORKER" live-token "$WORK/seed-photo.jpg" 1000
@@ -29,7 +35,6 @@ done
 : >"$WORK/proxy.tsv"
 node "$HERE/proxy.mjs" 8788 8787 "$DELAY" "$WORK" &
 PROXY=$!
-trap 'kill "$PROXY" 2>/dev/null || true' EXIT
 
 status=0
 case "$MODE" in

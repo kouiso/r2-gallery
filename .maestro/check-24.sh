@@ -93,8 +93,8 @@ for _ in 1 2 3 4; do swipe_up; done
 sleep 8
 req=$(requests)
 judge expired-scroll-thumbnails "$req" grep -q 'denied=0' <<<"$req"
-shown=$(screen names)
-target=${shown%% *}
+# 端の行は下の帯に隠れて押せないことがあるので、真ん中の行を開く
+target=$(screen names | awk '{ print $(int((NF + 1) / 2)) }')
 SINCE=$(now_ms)
 tap "${target//./\\.}.*"
 sleep 8
@@ -142,12 +142,22 @@ sleep 15
 now=$(screen names)
 judge online-again "$now / $(requests)" [ -n "$now" ]
 
-# ライブラリの切り替え
-tap '読み取り専用B(\s.*)?' || true
+# ライブラリの切り替え。前の段の圏外の影響を残さないよう、起動し直してから
+switch_lib() { # $1=行き先 $2=今の名前（切り替えが一覧の中にある版は、先に開く）
+  screen has "$1" || tap "$2" || true
+  tap "$1" || true
+}
+adb shell am force-stop "$ID"
+launch
+sleep 5
+if screen has 'ロックなしで続ける'; then tap 'ロックなしで続ける'; fi
+tap '写真(\s.*)?' || true
+see 'seed-.*' 60 || true
+switch_lib '.*読み取り専用B' '.*書けるA.*'
 see 'b-001\.jpg.*' 30 || true
 now=$(screen names)
 judge library-switch-to-b "$now" [ "$now" = 'b-001.jpg b-002.jpg b-003.jpg' ]
-tap '書けるA(\s.*)?' || true
+switch_lib '.*書けるA' '.*読み取り専用B.*'
 see 'seed-.*' 30 || true
 now=$(screen names)
 judge library-switch-back "$now" [ "${now#seed-}" != "$now" ]

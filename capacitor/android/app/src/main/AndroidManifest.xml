@@ -1,11 +1,20 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET" />
 
+  <!-- Flutter 版と同じく、保存データを OS の自動バックアップに載せない -->
   <application
+      android:allowBackup="false"
+      android:dataExtractionRules="@xml/data_extraction_rules"
+      android:fullBackupContent="@xml/backup_rules"
       android:label="R2 Gallery"
       android:theme="@style/Theme.AppCompat.NoActionBar"
       android:usesCleartextTraffic="false">
-    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
+    <!-- 回転などで Activity が作り直されると再生が切れるので、Capacitor の雛形と同じ値を受け持つ -->
+    <activity
+        android:name=".MainActivity"
+        android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
+        android:exported="true"
+        android:launchMode="singleTask">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />

@@ -31,3 +31,9 @@ test("native player is released when the activity is destroyed", () => {
 test("root lint ignores generated android build output", () => {
   assert.match(lintConfig, /capacitor\/android\/\*\*\/build/);
 });
+
+test("app data stays out of OS backups and device transfers", () => {
+  assert.match(manifest, /android:allowBackup="false"/);
+  assert.match(manifest, /android:dataExtractionRules="@xml\/data_extraction_rules"/);
+  assert.match(manifest, /android:fullBackupContent="@xml\/backup_rules"/);
+});

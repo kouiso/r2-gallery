@@ -87,6 +87,16 @@ launch() { adb shell am start -W -n "$ACT" >/dev/null; }
 home() { adb shell input keyevent KEYCODE_HOME; say "ホームへ"; }
 open_app() { launch; flow start; }
 
+# 混んだランナーではランチャーが固まり（ANR）、その案内が前に出たままアプリの画面を隠すので、出さない・出ていれば閉じる
+dismiss_anr() {
+  local p x y
+  adb shell settings put global hide_error_dialogs 1
+  p=$(node 'android:id/aerr_wait') || return 0
+  read -r x y _ <<<"$p"
+  adb shell input tap "$x" "$y"
+  say "システムの ANR の案内を閉じた"
+}
+
 # ---------- 手元の Worker ----------
 keys() { curl -sf --noproxy '*' -H "$AUTH" "$API/v1/a/folders?prefix=${1:-}" | jq -r '.items[].key'; }
 # 同名の時の「name (2).ext」も数えて、二重に上がっていないかを見る
@@ -149,6 +159,7 @@ fresh() {
   adb shell 'rm -f /sdcard/Download/*.mp4'
   adb shell content call --method scan_volume --uri content://media --arg external_primary >/dev/null
   wifi
+  dismiss_anr
   adb logcat -c
   open_app
 }
@@ -540,6 +551,9 @@ run_row() {
   (set -euo pipefail; "$name")
   st=$?
   set -e
+  local anr
+  anr=$(adb logcat -d | grep -c "ANR in $ID" || true)
+  [ "$anr" = 0 ] || say "アプリの ANR が $anr 件（$name）"
   if [ "$st" -eq 0 ]; then
     printf '%s\tPASS\n' "$name" >> "$WORK/results.tsv"
   else

@@ -3,9 +3,11 @@ name: check-27
 # Wi‑Fi 接続時のみ・省データ（#27）の検収を Android エミュレータで流す。verify/27 で始まる枝へ push した時だけ動く。
 # 接続先は CI の中の手元の Worker だけで、トークンも素材もこの確認用の固定値・合成データ。
 # 成果物は行ごとの合否・時刻と通信量の記録・要求の記録だけ（署名や画像は含めない）。
+# verify/28 で始まる枝では終了・回線断・再起動の検収（#28）を、いまの版と配布版の両方で流す。
+# こちらは合成データだけが映る画面の録画も成果物に含める。
 on:
   push:
-    branches: ['verify/27**']
+    branches: ['verify/27**', 'verify/28**']
 
 permissions:
   contents: read
@@ -16,6 +18,7 @@ concurrency:
 
 jobs:
   emulator:
+    if: startsWith(github.ref_name, 'verify/27')
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -114,3 +117,113 @@ jobs:
             ${{ env.WORK }}/results.tsv
             ${{ env.WORK }}/evidence.log
             ${{ env.WORK }}/net-all.log
+
+  termination:
+    if: startsWith(github.ref_name, 'verify/28')
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    # 配布版には無い直しがあるので、その行が落ちても差の記録として残し、ワークフローは止めない
+    continue-on-error: ${{ matrix.target == 'dist' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [head, dist]
+    env:
+      WORK: ${{ github.workspace }}/.check-work
+      # fad-dist-state の .source-sha（2026-12-09 に配布した版）
+      DIST_SHA: be34aa2b100f75bb8460198ee1ab01a6627bafda
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Start the local worker and seed media
+        run: |
+          pnpm install --frozen-lockfile
+          sudo apt-get update -q
+          sudo apt-get install -y -q ffmpeg jq
+          bash .maestro/prepare.sh . "$WORK"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Flutter の版をリポジトリの正本から読む
+        id: fver
+        run: echo "v=$(cat flutter/.flutter-version)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "${{ steps.fver.outputs.v }}"
+          channel: stable
+
+      - name: Build the release APK for the local worker
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          SRC=.
+          if [ "$TARGET" = dist ]; then
+            SRC=$RUNNER_TEMP/dist
+            git worktree add --detach "$SRC" "$DIST_SHA"
+          fi
+          # 端末は 10.0.2.2 へ自分の回線で繋ぐ（機内モードを効かせるため）。http なので平文を許す。配らない
+          MANIFEST=$SRC/flutter/android/app/src/main/AndroidManifest.xml
+          sed -i 's#<application#<application android:usesCleartextTraffic="true"#' "$MANIFEST"
+          grep -q 'usesCleartextTraffic="true"' "$MANIFEST"
+          (cd "$SRC/flutter" && flutter pub get && flutter build apk --release \
+            --dart-define=R2_BAKED_ENDPOINT=http://10.0.2.2:8790 \
+            --dart-define=R2_BAKED_TOKEN=live-token)
+          cp "$SRC/flutter/build/app/outputs/flutter-apk/app-release.apk" app.apk
+          echo "source $(git -C "$SRC" rev-parse HEAD)"
+          sha256sum app.apk
+
+      - name: Install Maestro
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the checks on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_6
+          disk-size: 6G
+          script: bash .maestro/check-28.sh app.apk "$WORK"
+
+      - name: Summarize
+        if: always()
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          {
+            echo "## check-28 $TARGET（${GITHUB_SHA}）"
+            echo '```'
+            cat "$WORK/results.tsv" "$WORK/evidence.log" 2>/dev/null || echo "エミュレータまで進んでいません"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: check-28-${{ matrix.target }}
+          if-no-files-found: ignore
+          path: |
+            ${{ env.WORK }}/results.tsv
+            ${{ env.WORK }}/evidence.log
+            ${{ env.WORK }}/net-all.log
+            ${{ env.WORK }}/video

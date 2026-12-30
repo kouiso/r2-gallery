@@ -67,7 +67,7 @@ jobs:
           build app.apk
           # 調査用: 省データの判定だけを外す。サービスを張ったまま裏で OS が通信を通すかを見る
           POLICY=flutter/lib/src/transfer/net_policy.dart
-          LINE='if (net.dataSaver && net.metered && !foreground) return NetWait.dataSaver;'
+          LINE='if (restricted && !foreground) return NetWait.dataSaver;'
           grep -qF "$LINE" "$POLICY"
           sed -i '/return NetWait\.dataSaver;/d' "$POLICY"
           if grep -qF "$LINE" "$POLICY"; then exit 1; fi

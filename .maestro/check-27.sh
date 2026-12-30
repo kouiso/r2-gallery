@@ -55,7 +55,8 @@ rate() { echo "$2" > "$WORK/rate.$1"; }
 notes() { adb shell dumpsys notification --noredact | tr -d '\r' | grep -E 'android\.(title|text)=' | sed 's/^ *//' | head -6 | tr '\n' ' '; }
 
 # ---------- 画面 ----------
-screen() { maestro hierarchy 2>/dev/null | python3 "$HERE/hierarchy-text.py"; }
+# ステータスバーの通知の読み上げ（題に「Wi‑Fi接続待ち」が出る）は、アプリの画面の文言に数えない
+screen() { maestro hierarchy 2>/dev/null | python3 "$HERE/hierarchy-text.py" | grep -vE 'com\.android\.systemui|notification: '; }
 expect() { # 文言 [秒]
   local end=$((SECONDS + ${2:-120})) out
   while :; do
@@ -108,6 +109,26 @@ arrived() { # 名前 元のファイル [prefix] [秒]
   [ "$(copies "$1" "${3:-}")" = 1 ] || { fail "$1 が二重: $(keys "${3:-}" | tr '\n' ' ')"; return 1; }
   say "$1 は ${3:-root} に1つ"
 }
+# 端末の選択画面（写真ピッカー）は元の名前を返さないので、端末から選んで上げた物は大きさと中身で照合する。
+# 素材の大きさは行ごとに全部違う
+uploaded() { # $WORK/media の名前 -> 同じ大きさの物の件数
+  curl -sf --noproxy '*' -H "$AUTH" "$API/v1/a/folders?prefix=" |
+    jq --argjson s "$(stat -c %s "$WORK/media/$1")" '[.items[] | select(.size == $s)] | length'
+}
+has_upload() { [ "$(uploaded "$1")" -ge 1 ]; }
+arrived_upload() { # 名前 [秒]
+  local size item key url want got
+  wait_until "${2:-600}" has_upload "$1" || { fail "$1 が届かない: $(keys | tr '\n' ' ')"; return 1; }
+  size=$(stat -c %s "$WORK/media/$1")
+  item=$(curl -sf --noproxy '*' -H "$AUTH" "$API/v1/a/folders?prefix=" | jq -c --argjson s "$size" '[.items[] | select(.size == $s)][0]')
+  key=$(jq -r .key <<<"$item"); url=$(jq -r .url <<<"$item")
+  want=$(sha256sum "$WORK/media/$1" | cut -d' ' -f1)
+  got=$(curl -sf --noproxy '*' "$url" | sha256sum | cut -d' ' -f1)
+  [ "$want" = "$got" ] || { fail "$1（$key）の中身が元と違う"; return 1; }
+  [ "$(uploaded "$1")" = 1 ] || { fail "$1 が二重"; return 1; }
+  say "$1 は $key に1つ、元と同じ中身（sha256 ${got:0:16}…、$size bytes）"
+}
+not_uploaded() { [ "$(uploaded "$1")" = 0 ] || { fail "待ちのはずが届いた: $1"; return 1; }; }
 # 待ちの間、本文が流れず、モバイル回線の送信も増えない事を一定の時間見る
 quiet() { # 秒 [見る累計]
   local which=${2:-up} a b t0 t1
@@ -155,6 +176,12 @@ upload() { # 名前（$WORK/media の中）
   flow pick -e NAME="$1"
   say "アップロードに積んだ: $1（$(stat -c %s "$WORK/media/$1") bytes）"
 }
+keyboard_shown() { adb shell dumpsys input_method | grep -q 'mInputShown=true'; }
+keyboard_gone() { ! keyboard_shown; }
+hide_keyboard() {
+  sleep 2 # 閉じた直後に欄へ焦点が戻って出てくるので、出切るのを待つ
+  if keyboard_shown; then adb shell input keyevent KEYCODE_BACK; wait_until 15 keyboard_gone || fail "キーボードが閉じない"; fi
+}
 import_page() { # ページ 件数
   local i
   flow open-page -e PAGE="http://10.0.2.2:8899/$1" -e COUNT="$2"
@@ -164,9 +191,11 @@ import_page() { # ページ 件数
     absent '検出されたメディア' 30
   done
   tap 'ブラウザを閉じる'
+  hide_keyboard
   say "取り込みに積んだ: $1（$2件）"
 }
-open_sheet() { tap '(アップロード中|転送中|オフライン保存中|転送に失敗)[\s\S]*'; expect '転送の状況' 30; }
+# 帯の読み上げは「0, アップロード中 1件…」のように進み具合が先に付く
+open_sheet() { tap '[\s\S]*(アップロード中 [0-9]+件|転送に失敗したものがあります)[\s\S]*'; expect '転送の状況' 30; }
 
 # ---------- 行 ----------
 
@@ -182,13 +211,14 @@ row_1_2() {
   say "通知: $(notes)"
   wait_until 180 grep -qE "src[[:space:]]GET[[:space:]]/v1\.mp4[[:space:]]200.*[[:space:]]ok$" "$WORK/net.log" || fail "取り込みの取得がモバイル回線で終わらない"
   quiet 30
-  [ "$(copies r1.mp4)" = 0 ] && [ "$(copies v1.mp4 downloads/)" = 0 ] || { fail "待ちのはずが届いた"; return 1; }
+  not_uploaded r1.mp4
+  [ "$(copies v1.mp4 downloads/)" = 0 ] || { fail "待ちのはずが届いた"; return 1; }
   size=$(stat -c %s "$WORK/media/r1.mp4")
   say "待ちの間のモバイル回線の送信 $(($(tx_mobile) - t0)) bytes（積んだ動画は $size bytes）"
   [ $(($(tx_mobile) - t0)) -lt $((size / 10)) ] || { fail "モバイル回線の送信が多い"; return 1; }
   say "PASS 行1"
   wifi
-  arrived r1.mp4 "$WORK/media/r1.mp4"
+  arrived_upload r1.mp4
   arrived v1.mp4 "$WORK/pages/v1.mp4" downloads/
   absent 'Wi‑Fi接続待ち'
   say "PASS 行2"
@@ -207,11 +237,11 @@ row_3() {
   expect 'Wi‑Fi接続待ち' 90
   quiet 30
   say "通知: $(notes)"
-  [ "$(copies r3.mp4)" = 0 ] || { fail "待ちのはずが届いた"; return 1; }
+  not_uploaded r3.mp4
   t1=$(tx_mobile)
   say "切り替えてから待ちの確認までのモバイル回線の送信 $((t1 - t0)) bytes"
   wifi
-  arrived r3.mp4 "$WORK/media/r3.mp4"
+  arrived_upload r3.mp4
   part1=$(grep -cE "multipart/part\?part=1[[:space:]]200[[:space:]].*[[:space:]]ok$" "$WORK/net.log.row" || true)
   say "パート1の送り直し: 成功した送信は ${part1} 回"
   [ "$part1" = 1 ] || { fail "最初から送り直している"; return 1; }
@@ -243,7 +273,7 @@ row_state() {
   adb shell input keyevent KEYCODE_BACK
   wifi
   arrived e1.mp4 "$WORK/pages/e1.mp4" downloads/
-  [ "$(copies s1.mp4)" = 0 ] || { fail "取り消した物が上がった"; return 1; }
+  [ "$(uploaded s1.mp4)" = 0 ] || { fail "取り消した物が上がった"; return 1; }
   say "取り消した s1.mp4 は Wi‑Fi に繋いでも上がらない"
   say "PASS 状態と操作"
 }
@@ -305,6 +335,12 @@ row_dlswitch() {
 
 in_recents() { adb shell dumpsys activity recents | grep -E 'Recent #[0-9]' | grep -q "$ID"; }
 
+wait_point() { # 正規表現
+  local end=$((SECONDS + 60)) p
+  until p=$(node "$1"); do [ "$SECONDS" -lt "$end" ] || return 1; sleep 1; done
+  echo "$p"
+}
+
 # 表の行5（待ちのままタスク一覧から消す→Wi‑Fi で裏のまま完了）
 row_5() {
   fresh; set_switch "$UP" on; mobile
@@ -313,20 +349,21 @@ row_5() {
   home
   in_recents || { fail "タスク一覧の読み方が合わない"; return 1; }
   adb shell input keyevent KEYCODE_APP_SWITCH
+  tap_point=$(wait_point 'com\.android\.launcher3:id/snapshot') || { fail "タスク一覧が出ない"; return 1; }
+  read -r x y _ <<<"$tap_point"
+  adb shell input swipe "$x" "$y" "$x" 0 150
   sleep 3
-  adb shell input swipe 540 1200 540 100 200
-  sleep 3
-  if in_recents; then fail "タスク一覧に残っている"; return 1; fi
+  if in_recents; then adb shell dumpsys activity recents | grep -E 'Recent #[0-9]'; screen; fail "タスク一覧に残っている"; return 1; fi
   say "タスク一覧から消した。サービス: $(adb shell dumpsys activity services "$ID" | grep -c 'ServiceRecord.*TransferService') 件"
   adb shell input keyevent KEYCODE_HOME
-  [ "$(copies r5.mp4)" = 0 ] || { fail "待ちのはずが届いた"; return 1; }
+  not_uploaded r5.mp4
   wifi
-  arrived r5.mp4 "$WORK/media/r5.mp4" "" 300
+  arrived_upload r5.mp4 300
   say "画面を開かないうちに完了した"
   open_app
   absent 'Wi‑Fi接続待ち'
   absent 'アップロード中'
-  [ "$(copies r5.mp4)" = 1 ] || { fail "開き直した後に二重"; return 1; }
+  [ "$(uploaded r5.mp4)" = 1 ] || { fail "開き直した後に二重"; return 1; }
   say "PASS 行5"
 }
 
@@ -342,7 +379,7 @@ waiting_four() { # 端末のファイル1件と取り込み3件を待たせる
 src_done() { grep -cE "src[[:space:]]GET[[:space:]]/$1-[123]\.mp4[[:space:]]200.*[[:space:]]ok$" "$WORK/net.log" || true; }
 four_arrive() {
   local i
-  arrived "$1.mp4" "$WORK/media/$1.mp4"
+  arrived_upload "$1.mp4"
   for i in 1 2 3; do arrived "$1-$i.mp4" "$WORK/pages/$1-$i.mp4" downloads/; done
 }
 
@@ -355,7 +392,7 @@ row_6() {
   adb wait-for-device
   wait_until 300 booted || fail "起動しない"
   adb shell input keyevent 82
-  [ "$(copies r6.mp4)" = 0 ] || { fail "待ちのはずが届いた"; return 1; }
+  not_uploaded r6.mp4
   wait_until 90 on_net CELLULAR || mobile
   adb logcat -c
   open_app
@@ -390,65 +427,93 @@ row_7() {
   fresh; mobile
   t0=$(tx_mobile)
   upload r7.mp4
-  arrived r7.mp4 "$WORK/media/r7.mp4"
+  arrived_upload r7.mp4
   size=$(stat -c %s "$WORK/media/r7.mp4")
   say "モバイル回線の送信 $(($(tx_mobile) - t0)) bytes（動画は $size bytes）"
   [ $(($(tx_mobile) - t0)) -ge "$size" ] || { fail "モバイル回線の送信量が数えられていない"; return 1; }
   say "PASS 行7"
 }
 
-# 表の行8（省データ・モバイル回線・裏。配る形の APK）
-row_8() {
-  local a b
-  fresh; mobile; saver true
-  rate up 700000
-  upload r8.mp4
-  wait_until 180 ge counter $(($(counter up) + 10 * MB)) up || fail "前面で進まない"
-  say "前面では省データでも進む"
-  home
-  sleep 5
-  a=$(counter up); sleep 30; b=$(counter up)
-  say "裏に回って30秒: 中継の up +$((b - a)) bytes。通知: $(notes)"
-  say "サービス: $(adb shell dumpsys activity services "$ID" | grep -c 'ServiceRecord.*TransferService') 件"
-  netstate
-  [ "$(copies r8.mp4)" = 0 ] || { fail "裏のまま届いた"; return 1; }
-  [ $((b - a)) -lt 200000 ] || { fail "裏で流れ続けている"; return 1; }
-  launch
-  say "前面に戻した"
-  arrived r8.mp4 "$WORK/media/r8.mp4"
-  say "PASS 行8"
-}
 netstate() {
   local uid
   uid=$(adb shell pm list packages -U "$ID" | tr -d '\r' | sed -n "s/^package:$ID uid:\([0-9]*\)\$/\1/p")
   say "netpolicy uid=$uid: $(adb shell dumpsys netpolicy | tr -d '\r' | grep -E "UID=$uid( |\$)" | sed 's/^ *//' | tr '\n' ' ')"
 }
+services() { adb shell dumpsys activity services "$ID" | grep -c 'ServiceRecord.*TransferService' || true; }
+adb_uid() { [ "$(adb shell id -u 2>/dev/null | tr -d '\r')" = "$1" ]; }
+# サービスは外へ公開していないので、root の adb で外から止める（時間切れや起動の拒否で無くなった状態を作る）
+stop_service() {
+  adb root >/dev/null
+  wait_until 60 adb_uid 0 || { fail "adb が root にならない"; return 1; }
+  # am stop-service は止めても 0 でない値を返す
+  adb shell am stop-service -n "$ID/app.r2gallery.r2_gallery.TransferService" || true
+  say "サービスを止めた。残り $(services) 件"
+}
+unroot() { adb unroot >/dev/null 2>&1 || true; wait_until 60 adb_uid 2000 || true; }
 
-# 表の行9（サービスを張ったまま裏で通信が続くか）。アプリ側の判定が先に止めるので、
-# 省データの判定だけを外した調査用 APK で、OS が通すかを見る
-row_9() {
-  local a b c d
-  adb install -r "$PROBE_APK" >/dev/null
+# 省データ・モバイル回線で大きい送信を前面で始めて、ホームへ回すところまで
+saver_home() { # 名前
   fresh; mobile; saver true
-  rate up 500000
-  upload r10.mp4
-  wait_until 180 ge counter $(($(counter up) + 5 * MB)) up || fail "前面で進まない"
+  rate up 700000
+  upload "$1"
+  wait_until 180 ge counter $(($(counter up) + 10 * MB)) up || fail "前面で進まない"
+  say "前面では省データでも進む"
   home
-  sleep 10
-  a=$(counter up); sleep 60; b=$(counter up)
-  say "調査用 APK・サービスあり・裏の60秒: 中継の up +$((b - a)) bytes"
+  sleep 5
+}
+flowed() { # 秒。その間に中継が受けた本文
+  local a b
+  a=$(counter up); sleep "$1"; b=$(counter up)
+  echo $((b - a))
+}
+
+# 表の行8・9（省データ・モバイル回線・裏）。サービスを張っている間は OS が通すので、待たせない
+row_8() {
+  local n
+  saver_home r8.mp4
+  n=$(flowed 30)
+  say "サービスを張ったまま裏の30秒: 中継の up +$n bytes。サービス $(services) 件。通知: $(notes)"
   netstate
-  # 対照: 同じ条件でサービスだけを外すと OS が止めるか。止まらなければこの端末では省データを再現できていない
-  adb root >/dev/null; adb wait-for-device
-  adb shell am stop-service -n "$ID/app.r2gallery.r2_gallery.TransferService"
+  [ "$n" -ge $((10 * MB)) ] || { fail "サービスを張っているのに裏で止まる"; return 1; }
+  arrived_upload r8.mp4
+  say "画面を開かないうちに完了した"
+  say "PASS 行8・9（サービスあり）"
+}
+
+# 省データでサービスが無い時は、今まで通り待たせ、前面に戻ると続きから
+row_saver_wait() {
+  local n
+  saver_home r10.mp4
+  stop_service
+  sleep 15 # 止める前に送り出した分が流れ切るのを待つ
+  n=$(flowed 45)
+  say "サービスを止めた後の裏の45秒: 中継の up +$n bytes"
+  netstate
+  unroot
+  not_uploaded r10.mp4
+  [ "$n" -lt 200000 ] || { fail "サービスが無いのに裏で流れる"; return 1; }
+  launch
+  say "前面に戻した"
+  arrived_upload r10.mp4
+  say "PASS 省データの待ちと再開"
+}
+
+# 対照。省データの判定を外した調査用 APK でもサービスが無ければ流れない事を見る。
+# 流れるなら、この端末は省データを再現できていないので、上の2行は証拠にならない
+row_saver_os() {
+  local with without
+  adb install -r "$PROBE_APK" >/dev/null
+  saver_home r11.mp4
+  with=$(flowed 30)
+  stop_service
   sleep 15
-  c=$(counter up); sleep 45; d=$(counter up)
-  say "対照・サービスなし・裏の45秒: 中継の up +$((d - c)) bytes"
+  without=$(flowed 45)
   netstate
-  adb unroot >/dev/null || true; adb wait-for-device
-  say "行9の結果: サービスあり +$((b - a))、サービスなし +$((d - c))"
+  unroot
+  say "調査用 APK: サービスあり30秒 +$with bytes、サービスなし45秒 +$without bytes"
   adb install -r "$MAIN_APK" >/dev/null
-  [ $((d - c)) -lt 200000 ] || { fail "サービスを外しても流れる。この端末では省データを再現できていない"; return 1; }
+  [ "$with" -ge $((10 * MB)) ] && [ "$without" -lt 200000 ] || { fail "OS の省データの効き方が想定と違う"; return 1; }
+  say "PASS 省データの対照"
 }
 
 run_row() {
@@ -479,7 +544,7 @@ run_row() {
 }
 
 make_media() {
-  local m=$WORK/media p=$WORK/pages i n
+  local m=$WORK/media p=$WORK/pages i n pad=0
   mkdir -p "$m" "$p/h"
   enc() { # 秒 出力
     ffmpeg -loglevel error -y -f lavfi -i testsrc=size=1280x720:rate=30 -t "$1" -c:v libx264 -preset ultrafast \
@@ -487,9 +552,9 @@ make_media() {
   }
   enc 120 "$m/big.mp4"
   enc 30 "$m/mid.mp4"
-  # 重複の確認に同じ中身と見なされないように、末尾に行ごとの印を足す
-  mark() { { cat "$m/$1.mp4"; printf '%s' "$2"; } > "$3"; }
-  for n in r1 r3 r8 r10; do mark big $n "$m/$n.mp4"; done
+  # 中身と大きさが全部違うように、末尾に行ごとの長さの詰め物を足す
+  mark() { { cat "$m/$1.mp4"; printf '%*s%s' $((++pad * 16)) '' "$2"; } > "$3"; }
+  for n in r1 r3 r8 r10 r11; do mark big $n "$m/$n.mp4"; done
   for n in r5 r6 r7 r9 s1 e1; do mark mid $n "$m/$n.mp4"; done
   page() { local out=$1; shift; { echo '<!doctype html><meta charset="utf-8">'; for v in "$@"; do echo "<video src=\"$v\" controls preload=\"none\" width=\"320\"></video>"; done; } > "$p/$out.html"; }
   for n in v1 v4; do mark mid $n "$p/$n.mp4"; page $n $n.mp4; done
@@ -531,7 +596,7 @@ main() {
   wifi
 
   local r
-  for r in ${ROWS:-row_1_2 row_3 row_state row_4 row_offline row_dlswitch row_5 row_6 row_kill row_7 row_8 row_9}; do
+  for r in ${ROWS:-row_1_2 row_3 row_state row_4 row_offline row_dlswitch row_5 row_6 row_kill row_7 row_8 row_saver_wait row_saver_os}; do
     run_row "$r"
   done
   echo "----- 結果"

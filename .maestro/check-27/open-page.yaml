@@ -2,6 +2,12 @@ appId: app.r2gallery
 ---
 # 取り込みタブで PAGE を開き、検出を待つ
 - tapOn: "取り込み(\\s.*)?"
+# 前に開いた URL が欄に残るので消す
+- runFlow:
+    when:
+      visible: "入力を消す"
+    commands:
+      - tapOn: "入力を消す"
 - tapOn: "https://…"
 - inputText: ${PAGE}
 - tapOn: "移動"

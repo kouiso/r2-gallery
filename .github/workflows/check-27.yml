@@ -211,9 +211,14 @@ jobs:
           profile: pixel_6
           disk-size: 6G
           ram-size: 4096M
-          # 新しいエミュレータ（37 系）は内蔵ブラウザを開いた所で本体ごと落ちる事が続いたので、版を固定する
-          emulator-build: 12414864
+          # 内蔵ブラウザで動画のあるページを開いた所でエミュレータの本体ごと落ちる事が続いたので、
+          # ホスト側の動画デコーダを使わせない
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -feature -HardwareDecoder
           script: ROWS="${{ matrix.rows }}" bash .maestro/check-28.sh app.apk "$WORK"
+
+      - name: Show why the emulator stopped
+        if: always()
+        run: sudo dmesg | grep -iE 'segfault|out of memory|oom-kill|qemu|general protection' | tail -20 || true
 
       - name: Summarize
         if: always()

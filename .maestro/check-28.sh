@@ -30,15 +30,26 @@ rec_stop() { # 名前
 swipe_away() {
   home
   in_recents || { fail "タスク一覧の読み方が合わない"; return 1; }
-  local point x y
-  adb shell input keyevent KEYCODE_APP_SWITCH
-  point=$(wait_point 'com\.android\.launcher3:id/snapshot') || { fail "タスク一覧が出ない"; return 1; }
-  read -r x y _ <<<"$point"
-  adb shell input swipe "$x" "$y" "$x" 0 150
-  sleep 3
-  if in_recents; then fail "タスク一覧に残っている"; return 1; fi
+  remove_from_recents
   adb shell input keyevent KEYCODE_HOME
-  say "タスク一覧から消した"
+}
+
+# 混んだランナーではエミュレータごと落ちることがある。maestro は端末が無いと戻らないので時間で切る
+screen() { timeout 60 maestro hierarchy 2>/dev/null | python3 "$HERE/hierarchy-text.py" | grep -vE 'com\.android\.systemui|notification: '; }
+node() { timeout 60 maestro hierarchy 2>/dev/null | python3 "$FLOWS/ui.py" "$@"; }
+flow() {
+  local name=$1; shift
+  timeout 300 maestro test "$@" "$FLOWS/$name.yaml" >"$WORK/flow.log" 2>&1 || { cat "$WORK/flow.log"; fail "flow $name"; }
+}
+alive() { timeout 30 adb shell true >/dev/null 2>&1; }
+
+# 操作の前に終わっていたら、その行は何も確かめていない
+still_running() { # 名前
+  [ "$(copies "$1" downloads/)" = 0 ] || { fail "操作の前に送り終えていた: $1"; return 1; }
+}
+still_fetching() { # 名前
+  still_running "$1"
+  if grep -qE "src[[:space:]]GET[[:space:]]/$1[[:space:]]200[[:space:]].*[[:space:]]ok$" "$WORK/net.log"; then fail "操作の前に取り終えていた: $1"; return 1; fi
 }
 
 start28() {
@@ -50,7 +61,7 @@ start28() {
 # 取り込みを積み、取得が 30 MB まで進んだ所で返る
 fetching() { # ページ名 [毎秒のバイト数]
   local base
-  rate src "${2:-1500000}"
+  rate src "${2:-600000}"
   base=$(counter src)
   import_page "$1.html" 1
   wait_until 300 ge counter $((base + 30 * MB)) src || { fail "取得が進まない"; return 1; }
@@ -95,6 +106,7 @@ part1_once() {
 # ---------- 行 ----------
 r1_screen_off() {
   start28; fetching a1
+  still_fetching a1.mp4
   rec_start r1
   home
   adb shell input keyevent KEYCODE_SLEEP
@@ -109,6 +121,7 @@ r1_screen_off() {
 
 r2_swipe_fetch() {
   start28; fetching a2
+  still_fetching a2.mp4
   rec_start r2
   swipe_away
   status_line
@@ -121,6 +134,7 @@ r2_swipe_fetch() {
 
 r3_swipe_upload() {
   start28; uploading a3
+  still_running a3.mp4
   rec_start r3
   swipe_away
   status_line
@@ -135,6 +149,7 @@ r3_swipe_upload() {
 r4_airplane() {
   local a b
   start28; fetching a4
+  still_fetching a4.mp4
   rec_start r4
   adb shell cmd connectivity airplane-mode enable
   say "機内モード ON"
@@ -159,6 +174,7 @@ r4_airplane() {
 r5_force_stop() {
   local a b
   start28; uploading a5
+  still_running a5.mp4
   rec_start r5
   adb shell am force-stop "$ID"
   say "強制停止（継続ではなく、次の起動での復元を見る）"
@@ -178,15 +194,15 @@ r5_force_stop() {
 r6_reboot() {
   local i base
   start28
-  rate src 400000
+  rate src 100000
   base=$(counter src)
   import_page r6.html 3
-  wait_until 300 ge counter $((base + 10 * MB)) src || fail "取得が進まない"
+  wait_until 600 ge counter $((base + 10 * MB)) src || fail "取得が進まない"
   for i in 1 2 3; do [ "$(copies "r6-$i.mp4" downloads/)" = 0 ] || { fail "再起動の前に届いていた"; return 1; }; done
   adb reboot
   say "再起動（3件とも未完了）"
   timeout 60 adb wait-for-any-disconnect || true
-  adb wait-for-device
+  timeout 300 adb wait-for-device
   wait_until 300 booted || fail "起動しない"
   wake
   status_line
@@ -271,6 +287,7 @@ r8_paused() {
 r9_process_death() {
   local pid
   start28; fetching a9
+  still_fetching a9.mp4
   rec_start r9
   home
   pid=$(app_pid)
@@ -389,13 +406,18 @@ main28() {
 
   local r
   for r in ${ROWS:-r1_screen_off r2_swipe_fetch r3_swipe_upload r4_airplane r5_force_stop r6_reboot r7_hls r8_paused r9_process_death r10_lost_file r11_lost_hls}; do
+    if ! alive; then
+      say "エミュレータが応答しない。$r から先は流せない"
+      printf '%s\tNOT_RUN\n' "$r" >> "$WORK/results.tsv"
+      continue
+    fi
     run_row "$r"
     adb shell 'p=$(pidof screenrecord); [ -z "$p" ] || kill -INT $p' >/dev/null 2>&1 || true
     adb shell cmd connectivity airplane-mode disable >/dev/null || true
   done
   echo "----- 結果"
   cat "$WORK/results.tsv"
-  ! grep -q FAIL "$WORK/results.tsv"
+  ! grep -qE "FAIL|NOT_RUN" "$WORK/results.tsv"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

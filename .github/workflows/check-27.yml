@@ -128,6 +128,13 @@ jobs:
       fail-fast: false
       matrix:
         target: [head, dist]
+        # エミュレータが途中で落ちても残りの行が流れるように、行を分けて別のランナーで流す
+        group: [a, b]
+        include:
+          - group: a
+            rows: r1_screen_off r2_swipe_fetch r3_swipe_upload r4_airplane r5_force_stop
+          - group: b
+            rows: r6_reboot r7_hls r8_paused r9_process_death r10_lost_file r11_lost_hls
     env:
       WORK: ${{ github.workspace }}/.check-work
       # fad-dist-state の .source-sha（2026-12-09 に配布した版）
@@ -203,7 +210,8 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disk-size: 6G
-          script: bash .maestro/check-28.sh app.apk "$WORK"
+          ram-size: 4096M
+          script: ROWS="${{ matrix.rows }}" bash .maestro/check-28.sh app.apk "$WORK"
 
       - name: Summarize
         if: always()
@@ -211,7 +219,7 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           {
-            echo "## check-28 $TARGET（${GITHUB_SHA}）"
+            echo "## check-28 $TARGET ${{ matrix.group }}（${GITHUB_SHA}）"
             echo '```'
             cat "$WORK/results.tsv" "$WORK/evidence.log" 2>/dev/null || echo "エミュレータまで進んでいません"
             echo '```'
@@ -220,7 +228,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: check-28-${{ matrix.target }}
+          name: check-28-${{ matrix.target }}-${{ matrix.group }}
           if-no-files-found: ignore
           path: |
             ${{ env.WORK }}/results.tsv

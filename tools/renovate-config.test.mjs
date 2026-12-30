@@ -32,8 +32,23 @@ describe("renovate config", () => {
     expect(group.matchUpdateTypes).toEqual(["minor", "patch"]);
   });
 
+  it("raises pub lower bounds for in-range releases except the Dart SDK", () => {
+    // Renovate は後ろの規則が勝つので、dart の除外は bump の規則より後ろに要る。
+    const pub = config.packageRules.filter((r) => r.matchManagers?.includes("pub"));
+    expect(pub.map((r) => [r.matchDepNames, r.rangeStrategy])).toEqual([
+      [undefined, "bump"],
+      [["dart"], "replace"],
+    ]);
+  });
+
+  it("leaves the vendored native plugins alone", () => {
+    const found = config.packageRules.find((r) => r.matchFileNames?.includes("native_plugins/**"));
+    expect(found?.enabled).toBe(false);
+  });
+
   it("does not propose versions that need a newer test or Flutter toolchain", () => {
     expect(rule("@cloudflare/vitest-pool-workers").allowedVersions).toBe("<0.13.0");
     expect(rule("cached_network_image").allowedVersions).toBe("<4.0.4");
+    expect(rule("path_provider").allowedVersions).toBe("<2.1.7");
   });
 });

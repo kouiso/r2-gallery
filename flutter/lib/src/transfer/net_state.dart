@@ -8,9 +8,13 @@ class NetState {
     required this.wifi,
     required this.metered,
     required this.dataSaver,
+    this.serviceRunning = false,
   });
 
   final bool online, wifi, metered, dataSaver;
+
+  /// 転送の前面サービスが張れているか。起動を拒まれた時や時間切れで消えた時は false
+  final bool serviceRunning;
 
   // 回線の種類が分からない環境で、今まで動いていた転送を止めないための値
   static const unknownOnline =
@@ -31,6 +35,7 @@ class NetState {
       wifi: e['wifi'] == true,
       metered: e['metered'] == true,
       dataSaver: e['dataSaver'] == true,
+      serviceRunning: e['serviceRunning'] == true,
     );
   }
 
@@ -40,12 +45,15 @@ class NetState {
       other.online == online &&
       other.wifi == wifi &&
       other.metered == metered &&
-      other.dataSaver == dataSaver;
+      other.dataSaver == dataSaver &&
+      other.serviceRunning == serviceRunning;
 
   @override
-  int get hashCode => Object.hash(online, wifi, metered, dataSaver);
+  int get hashCode =>
+      Object.hash(online, wifi, metered, dataSaver, serviceRunning);
 
   @override
   String toString() => 'NetState(online: $online, wifi: $wifi, '
-      'metered: $metered, dataSaver: $dataSaver)';
+      'metered: $metered, dataSaver: $dataSaver, '
+      'serviceRunning: $serviceRunning)';
 }

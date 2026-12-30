@@ -374,6 +374,16 @@ void main() {
       expect(find.text('待機中'), findsNothing);
     });
 
+    // 裏にいる間は画面が描かれず端末では読めないので、文言はここで固定する
+    testWidgets('省データで待つ行は「省データ設定のため待機中」と出る', (tester) async {
+      final app = await appWithUpload(tester);
+      app.transfers.setForeground(false);
+      app.transfers.setNetwork(const NetState(
+          online: true, wifi: false, metered: true, dataSaver: true));
+      await tester.pumpWidget(_wrap(TransfersDock(app: app, child: const SizedBox())));
+      expect(find.text('省データ設定のため待機中'), findsOneWidget);
+    });
+
     test('回線待ちの行があっても、動いている行がある間は残りを出す', () {
       TransferRow row(String id, TransferStatus status, {NetWait? wait}) =>
           TransferRow(

@@ -1331,7 +1331,8 @@ describe("アルバムの跡を確かめる外部呼び出しには上限があ�
       if (!purged) await bucket().put(`.trash/${ts}/${key}`, new Uint8Array([9]));
     }
     const data = ((await (await env.META.get(ALBUMS))?.json()) as
-      { version: 1; albums: unknown[] } | undefined) ?? { version: 1, albums: [] };
+      | { version: 1; albums: unknown[] }
+      | undefined) ?? { version: 1, albums: [] };
     data.albums.push({ id: `${lib}-album`, title: lib, items, trashOrder: order });
     await env.META.put(ALBUMS, JSON.stringify(data));
     return `${lib}-album`;

@@ -35,7 +35,8 @@
         "typescript/no-unused-vars": [
           "error",
           {
-            "argsIgnorePattern": "^_"
+            "argsIgnorePattern": "^_",
+            "reportVarsOnlyUsedAsTypes": true
           }
         ],
         "typescript/no-wrapper-object-types": "error",

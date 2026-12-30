@@ -7,7 +7,7 @@ import json
 import re
 import sys
 
-am_path, log_path = sys.argv[1:3]
+am_path, log_path, app_id = sys.argv[1:4]
 am = dict(
     line.split(': ', 1) for line in open(am_path, encoding='utf-8').read().splitlines() if ': ' in line
 )
@@ -19,7 +19,7 @@ for line in open(log_path, encoding='utf-8', errors='replace'):
     if not m:
         continue
     at = float(m.group(1))
-    if start is None and 'START u0' in line and 'app.r2gallery.verify/' in line:
+    if start is None and 'START u0' in line and f'{app_id}/' in line:
         start = at
     p = re.search(r'r2g\.perf (\{.*\})', line)
     if p:

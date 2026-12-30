@@ -1,7 +1,12 @@
 # measure.sh と check-24.sh が読み込む、端末を動かす共通の部品。
 # 呼び出し側が WORK（作業ディレクトリ）を決めておく。
-ID=app.r2gallery.verify
-ACT=$ID/app.r2gallery.r2_gallery.MainActivity
+
+# 動かすアプリを選ぶ。時間の測定は 2 つの版を別の id で並べて入れる
+use_app() { # $1=アプリ id
+  ID=$1
+  ACT=$ID/app.r2gallery.r2_gallery.MainActivity
+}
+use_app app.r2gallery.verify
 MEASURE_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 # 端末の 127.0.0.1:8787 は、ホストの中継（proxy.mjs、8788）へ向ける

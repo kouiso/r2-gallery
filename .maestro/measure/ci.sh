@@ -37,29 +37,14 @@ done
 node "$HERE/proxy.mjs" 8788 8787 "$DELAY" "$WORK" &
 PROXY=$!
 
-# 版ごとに、中継を通った要求の内訳を出す。前後で同じ荷だった事を後から確かめるため
-load() { # $1=版の名前 $2=その版の前までの行数
-  tail -n "+$(($2 + 1))" "$WORK/proxy.tsv" | awk -F'\t' -v name="$1" '
-    $4 == "pending" { next }
-    { path = $3 }
-    path ~ /^\/(t|m|v)\// { path = substr(path, 1, 3) "*" }
-    { n[$2 " " path " " $4]++ }
-    END { for (k in n) printf "R24REQ\t%s\t%s\t%d\n", name, k, n[k] }
-  ' | sort
-}
-
 status=0
 case "$MODE" in
   timing)
-    # 後に走る版ほど実行機が温まって速く出るので、今の版を先に測る（改善を大きく見せない向き）
-    for version in after before; do
-      from=$(wc -l <"$WORK/proxy.tsv")
-      bash "$ROOT/.maestro/measure.sh" "$APKS/$version.apk" "$version" "$WORK"
-      load "$version" "$from"
-    done
+    bash "$ROOT/.maestro/measure.sh" "$APKS/before.apk" "$APKS/after.apk" "$WORK"
     echo "=== summary delay=${DELAY}ms"
-    python3 "$HERE/summary.py" "$WORK/before.tsv" "$WORK/after.tsv" | sed 's/^/R24SUM\t/'
-    sed 's/^/R24ROW\t/' "$WORK/before.tsv" "$WORK/after.tsv"
+    python3 "$HERE/summary.py" "$WORK/rows.tsv" | sed 's/^/R24SUM\t/'
+    python3 "$HERE/summary.py" --pairs "$WORK/rows.tsv" | sed 's/^/R24PAIR\t/'
+    sed 's/^/R24ROW\t/' "$WORK/rows.tsv"
     ;;
   behavior)
     bash "$ROOT/.maestro/check-24.sh" "$APKS/before.apk" before "$WORK" record || status=$?

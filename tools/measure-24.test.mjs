@@ -59,6 +59,34 @@ describe('summary.py', () => {
     expect(out).toContain('cold\tmain->grid.painted\tafter\t1\t700\t700\t700\t0\n');
   });
 
+  it('同じ回どうしの差の中央値と、今の版が早かった回数を出す', () => {
+    const tsv = path.join(work, 'rows.tsv');
+    const line = (version, run, grid, note = 'ok') =>
+      [version, 'cold', run, 'COLD', '-', '-', grid, '-', '-', note].join('\t');
+    writeFileSync(
+      tsv,
+      [
+        line('before', 1, 1000),
+        line('after', 1, 900),
+        line('after', 2, 1300),
+        line('before', 2, 1100),
+        line('before', 3, 1000),
+        line('after', 3, 700),
+        // 片方が無効な回は組にしない
+        line('before', 4, 1000),
+        line('after', 4, 100, 'no-content'),
+        '',
+      ].join('\n'),
+    );
+    const out = execFileSync('python3', ['-I', path.join(root, '.maestro/measure/summary.py'), '--pairs', tsv], {
+      encoding: 'utf8',
+    });
+    expect(out.trim().split('\n')).toEqual([
+      'scene\tmetric\tpairs\tmedian_after_minus_before_ms\tafter_faster',
+      'cold\tgrid.painted\t3\t-100\t2',
+    ]);
+  });
+
   it('1 回も測れなかった場面も、0 件として残す', () => {
     const tsv = path.join(work, 'after.tsv');
     writeFileSync(tsv, `${row('cold', 1, '-', 'no-content')}\n`);

@@ -29,7 +29,8 @@ jobs:
     name: ${{ matrix.name }}
     env:
       BEFORE_REF: 9f21f25
-      RUNS: ${{ endsWith(github.ref_name, '-smoke') && '1' || '5' }}
+      ROUNDS: ${{ endsWith(github.ref_name, '-smoke') && '2' || '20' }}
+      IDLE_ROUNDS: ${{ endsWith(github.ref_name, '-smoke') && '1' || '5' }}
       IDLE_SECONDS: ${{ endsWith(github.ref_name, '-smoke') && '10' || '300' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -64,7 +65,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/apk"
           build() { # $1=ref $2=名前
             git worktree add --detach "$RUNNER_TEMP/src-$2" "$1"
-            bash .maestro/measure/patch.sh "$RUNNER_TEMP/src-$2/flutter" "$KIND"
+            # 時間の測定は 2 つの版を並べて入れるので、アプリ id を分ける
+            id=app.r2gallery.verify
+            [ "$KIND" != measure ] || id=app.r2gallery.$2
+            bash .maestro/measure/patch.sh "$RUNNER_TEMP/src-$2/flutter" "$KIND" "$id"
             (
               cd "$RUNNER_TEMP/src-$2/flutter"
               flutter pub get

@@ -121,20 +121,15 @@ jobs:
   termination:
     if: startsWith(github.ref_name, 'verify/28')
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 60
     # 配布版には無い直しがあるので、その行が落ちても差の記録として残し、ワークフローは止めない
     continue-on-error: ${{ matrix.target == 'dist' }}
     strategy:
       fail-fast: false
+      # エミュレータが途中で本体ごと落ちる事があるので、1行を1台で流して他の行へ波及させない
       matrix:
         target: [head, dist]
-        # エミュレータが途中で落ちても残りの行が流れるように、行を分けて別のランナーで流す
-        group: [a, b]
-        include:
-          - group: a
-            rows: r1_screen_off r2_swipe_fetch r3_swipe_upload r4_airplane r5_force_stop
-          - group: b
-            rows: r6_reboot r7_hls r8_paused r9_process_death r10_lost_file r11_lost_hls
+        row: [r1_screen_off, r2_swipe_fetch, r3_swipe_upload, r4_airplane, r5_force_stop, r6_reboot, r7_hls, r8_paused, r9_process_death, r10_lost_file, r11_lost_hls]
     env:
       WORK: ${{ github.workspace }}/.check-work
       # fad-dist-state の .source-sha（2026-12-09 に配布した版）
@@ -209,7 +204,7 @@ jobs:
           api-level: 34
           arch: x86_64
           profile: pixel_6
-          script: ROWS="${{ matrix.rows }}" bash .maestro/check-28.sh app.apk "$WORK"
+          script: ROWS="${{ matrix.row }}" bash .maestro/check-28.sh app.apk "$WORK"
 
       - name: Show why the emulator stopped
         if: always()
@@ -221,7 +216,7 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           {
-            echo "## check-28 $TARGET ${{ matrix.group }}（${GITHUB_SHA}）"
+            echo "## check-28 $TARGET ${{ matrix.row }}（${GITHUB_SHA}）"
             echo '```'
             cat "$WORK/results.tsv" "$WORK/evidence.log" 2>/dev/null || echo "エミュレータまで進んでいません"
             echo '```'
@@ -230,7 +225,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: check-28-${{ matrix.target }}-${{ matrix.group }}
+          name: check-28-${{ matrix.target }}-${{ matrix.row }}
           if-no-files-found: ignore
           path: |
             ${{ env.WORK }}/results.tsv

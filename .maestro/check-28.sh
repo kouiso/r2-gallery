@@ -243,7 +243,7 @@ r7_hls() {
   rec_stop r7-play
   say "再生の状態: ${state:-取れない}。10秒の前後の画面: ${a:0:16} → ${b:0:16}"
   absent '再生できませんでした' 5
-  grep -qE '^(PLAYING\(3\)|3),' <<<"$state" || { fail "再生中になっていない"; return 1; }
+  grep -qE 'state=(PLAYING\(3\)|3),' <<<"$state" || { fail "再生中になっていない"; return 1; }
   [ "$a" != "$b" ] || { fail "画面が進まない"; return 1; }
   say "PASS 行7 HLS の取得中にタスク一覧から消して再生"
 }

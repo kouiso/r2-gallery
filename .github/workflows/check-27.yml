@@ -37,7 +37,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -57,7 +57,7 @@ jobs:
       - name: Flutter の版をリポジトリの正本から読む
         id: fver
         run: echo "v=$(cat flutter/.flutter-version)" >> "$GITHUB_OUTPUT"
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           flutter-version: "${{ steps.fver.outputs.v }}"
           channel: stable
@@ -102,7 +102,7 @@ jobs:
       - name: Run the checks on emulator
         # 端末を使う命令は中で時間を切っている。それでも固まった時の最後の歯止め
         timeout-minutes: 65
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 34
           arch: x86_64

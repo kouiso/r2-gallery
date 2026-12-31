@@ -180,6 +180,12 @@ quiet() { # 秒 [見る累計]
   [ $((t1 - t0)) -lt $((2 * MB)) ] || { fail "待ちの間にモバイル回線の送信が増えた"; return 1; }
 }
 
+# 中継の記録から、最後まで流れた取得だけを取り出す。途中で切れた物も状態は 200・206 のまま残る（末尾の欄が cut:）
+completed() { # 記録のファイル api|src 経路の正規表現
+  awk -F'\t' -v s="$2" -v p="$3" '$3 == s && $4 == "GET" && $5 ~ p && ($6 == 200 || $6 == 206) && $9 !~ /cut:/' "$1"
+}
+has_completed() { [ -n "$(completed "$@")" ]; }
+
 # ---------- 行の前提と操作 ----------
 fresh() {
   rate up 0; rate down 0; rate src 0
@@ -334,6 +340,16 @@ row_4() {
   say "PASS 行4"
 }
 
+expect_offline() { # 件数
+  local i out
+  tap '設定(\s.*)?'
+  for i in 1 2 3 4 5 6; do
+    out=$(screen) && grep -qF 'このアプリ内のみ' <<<"$out" && break
+    adb shell input swipe 540 1500 540 900 300
+  done
+  expect "$1件 · " 60
+}
+
 # 完了条件3のオフライン保存（R2→端末）
 row_offline() {
   fresh; set_switch "$DL" on; mobile
@@ -341,7 +357,9 @@ row_offline() {
   expect 'Wi‑Fi接続待ち' 120
   wifi
   absent 'Wi‑Fi接続待ち' 120
-  wait_until 60 grep -qE "api[[:space:]]GET[[:space:]]/m/a/seed-clip\.mp4[[:space:]]20" "$WORK/net.log.row" || fail "オフライン保存の取得が無い"
+  wait_until 60 has_completed "$WORK/net.log.row" api '^/m/a/seed-clip[.]mp4$' || { fail "オフライン保存の取得が最後まで流れていない"; return 1; }
+  # 待ちの表示は失敗した時も消えるので、保存できた件数を設定の画面で見る
+  expect_offline 1
   say "PASS オフライン保存"
 }
 
@@ -358,7 +376,7 @@ row_dlswitch() {
   wifi
   arrived d1.mp4 "$WORK/pages/d1.mp4" downloads/
   # 表紙の取得も 206 になるので、途中の位置からの要求で見分ける
-  grep -E "/d1\.mp4[[:space:]]206.*range=bytes=[1-9][0-9]*-" "$WORK/net.log.row" | head -3 | tee -a "$WORK/evidence.log" | grep -q . || { fail "Range で続きから取っていない"; return 1; }
+  completed "$WORK/net.log.row" src '^/d1[.]mp4$' | grep -E 'range=bytes=[1-9][0-9]*-' | head -3 | tee -a "$WORK/evidence.log" | grep -q . || { fail "Range で続きから取っていない"; return 1; }
 
   : > "$WORK/net.log"
   import_page h.html 1

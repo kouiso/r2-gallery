@@ -217,6 +217,8 @@ jobs:
           api-level: 34
           arch: x86_64
           profile: pixel_6
+          # 内蔵ブラウザがページを開いた所でエミュレータ本体が落ちる。ホスト側の動画復号を切る（#27 の job と同じ）
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -feature -HardwareDecoder
           script: ROWS="${{ matrix.row }}" bash .maestro/check-28.sh app.apk "$WORK"
 
       - name: Show why the emulator stopped

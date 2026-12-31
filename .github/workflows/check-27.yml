@@ -17,9 +17,18 @@ concurrency:
 jobs:
   emulator:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
+    # 行は互いに独立なので、分けて別々のエミュレータで流す。1台を長く使うと途中で落ちた回があった
+    strategy:
+      fail-fast: false
+      matrix:
+        rows:
+          - row_1_2 row_3 row_state row_4
+          - row_offline row_dlswitch row_5 row_6 row_kill
+          - row_7 row_8 row_saver_wait row_saver_os
     env:
       WORK: ${{ github.workspace }}/.check-work
+      ROWS: ${{ matrix.rows }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -88,6 +97,8 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Run the checks on emulator
+        # 端末を使う命令は中で時間を切っている。それでも固まった時の最後の歯止め
+        timeout-minutes: 65
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -99,7 +110,7 @@ jobs:
         if: always()
         run: |
           {
-            echo "## check-27（${GITHUB_SHA}）"
+            echo "## check-27（${GITHUB_SHA}） ${ROWS}"
             echo '```'
             cat "$WORK/results.tsv" "$WORK/evidence.log" 2>/dev/null || echo "エミュレータまで進んでいません"
             echo '```'
@@ -108,7 +119,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: check-27
+          name: check-27-${{ strategy.job-index }}
           if-no-files-found: ignore
           path: |
             ${{ env.WORK }}/results.tsv

@@ -9,6 +9,27 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/check-27.sh"
 
 # ---------- 部品 ----------
+# 判定の根拠を行ごとに引けるように、確かめた事は表の形でも残す
+say() {
+  echo "[$(date -u +%T)] $*" | tee -a "$WORK/evidence.log"
+  printf '%s\t%s\t%s\n' "${ROW:-準備}" "$(date -u +%T)" "$*" >> "$WORK/facts.tsv"
+}
+transfer_notes() { adb shell dumpsys notification --noredact | grep -c 'android.title=String (転送中)' || true; }
+# 届くまで何度も見て、その間ずっとサービスと「転送中」の通知があることを確かめる
+notified_until_done() { # 名前
+  local end=$((SECONDS + 900)) seen=0 missing=0 s n
+  while [ "$(copies "$1" downloads/)" = 0 ]; do
+    [ "$SECONDS" -lt "$end" ] || { fail "$1 が届かない"; return 1; }
+    device_alive || { fail "端末が落ちた"; return 1; }
+    s=$(services); n=$(transfer_notes)
+    # 見た直後にも届いていない時だけ数える。終わった後は通知が消えて正しい
+    [ "$(copies "$1" downloads/)" = 0 ] || break
+    if [ "$s" -ge 1 ] && [ "$n" -ge 1 ]; then seen=$((seen + 1)); else missing=$((missing + 1)); say "欠け: サービス $s 件、通知 $n 件"; fi
+    sleep 5
+  done
+  say "届くまでに ${seen} 回見て、サービスか「転送中」の通知が無かった回は ${missing} 回"
+  [ "$seen" -ge 2 ] && [ "$missing" = 0 ] || { fail "通知が出たまま最後まで、を確かめられない"; return 1; }
+}
 app_pid() { adb shell pidof "$ID" 2>/dev/null | tr -d '\r' || true; }
 wake() { adb shell input keyevent KEYCODE_WAKEUP; adb shell input keyevent 82; }
 status_line() { say "サービス: $(services) 件、プロセス: $(app_pid | grep -q . && echo 有り || echo 無し)、通知: $(notes)"; }
@@ -33,18 +54,6 @@ swipe_away() {
   remove_from_recents
   adb shell input keyevent KEYCODE_HOME
 }
-
-# 混んだランナーではエミュレータごと落ちることがある。maestro は端末が無いと戻らないので時間で切る
-screen() { timeout 60 maestro hierarchy 2>/dev/null | python3 "$HERE/hierarchy-text.py" | grep -vE 'com\.android\.systemui|notification: '; }
-node() { timeout 60 maestro hierarchy 2>/dev/null | python3 "$FLOWS/ui.py" "$@"; }
-flow() {
-  local name=$1; shift
-  timeout 300 maestro test "$@" "$FLOWS/$name.yaml" >"$WORK/flow.log" 2>&1 || { cat "$WORK/flow.log"; fail "flow $name"; }
-}
-# adb も端末が落ちると「waiting for device」で戻らないことがある
-ADB_BIN=$(command -v adb)
-adb() { timeout 300 "$ADB_BIN" "$@"; }
-alive() { timeout 30 "$ADB_BIN" shell true >/dev/null 2>&1; }
 
 # 操作の前に終わっていたら、その行は何も確かめていない
 still_running() { # 名前
@@ -115,6 +124,7 @@ r1_screen_off() {
   adb shell input keyevent KEYCODE_SLEEP
   say "画面を消した: $(adb shell dumpsys power | grep -m1 'mWakefulness=' | tr -d '\r ')"
   status_line
+  notified_until_done a1.mp4
   done_one a1.mp4
   rec_stop r1
   say "画面を消したまま完了（継続）"
@@ -128,6 +138,7 @@ r2_swipe_fetch() {
   rec_start r2
   swipe_away
   status_line
+  notified_until_done a2.mp4
   done_one a2.mp4
   say "画面を開かないうちに完了（継続）"
   reopened_done a2.mp4
@@ -141,6 +152,7 @@ r3_swipe_upload() {
   rec_start r3
   swipe_away
   status_line
+  notified_until_done a3.mp4
   done_one a3.mp4
   part1_once
   say "画面を開かないうちに完了（継続）"
@@ -195,17 +207,22 @@ r5_force_stop() {
 }
 
 r6_reboot() {
-  local i base
+  local i base staged rebooted
   start28
   rate src 100000
   base=$(counter src)
   import_page r6.html 3
   wait_until 600 ge counter $((base + 10 * MB)) src || fail "取得が進まない"
   for i in 1 2 3; do [ "$(copies "r6-$i.mp4" downloads/)" = 0 ] || { fail "再起動の前に届いていた"; return 1; }; done
+  # 一時ファイルの名前の末尾は積んだ順なので、r6-1〜3 に対応する
+  as_root
+  staged=$(adb shell "find /data/data/$ID -type f -path '*web-stage*' -exec stat -c '%n %s' {} +" | tr -d '\r' | sed 's#.*/##')
+  unroot
   adb reboot
-  say "再起動（3件とも未完了）"
-  timeout 60 "$ADB_BIN" wait-for-any-disconnect || true
-  timeout 300 "$ADB_BIN" wait-for-device
+  say "再起動（3件とも未完了）。直前の一時ファイル: $(tr '\n' ' ' <<<"$staged")"
+  rebooted=$(date +%s)
+  command timeout 60 adb wait-for-any-disconnect || true
+  command timeout 300 adb wait-for-device
   wait_until 300 booted || fail "起動しない"
   wake
   status_line
@@ -214,9 +231,26 @@ r6_reboot() {
   open_app
   rate src 3000000
   for i in 1 2 3; do done_one "r6-$i.mp4"; done
-  ranged 'r6-[123]\.mp4' || { fail "Range で続きから取っていない"; return 1; }
+  check_resumed "$staged" "$rebooted"
   rec_stop r6
   say "PASS 行6 3件を積んで再起動（次の起動で復元）"
+}
+
+# 取りかけだった物は持っていた所より後ろから、順番待ちだった物は最初から取る
+check_resumed() { # 再起動の直前の「一時ファイル名 大きさ」 再起動の時刻
+  local i have from after
+  # 再起動の後に始まった要求だけを見る。前の要求は切れた時に遅れて記録される
+  after=$(awk -F'\t' -v t="$2" '$1 > t' "$WORK/net.log")
+  for i in 1 2 3; do
+    have=$(awk -v s="_$i.mp4" 'index($1, s) { print $2 }' <<<"$1")
+    from=$(awk -F'\t' -v p="/r6-$i.mp4" '$3 == "src" && $4 == "GET" && $5 == p { print $6, $9 }' <<<"$after" | tr '\n' ';')
+    say "r6-$i: 直前の一時ファイル ${have:-無し} bytes、再起動の後の要求: ${from}"
+    if [ -n "$have" ] && [ "$have" -gt 0 ]; then
+      awk -F'\t' -v p="/r6-$i.mp4" -v have="$have" '$3 == "src" && $5 == p && $6 == 206 { split($9, r, /[=-]/); if (r[3] + 0 >= have + 0) ok = 1 } END { exit !ok }' <<<"$after" ||
+        { fail "r6-$i は持っていた ${have} bytes の後ろから取っていない"; return 1; }
+    fi
+  done
+  [ "$(grep -c . <<<"$1")" = 2 ] || { fail "再起動の直前に取りかけが2件ではない"; return 1; }
 }
 
 r7_hls() {
@@ -229,6 +263,7 @@ r7_hls() {
   swipe_away
   status_line
   cat "$WORK"/pages/h/h{0..29}.ts > "$WORK/media/h.ts"
+  notified_until_done h.ts
   done_one h.ts "$WORK/media/h.ts"
   say "画面を開かないうちに完了（継続）"
   rec_stop r7
@@ -392,6 +427,7 @@ main28() {
   MOBILE_IF=
   mkdir -p "$WORK"
   : > "$WORK/results.tsv"
+  : > "$WORK/facts.tsv"
   make_media28
   python3 "$FLOWS/netlab.py" "$WORK" >"$WORK/netlab.log" 2>&1 &
   local lab=$!
@@ -407,11 +443,12 @@ main28() {
 
   local r
   for r in ${ROWS:-r1_screen_off r2_swipe_fetch r3_swipe_upload r4_airplane r5_force_stop r6_reboot r7_hls r8_paused r9_process_death r10_lost_file r11_lost_hls}; do
-    if ! alive; then
+    if ! device_alive; then
       say "エミュレータが応答しない。$r から先は流せない"
       printf '%s\tNOT_RUN\n' "$r" >> "$WORK/results.tsv"
       continue
     fi
+    ROW=$r
     run_row "$r"
     adb shell 'p=$(pidof screenrecord); [ -z "$p" ] || kill -INT $p' >/dev/null 2>&1 || true
     adb shell cmd connectivity airplane-mode disable >/dev/null || true

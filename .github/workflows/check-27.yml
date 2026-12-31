@@ -240,6 +240,7 @@ jobs:
           if-no-files-found: ignore
           path: |
             ${{ env.WORK }}/results.tsv
+            ${{ env.WORK }}/facts.tsv
             ${{ env.WORK }}/evidence.log
             ${{ env.WORK }}/net-all.log
             ${{ env.WORK }}/video

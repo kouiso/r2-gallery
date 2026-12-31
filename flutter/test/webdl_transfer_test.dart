@@ -2291,6 +2291,32 @@ void main() {
         expect(s.objects['downloads/clip.mp4'], r.data);
       }
 
+      test('消えた一時ファイルの取り直しも、ダウンロードの Wi‑Fi 限定を守る', () async {
+        s.media['gone.mp4'] = _bytes(4000);
+        await stage.create(recursive: true);
+        final file = File('${stage.path}/wold_1.mp4')
+          ..writeAsBytesSync(_bytes(4000));
+        ledger.value = jsonEncode([
+          row(url: '${s.base}/m/gone.mp4', status: 'error', error: '前の失敗'),
+        ]);
+        final q = openResumable();
+        q.setPolicy(_downOnly);
+        q.setNetwork(_mobile);
+        await q.restore();
+        final t = q.tasks.single;
+        file.deleteSync();
+        q.retry(t.id);
+        await settle(q);
+        expect(t.status, WebTaskStatus.queued, reason: t.error);
+        expect(q.waitOf(t.id), NetWait.wifi);
+        expect(s.mediaRequests, isEmpty);
+
+        q.setNetwork(_wifi);
+        await settle(q);
+        expect(t.status, WebTaskStatus.done, reason: t.error);
+        expect(s.objects[t.key], _bytes(4000));
+      });
+
       test('取り込みの取得はダウンロード、送信はアップロードの設定で待つ', () async {
         s.media['clip.mp4'] = _bytes(5000);
         await stageBytes(5000);

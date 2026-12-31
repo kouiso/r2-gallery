@@ -777,7 +777,14 @@ class WebTransferQueue extends ChangeNotifier {
     try {
       // 取り終えた後に一時ファイルが消えると、送る段だけを何度やり直しても通らないので取り直す
       final staged = t.staged;
-      if (staged != null && !await staged.exists()) await _dropStaged(t);
+      if (staged != null && !await staged.exists()) {
+        await _dropStaged(t);
+        // 始めた時は送る段として回線を見た。取る段に戻ったので、取る側の条件で見直す
+        if (_netWait(t) != null) {
+          t.status = WebTaskStatus.queued;
+          return;
+        }
+      }
       if (t.staged == null) {
         // 取り直した中身が前と同じとは限らず、古いパートと混ぜると壊れた物が完了する
         await _abortSession(t);

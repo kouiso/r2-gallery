@@ -62,9 +62,21 @@ net_dump() {
   adb shell dumpsys connectivity | grep -E 'Active default network|NetworkAgentInfo\{' | cut -c1-400 | head -8 || true
   adb shell ip route get 10.0.2.2 || true
 }
+radio_dump() {
+  adb shell dumpsys telephony.registry | grep -E 'mServiceState=|mDataConnectionState=' | cut -c1-200 | head -4 || true
+}
 mobile() {
   adb shell svc data enable; adb shell svc wifi disable
-  wait_until 90 on_net CELLULAR || { net_dump; fail "モバイル回線にならない: $(net_default)"; return 1; }
+  if ! wait_until 45 on_net CELLULAR; then
+    # エミュレータの電波の模擬が立ち上がらない回がある。確かめる対象ではなく端末の準備なので、1回だけ電波を入れ直す
+    radio_dump
+    say "モバイル回線が立たないので、電波の模擬を入れ直す"
+    adb emu gsm voice home >/dev/null || true
+    adb emu gsm data home >/dev/null || true
+    adb shell cmd connectivity airplane-mode enable; sleep 5; adb shell cmd connectivity airplane-mode disable
+    adb shell svc data enable; adb shell svc wifi disable
+    wait_until 90 on_net CELLULAR || { radio_dump; net_dump; fail "モバイル回線にならない: $(net_default)"; return 1; }
+  fi
   MOBILE_IF=$(adb shell ip route get 10.0.2.2 | tr -d '\r' | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -1)
   say "回線: CELLULAR（$MOBILE_IF）"
 }

@@ -82,7 +82,13 @@ mobile() {
 }
 wifi() {
   adb shell svc wifi enable
-  wait_until 120 on_net WIFI || { net_dump; fail "Wi‑Fi にならない: $(net_default)"; return 1; }
+  if ! wait_until 45 on_net WIFI; then
+    # 起動直後のエミュレータは、Wi‑Fi が繋がっていても 10.0.2.2 に届かない回がある。端末の準備なので1回だけ入れ直す
+    net_dump
+    say "Wi‑Fi から手元に届かないので、入れ直す"
+    adb shell svc wifi disable; sleep 5; adb shell svc wifi enable
+    wait_until 90 on_net WIFI || { net_dump; fail "Wi‑Fi にならない: $(net_default)"; return 1; }
+  fi
   say "回線: WIFI"
 }
 saver() { adb shell cmd netpolicy set restrict-background "$1"; say "省データ: $1"; }

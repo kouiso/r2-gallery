@@ -16,9 +16,35 @@ MB=1000000
 
 say() { echo "[$(date -u +%T)] $*" | tee -a "$WORK/evidence.log"; }
 fail() { say "NG: $*"; return 1; }
+
+# ---------- 端末が落ちた時に固まらない ----------
+# エミュレータが落ちると maestro と logcat は端末を待ち続けて戻らないので、端末を使う命令は全部時間を切る
+ADB_LIMIT=${ADB_LIMIT:-180}       # 秒。一番長いのは 120 MB の push
+FLOW_LIMIT=${FLOW_LIMIT:-420}
+SCREEN_LIMIT=${SCREEN_LIMIT:-90}
+GONE_LIMIT=${GONE_LIMIT:-120}     # この秒数続けて端末が見えなければ待つのをやめる。再起動の間より長くする
+adb() { command timeout -k 10 "$ADB_LIMIT" adb "$@"; }
+device_alive() { [ "$(command timeout -k 5 30 adb get-state 2>/dev/null)" = device ]; }
+on_device() { # 秒 maestro の引数... 落ちた端末には起こさない
+  local limit=$1; shift
+  device_alive || return 1
+  command timeout -k 10 "$limit" maestro "$@"
+}
+GONE_SINCE=
+gone() {
+  if device_alive; then GONE_SINCE=; return 1; fi
+  GONE_SINCE=${GONE_SINCE:-$SECONDS}
+  [ $((SECONDS - GONE_SINCE)) -ge "$GONE_LIMIT" ] || return 1
+  say "端末が ${GONE_LIMIT} 秒見えないので、待つのをやめる"
+}
+
 wait_until() { # 秒 命令...
   local end=$((SECONDS + $1)); shift
-  until "$@"; do [ "$SECONDS" -lt "$end" ] || return 1; sleep 1; done
+  until "$@"; do
+    [ "$SECONDS" -lt "$end" ] || return 1
+    if gone; then return 1; fi
+    sleep 1
+  done
 }
 ge() { [ "$("$1" "${@:3}")" -ge "$2" ]; } # 関数の値が下限以上か
 
@@ -56,33 +82,39 @@ notes() { adb shell dumpsys notification --noredact | tr -d '\r' | grep -E 'andr
 
 # ---------- 画面 ----------
 # ステータスバーの通知の読み上げ（題に「Wi‑Fi接続待ち」が出る）は、アプリの画面の文言に数えない
-screen() { maestro hierarchy 2>/dev/null | python3 "$HERE/hierarchy-text.py" | grep -vE 'com\.android\.systemui|notification: '; }
+# 画面が読めなかった時は失敗にする。読めないのを「文言が無い」と数えないため
+screen() {
+  local raw
+  raw=$(on_device "$SCREEN_LIMIT" hierarchy 2>/dev/null) && [[ $raw == *'{'* ]] || return 1
+  python3 "$HERE/hierarchy-text.py" <<<"$raw" | grep -vE 'com\.android\.systemui|notification: '
+}
 expect() { # 文言 [秒]
   local end=$((SECONDS + ${2:-120})) out
   while :; do
     out=$(screen || true)
     if grep -qF -- "$1" <<<"$out"; then say "画面: $(grep -F -- "$1" <<<"$out" | head -1 | cut -c1-200)"; return 0; fi
     [ "$SECONDS" -lt "$end" ] || { say "NG: 画面に「$1」が出ない"; printf '%s\n' "$out"; return 1; }
+    if gone; then return 1; fi
     sleep 2
   done
 }
 absent() { # 文言 [秒]
   local end=$((SECONDS + ${2:-60})) out
   while :; do
-    out=$(screen || true)
-    if [ -n "$out" ] && ! grep -qF -- "$1" <<<"$out"; then say "画面に「$1」は無い"; return 0; fi
+    if out=$(screen) && ! grep -qF -- "$1" <<<"$out"; then say "画面に「$1」は無い"; return 0; fi
     [ "$SECONDS" -lt "$end" ] || { say "NG: 画面に「$1」が残る"; printf '%s\n' "$out"; return 1; }
+    if gone; then return 1; fi
     sleep 2
   done
 }
-node() { maestro hierarchy 2>/dev/null | python3 "$FLOWS/ui.py" "$@"; } # 正規表現 [何番目] -> x y checked
+node() { on_device "$SCREEN_LIMIT" hierarchy 2>/dev/null | python3 "$FLOWS/ui.py" "$@"; } # 正規表現 [何番目] -> x y checked
 tap() { # 正規表現 [何番目]
   local end=$((SECONDS + 60)) p
   until p=$(node "$@"); do [ "$SECONDS" -lt "$end" ] || { fail "押す所が無い: $1"; screen; return 1; }; sleep 1; done
   read -r x y _ <<<"$p"
   adb shell input tap "$x" "$y"
 }
-flow() { local name=$1; shift; maestro test "$@" "$FLOWS/$name.yaml" >"$WORK/flow.log" 2>&1 || { cat "$WORK/flow.log"; fail "flow $name"; }; }
+flow() { local name=$1; shift; on_device "$FLOW_LIMIT" test "$@" "$FLOWS/$name.yaml" >"$WORK/flow.log" 2>&1 || { cat "$WORK/flow.log"; fail "flow $name"; }; }
 launch() { adb shell am start -W -n "$ACT" >/dev/null; }
 home() { adb shell input keyevent KEYCODE_HOME; say "ホームへ"; }
 open_app() { launch; flow start; }
@@ -536,10 +568,6 @@ row_saver_os() {
   say "PASS 省データの対照"
 }
 
-# エミュレータが途中で落ちると logcat などは端末を待ち続けるので、時間を切る
-logcat_dump() { timeout 60 adb logcat -d "$@"; }
-device_alive() { [ "$(timeout 30 adb get-state 2>/dev/null)" = device ]; }
-
 run_row() {
   local name=$1 st
   say "=== $name"
@@ -553,18 +581,25 @@ run_row() {
   st=$?
   set -e
   local anr
-  anr=$(logcat_dump | grep -c "ANR in $ID" || true)
-  [ "$anr" = 0 ] || say "アプリの ANR が $anr 件（$name）"
+  if device_alive; then
+    anr=$(adb logcat -d | grep -c "ANR in $ID" || true)
+    [ "$anr" = 0 ] || say "アプリの ANR が $anr 件（$name）"
+  fi
   if [ "$st" -eq 0 ]; then
     printf '%s\tPASS\n' "$name" >> "$WORK/results.tsv"
   else
     printf '%s\tFAIL\n' "$name" >> "$WORK/results.tsv"
-    say "FAIL $name。画面とアプリのログ:"
-    screen || true
-    logcat_dump -s flutter:V AndroidRuntime:E | tail -60 || true
+    say "FAIL $name"
     tail -30 "$WORK/net.log"
-    timeout 30 adb shell svc wifi enable || true
-    timeout 120 adb install -r "$MAIN_APK" >/dev/null || true
+    # 端末が落ちていれば、端末から取る記録は無い
+    if device_alive; then
+      screen || true
+      adb logcat -d -s flutter:V AndroidRuntime:E | tail -60 || true
+      adb shell svc wifi enable || true
+      adb install -r "$MAIN_APK" >/dev/null || true
+    else
+      say "端末が落ちているので、画面とアプリのログは取らない"
+    fi
   fi
   kill "$tailer" 2>/dev/null || true
   { echo "=== $name"; cat "$WORK/net.log.row"; } >> "$WORK/net-all.log"

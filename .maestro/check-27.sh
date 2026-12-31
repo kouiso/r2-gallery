@@ -6,7 +6,7 @@
 # #28 の検収はこの中の部品（expect・keys・fresh など）を source して使う。
 set -euo pipefail
 
-ID=app.r2gallery
+ID=com.r2gallery.app
 ACT=$ID/app.r2gallery.r2_gallery.MainActivity
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 FLOWS=$HERE/check-27

@@ -1,4 +1,4 @@
-appId: app.r2gallery
+appId: com.r2gallery.app
 ---
 # 端末のファイル NAME を選んでアップロードに積む。選択画面の出方は 04-upload と同じ
 - tapOn: "写真(\\s.*)?"

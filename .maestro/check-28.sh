@@ -246,8 +246,9 @@ check_resumed() { # 再起動の直前の「一時ファイル名 大きさ」 �
     from=$(awk -F'\t' -v p="/r6-$i.mp4" '$3 == "src" && $4 == "GET" && $5 == p { print $6, $9 }' <<<"$after" | tr '\n' ';')
     say "r6-$i: 直前の一時ファイル ${have:-無し} bytes、再起動の後の要求: ${from}"
     if [ -n "$have" ] && [ "$have" -gt 0 ]; then
-      awk -F'\t' -v p="/r6-$i.mp4" -v have="$have" '$3 == "src" && $5 == p && $6 == 206 { split($9, r, /[=-]/); if (r[3] + 0 >= have + 0) ok = 1 } END { exit !ok }' <<<"$after" ||
-        { fail "r6-$i は持っていた ${have} bytes の後ろから取っていない"; return 1; }
+      # 見るのは最初の要求だけ。0 から取り直した後で切れて続きを取っても、続きからにはならない
+      awk -F'\t' -v p="/r6-$i.mp4" -v have="$have" '$3 == "src" && $4 == "GET" && $5 == p && (first == "" || $1 + 0 < first) { first = $1 + 0; status = $6; split($9, r, /[=-]/); from = r[3] + 0 } END { exit !(status == 206 && from >= have + 0) }' <<<"$after" ||
+        { fail "r6-$i は再起動の後の最初の要求で、持っていた ${have} bytes の後ろから取っていない"; return 1; }
     fi
   done
   [ "$(grep -c . <<<"$1")" = 2 ] || { fail "再起動の直前に取りかけが2件ではない"; return 1; }

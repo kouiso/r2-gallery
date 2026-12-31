@@ -10,7 +10,7 @@ WORK=${2:-${WORK:?}}
 REC=$WORK/rec
 RES=$WORK/results.md
 WLOG=$WORK/wrangler.log
-PKG=app.r2gallery
+PKG=com.r2gallery.app
 TOKEN=live-token
 mkdir -p "$REC"
 : > "$RES"

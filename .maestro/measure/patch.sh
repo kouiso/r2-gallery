@@ -22,7 +22,7 @@ open(path, 'w', encoding='utf-8').write(text.replace(old, new))
 PY
 }
 
-swap android/app/build.gradle.kts 'applicationId = "app.r2gallery"' "applicationId = \"$APP_ID\""
+swap android/app/build.gradle.kts 'applicationId = "com.r2gallery.app"' "applicationId = \"$APP_ID\""
 swap android/app/src/main/AndroidManifest.xml '<application' '<application android:usesCleartextTraffic="true"'
 
 case "$MODE" in

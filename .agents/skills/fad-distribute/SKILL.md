@@ -13,16 +13,16 @@ The signing key and the baked worker token live only in a separate operator-mana
 repository, so this repo does not build the APK itself. Its `r2-flutter-build` workflow polls
 instead, like `r2-web-deploy` does for the web build:
 
-1. Every 15 minutes it reads the `main` SHA and compares it with `.source-sha` on the
-   `fad-dist-state` branch of this repo (the last SHA it distributed).
-2. When they differ it builds the Flutter release APK (`app-release.apk`, `applicationId app.r2gallery`) with
+1. Every 30 minutes it reads the `main` SHA and compares it with `.source-sha` on the
+   `fad-dist-state` branch of that repository (the last SHA it distributed).
+2. When they differ it builds the Flutter release APK (`app-release.apk`, `applicationId com.r2gallery.app`) with
    `--dart-define=R2_BAKED_ENDPOINT/R2_BAKED_TOKEN` from that repository's secrets, so the app connects on
    first launch without asking for a token.
 3. The versionCode is `pubspec build base + git rev-list --count --first-parent HEAD`, printed by
    `node tools/build-number.mjs` in the cloned repo and passed as `--build-number`, so every
    release installs as an update and shares the web build's number for the same commit.
 4. It uploads to Firebase App Distribution (project `r2-gallery-c0ca`, app
-   `1:380147062326:android:5a77ec11925136089c2a97`, tester = the owner only, see `ALLOWED_TESTERS` in `tools/app-distribute.sh`) and writes the
+   `com.r2gallery.app`, tester = the owner only, see `ALLOWED_TESTERS` in `tools/app-distribute.sh`) and writes the
    distributed SHA to `fad-dist-state`.
 
 The release build is signed with the pinned debug key from `secrets.DEBUG_KEYSTORE_BASE64`
@@ -31,6 +31,18 @@ tester installs keep updating. Do not switch back to `--debug`: a Flutter debug 
 several times slower than the KMP client was.
 
 The APK is never uploaded as an artifact: the build repository is public and the APK carries the baked token.
+
+The lane reads `applicationId` from this repo and looks up the Firebase app with that package name before it
+builds. When the ID changes, register the new package in Firebase first, or the lane stops there.
+
+## 新しい ID の版への入れ替え（2026-12）
+
+ID を `app.r2gallery` から `com.r2gallery.app` に変えたので、端末には別のアプリとして入る。サーバー側の写真・
+アルバム・共有リンクはそのまま。端末の中の設定だけが移らない。
+
+1. FAD の案内から新しい版を入れて開く。接続先は APK に入っているので、一覧まで自動で進む
+2. PIN を使うなら、設定で決め直す
+3. 一覧が出たら、前の版を消す。両方あると `r2g://setup` のリンクがどちらで開くか選ぶ画面になる
 
 ## Confirm a release
 

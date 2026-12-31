@@ -8,6 +8,12 @@ const _meteredWifi =
     NetState(online: true, wifi: true, metered: true, dataSaver: false);
 const _saverMobile =
     NetState(online: true, wifi: false, metered: true, dataSaver: true);
+const _saverServed = NetState(
+    online: true,
+    wifi: false,
+    metered: true,
+    dataSaver: true,
+    serviceRunning: true);
 
 void main() {
   const uploadOnly = TransferNetPolicy(uploadWifiOnly: true);
@@ -46,6 +52,14 @@ void main() {
     expect(wait(_saverMobile, foreground: false), NetWait.dataSaver);
   });
 
+  // 前面サービス（dataSync）を張っている間は、省データでも OS が裏の通信を通す（#27 の emulator で確かめた）
+  test('省データでも、サービスを張っている間は裏でも待たない', () {
+    expect(wait(_saverServed, foreground: false), isNull);
+    // Wi‑Fi 限定はサービスがあっても変わらない
+    expect(wait(_saverServed, policy: uploadOnly, foreground: false),
+        NetWait.wifi);
+  });
+
   test('省データでも前面なら待たない', () {
     expect(wait(_saverMobile), isNull);
   });
@@ -77,6 +91,16 @@ void main() {
       }),
       const NetState(
           online: true, wifi: false, metered: true, dataSaver: true),
+    );
+    expect(
+      NetState.fromEvent(<Object?, Object?>{
+        'online': true,
+        'wifi': false,
+        'metered': true,
+        'dataSaver': true,
+        'serviceRunning': true,
+      }),
+      _saverServed,
     );
     // 読めない欄で Wi‑Fi 扱いにすると、限定の行がモバイル回線へ漏れる
     expect(

@@ -1,0 +1,45 @@
+appId: app.r2gallery
+---
+# 端末のファイル NAME を選んでアップロードに積む。選択画面の出方は 04-upload と同じ
+- tapOn: "写真(\\s.*)?"
+- tapOn: "追加"
+- extendedWaitUntil:
+    visible: "(${NAME}|Video taken.*|Photos|Recent|Images|Videos|Files|Browse|参照|ファイル)"
+    timeout: 30000
+- runFlow:
+    when:
+      visible: "^Files$|^ファイル$"
+    commands:
+      - tapOn:
+          text: "^Files$|^ファイル$"
+- runFlow:
+    when:
+      visible: "^Browse$|^参照$"
+    commands:
+      - tapOn:
+          text: "^Browse$|^参照$"
+# 選択画面が写真ピッカーになると名前が出ないので、置いた1本を「Video taken」で選ぶ
+- extendedWaitUntil:
+    visible: "(${NAME}|Video taken.*)"
+    timeout: 30000
+- runFlow:
+    when:
+      visible: "${NAME}"
+    commands:
+      - tapOn: "${NAME}"
+- runFlow:
+    when:
+      visible: "Video taken.*"
+    commands:
+      - tapOn:
+          text: "Video taken.*"
+          index: 0
+- runFlow:
+    when:
+      visible: "Add.*"
+    commands:
+      - tapOn: "Add.*"
+- extendedWaitUntil:
+    visible: "1件をアップロード"
+    timeout: 60000
+- tapOn: "アップロード"

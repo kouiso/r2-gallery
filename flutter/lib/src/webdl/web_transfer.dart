@@ -779,6 +779,8 @@ class WebTransferQueue extends ChangeNotifier {
       final staged = t.staged;
       if (staged != null && !await staged.exists()) {
         await _dropStaged(t);
+        // 確かめる間の取り消し・一時停止を、下の「待機に戻す」で捨てない
+        _checkCancelled(token);
         // 始めた時は送る段として回線を見た。取る段に戻ったので、取る側の条件で見直す
         if (_netWait(t) != null) {
           t.status = WebTaskStatus.queued;

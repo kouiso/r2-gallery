@@ -2317,6 +2317,37 @@ void main() {
         expect(s.objects[t.key], _bytes(4000));
       });
 
+      for (final (name, stop, want) in [
+        ('一時停止', (WebTransferQueue q, String id) => q.pause(id), WebTaskStatus.paused),
+        ('取り消し', (WebTransferQueue q, String id) => q.cancel(id), WebTaskStatus.cancelled),
+      ]) {
+        test('消えた一時ファイルを確かめる間の$nameは、回線待ちに戻さない', () async {
+          s.media['gone.mp4'] = _bytes(4000);
+          await stage.create(recursive: true);
+          final file = File('${stage.path}/wold_1.mp4')
+            ..writeAsBytesSync(_bytes(4000));
+          ledger.value = jsonEncode([
+            row(url: '${s.base}/m/gone.mp4', status: 'error', error: '前の失敗'),
+          ]);
+          final q = openResumable();
+          q.setPolicy(_downOnly);
+          q.setNetwork(_mobile);
+          await q.restore();
+          final t = q.tasks.single;
+          file.deleteSync();
+          q.retry(t.id);
+          // retry は確かめの途中で戻るので、ここで止めると確かめの間の操作になる
+          stop(q, t.id);
+          await settle(q);
+          expect(t.status, want, reason: t.error);
+
+          q.setNetwork(_wifi);
+          await settle(q);
+          expect(t.status, want);
+          expect(s.mediaRequests, isEmpty);
+        });
+      }
+
       test('取り込みの取得はダウンロード、送信はアップロードの設定で待つ', () async {
         s.media['clip.mp4'] = _bytes(5000);
         await stageBytes(5000);

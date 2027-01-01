@@ -825,7 +825,7 @@ Launch one subagent per review dimension (or merged dimension pair, for Small sc
 
 **Before calling Agent**, parent must:
 
-1. Read the category-code table under Phase 3a Check 1 of this file (the single source of the catalog; the 「レビュー基準」 section has no category rows) and copy its `[MUST]` / `[SHOULD]` / `[SUGGEST]` rows as literal markdown strings (call them `MUST_CATALOG`, `SHOULD_CATALOG`, `SUGGEST_CATALOG`)
+1. Read the category-code table under Phase 3a Check 1 of this file (the single source of the catalog; the 「レビュー基準」 section has no category rows) and copy its `[MUST]` / `[SHOULD]` / `[SUGGEST]` rows as literal markdown strings (call them `MUST_CATALOG`, `SHOULD_CATALOG`, `SUGGEST_CATALOG`). Also copy the whole `**MUST = any ONE of:**` list (a–h, including every condition and exception written in each item) verbatim as `MUST_CRITERIA` — category codes alone do not carry what h covers
 2. Capture `gh pr diff <PR_NUMBER>` output as `PR_DIFF` (the literal unified diff)
 3. Capture author self-comments from Phase 1 as `AUTHOR_COMMENTS`
 4. Build `SPEC_BASELINE` from the **PBI**, not the SBI: copy the parent PBI's `AC` / `TO-BE` /
@@ -891,6 +891,8 @@ Agent({
     PBI, the PBI wins and the contradiction is itself a finding.
     
     === MANDATORY: Severity catalog (use these exact category codes) ===
+    [MUST] criteria (a–h, verbatim):
+    ${MUST_CRITERIA}
     [MUST] catalog:
     ${MUST_CATALOG}
     [SHOULD] catalog:
@@ -1707,7 +1709,7 @@ subagent へ渡す prompt にはこの節を貼る。
 以下のアンチパターンを発見したら**必ず指摘**：
 
 1. **TypeScript/JavaScript**
-   - TypeScript の検査を切るコメントの追加（MUST の h。例外は h に書いた2つだけ）
+   - TypeScript の検査を切るコメントの追加（MUST の h）。外すのは、生成の道具が出すファイルの中の物と、規則が止める書き方そのものが仕様で要る所で理由を同じ所に書いた物だけ。`any`・非 null の `!`・型の検査を切る物は、理由があっても外さない
    - `as`による型アサーション（型ユーティリティで解決すべき）
    - ネストが深すぎる条件分岐（早期リターンで解決）
    - マジックナンバー・マジックストリング（定数化すべき）

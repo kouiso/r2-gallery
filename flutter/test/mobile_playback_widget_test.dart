@@ -5,11 +5,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:r2_gallery/src/api/client.dart';
+import 'package:r2_gallery/src/api/models.dart';
+import 'package:r2_gallery/src/api/review_meta.dart';
 import 'package:r2_gallery/src/playback/mobile_playback.dart';
 import 'package:r2_gallery/src/playback/playback_session.dart';
 import 'package:r2_gallery/src/state/app_state.dart';
 import 'package:r2_gallery/src/ui/theme.dart';
 import 'package:r2_gallery/src/ui/video_view.dart';
+import 'package:r2_gallery/src/ui/viewer_screen.dart';
 
 import 'support/fake_playback.dart';
 import 'support/fake_video.dart';
@@ -33,6 +37,11 @@ Future<void> _capture(WidgetTester tester, String name) async {
       image.dispose();
     }
   });
+}
+
+class _NoMetaApi extends ApiClient {
+  @override
+  Future<ReviewMeta?> meta(String libId, String key) async => null;
 }
 
 class _AccountApp extends AppState {
@@ -242,6 +251,52 @@ void main() {
     expect(second.backgroundAllowed, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
+  });
+
+  // VideoView へ動画の key を渡すのはビューワーの役目なので、VideoView 単体ではこの渡し忘れを拾えない
+  testWidgets('ビューワーを開き直しても、切ったバックグラウンド再生を引き継ぐ', (tester) async {
+    final owner = PlaybackCoordinator(FakePlaybackPort());
+    MobilePlayback.coordinator = owner;
+    addTearDown(() => MobilePlayback.coordinator = null);
+    final app = AppState(
+      api: _NoMetaApi(),
+      bakedEndpoint: '',
+      bakedToken: '',
+      isWeb: false,
+    );
+    Widget view() => MaterialApp(
+      home: ViewerScreen(
+        app: app,
+        lib: 'a',
+        items: const [
+          MediaItem(
+            key: 'folder/one.mp4',
+            type: 'video',
+            url: 'https://fixture.invalid/a.mp4',
+          ),
+        ],
+        videoFactory: (_) => FakeVideo(),
+      ),
+    );
+    await tester.pumpWidget(view());
+    await tester.pump();
+    await tester.pump();
+    final first = owner.current!;
+    await first.setBackgroundAllowed(false);
+    expect(first.backgroundAllowed, isFalse);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    await tester.pumpWidget(view());
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    final second = owner.current!;
+    expect(second, isNot(same(first)));
+    expect(second.backgroundAllowed, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    app.dispose();
   });
 
   testWidgets('リトライで作り直しても、切ったバックグラウンド再生を引き継ぐ', (tester) async {

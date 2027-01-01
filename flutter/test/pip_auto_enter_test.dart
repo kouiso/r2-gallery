@@ -192,15 +192,36 @@ void main() {
       await session.close();
     });
 
-    test('入る設定でない時（毎回ロック）も音声の背景再生は続く', () async {
+    testWidgets('毎回ロックは、裏に回り切った時点で停止してロックする', (tester) async {
+      // 猶予が無制限の偽物では実際の動きにならないので、AppState の猶予をそのまま使う
+      final app = _App(_Clock())
+        ..connected = true
+        ..hasPin = true
+        ..relockGraceMs = 0;
       final port = FakePlaybackPort();
       final video = FakeVideo();
-      final session = _make(port, video, canEnter: () => false);
-      await session.initialize();
-      await session.play();
-      await session.lifecycle(AppLifecycleState.inactive);
-      expect(video.value.isPlaying, isTrue);
-      await session.close();
+      final binding = PlaybackBinding.attach(
+        controller: video,
+        app: app,
+        library: 'lib',
+        coordinator: PlaybackCoordinator(port),
+      )!;
+      final session = binding.session;
+      try {
+        await session.initialize();
+        await session.play();
+        await session.lifecycle(AppLifecycleState.inactive);
+        expect(video.value.isPlaying, isTrue, reason: 'inactive だけでは止めない');
+        app.onBackground();
+        await session.lifecycle(AppLifecycleState.paused);
+        await tester.pump(const Duration(milliseconds: 2));
+        await tester.pump();
+        expect(app.locked, isTrue);
+        expect(video.value.isPlaying, isFalse);
+      } finally {
+        await binding.close();
+        app.dispose();
+      }
     });
 
     test('頼んでいない小窓は、入る設定でなければ閉じる', () async {

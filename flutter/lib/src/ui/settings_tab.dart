@@ -250,7 +250,7 @@ class _SettingsTabState extends State<SettingsTab> {
                 : null,
           ),
           if (!app.isWeb) ...[
-            if (app.captureAccessAllowed)
+            if (app.captureAccessActive)
               SwitchListTile(
                 key: const ValueKey('capture-protection-switch'),
                 secondary: const Icon(Icons.screenshot_outlined,

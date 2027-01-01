@@ -22,7 +22,7 @@ instead, like `r2-web-deploy` does for the web build:
    `node tools/build-number.mjs` in the cloned repo and passed as `--build-number`, so every
    release installs as an update and shares the web build's number for the same commit.
 4. It uploads to Firebase App Distribution (project `r2-gallery-c0ca`, app
-   `com.r2gallery.app`, tester = the owner only, see `ALLOWED_TESTERS` in `tools/app-distribute.sh`) and writes the
+   `com.r2gallery.app`, tester = the owner only, see `ALLOWED_TESTER_SHA256` in `tools/app-distribute.sh`) and writes the
    distributed SHA to `fad-dist-state`.
 
 The release build is signed with the pinned debug key from `secrets.DEBUG_KEYSTORE_BASE64`
@@ -40,9 +40,13 @@ builds. When the ID changes, register the new package in Firebase first, or the 
 ID を `app.r2gallery` から `com.r2gallery.app` に変えたので、端末には別のアプリとして入る。サーバー側の写真・
 アルバム・共有リンクはそのまま。端末の中の設定だけが移らない。
 
-1. FAD の案内から新しい版を入れて開く。接続先は APK に入っているので、一覧まで自動で進む
-2. PIN を使うなら、設定で決め直す
-3. 一覧が出たら、前の版を消す。両方あると `r2g://setup` のリンクがどちらで開くか選ぶ画面になる
+1. 前の版で、終わっていないアップロードと取り込みを終わらせる。途中の物は新しい版へ移らない
+2. FAD の案内から新しい版を入れて開く。接続先は APK に入っているので、一覧まで自動で進む。
+   前の版で別の接続先につないでいた時は、`r2g://setup` のリンクでつなぎ直す
+3. 一覧が出たら、前の版を消す。両方あると `r2g://setup` のリンクがどちらで開くか選ぶ画面になる。
+   オフライン用に保存した物は、新しい版で保存し直す
+
+ロックは端末の画面ロックをそのまま使うので、決め直す物は無い。
 
 ## Confirm a release
 

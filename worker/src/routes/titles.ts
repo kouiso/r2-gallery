@@ -6,7 +6,7 @@ import type { Env } from "../lib/env";
 import { writable } from "../lib/env";
 import { assertUserKey, HttpError, json, readJson } from "../lib/http";
 import { mutateTitles, normalizeTitle } from "../lib/titles";
-import { traceLog } from "../lib/trace";
+import { traceErrorCode, traceLog } from "../lib/trace";
 import { sniffThumbType } from "./write";
 
 /** 送る画像の上限。DeepSeek への転送量と費用を抑える（サムネ 512px の webp は数十 KB） */
@@ -71,7 +71,7 @@ export async function handleTitleSuggest(
       trace,
       ok: false,
       ms: Date.now() - started,
-      error: e instanceof HttpError ? e.code : "internal",
+      error: e instanceof HttpError ? traceErrorCode(e.code) : "internal",
     });
     throw e;
   }

@@ -1,7 +1,7 @@
 import { SELF } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { tracePath } from "./lib/trace";
+import { traceErrorCode, tracePath } from "./lib/trace";
 
 const ORIGIN = "https://trace.test";
 
@@ -78,10 +78,53 @@ describe("Trace ID", () => {
     expect(res.headers.get("access-control-expose-headers")).toContain("x-r2g-trace-id");
   });
 
+  it("key を含む動的な API エラーも、記録には種別だけを残す", async () => {
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const key = `private/secret-photo-${Date.now()}.jpg`;
+    const trace = "trace-album-error-123";
+    const post = (path: string, body: unknown) =>
+      api(path, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-r2g-trace-id": trace },
+        body: JSON.stringify(body),
+      });
+    let id: string | undefined;
+    try {
+      const created = await post("/v1/a/albums", { title: `trace-${Date.now()}` });
+      expect(created.status).toBe(201);
+      id = ((await created.json()) as { id: string }).id;
+
+      const res = await post(`/v1/a/albums/${id}/items`, { keys: [key] });
+      expect(res.status).toBe(404);
+      const body = (await res.json()) as { error?: string };
+      expect(body.error).toContain(key);
+
+      const line = spy.mock.calls
+        .map((args) => String(args[0]))
+        .filter(
+          (v) => v.startsWith("r2g.trace ") && v.includes(trace) && v.includes('"status":404'),
+        )
+        .at(-1);
+      expect(line).toBeDefined();
+      expect(line).not.toContain(key);
+      const j = JSON.parse(line!.slice("r2g.trace ".length)) as Record<string, unknown>;
+      expect(j.error).toBe("not_in_library");
+    } finally {
+      // アルバム一覧はテスト間で同じ META を見る。確認だけの行を残すと後の件数確認を壊す
+      if (id) await api(`/v1/a/albums/${id}`, { method: "DELETE" });
+    }
+  });
+
   it("media の path は写真の key を残さない", () => {
     expect(tracePath("/m/a/private/photo.jpg")).toBe("/m/:lib/:key");
     expect(tracePath("/t/a/private/photo.jpg.webp")).toBe("/t/:lib/:key");
     expect(tracePath("/v/a/private/movie.mp4")).toBe("/v/:lib/:key");
     expect(tracePath("/v1/a/folders")).toBe("/v1/a/folders");
+  });
+
+  it("失敗種別は key を畳んだ動的な値から種別だけを残す", () => {
+    expect(traceErrorCode("checksum_mismatch")).toBe("checksum_mismatch");
+    expect(traceErrorCode("not_in_library: private/secret-photo.jpg")).toBe("not_in_library");
+    expect(traceErrorCode("bad value/private-photo.jpg")).toBe("dynamic_error");
   });
 });

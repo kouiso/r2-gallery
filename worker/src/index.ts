@@ -67,7 +67,7 @@ import { bucketFor } from "./lib/env";
 import { rebuildAllCatalogs } from "./lib/catalog";
 import { ALLOWED_METHODS, corsHeaders, HttpError, isAuthorized, json } from "./lib/http";
 import { purgeTrash } from "./lib/objects";
-import { TRACE_HEADER, traceIdFrom, traceLog, tracePath } from "./lib/trace";
+import { TRACE_HEADER, traceErrorCode, traceIdFrom, traceLog, tracePath } from "./lib/trace";
 import { handleDuplicates, handleDuplicateScan, handleObjectsCheck } from "./routes/duplicates";
 import { handleMedia } from "./routes/media";
 import {
@@ -142,7 +142,7 @@ app.use("*", async (c, next) => {
     status = c.res.status;
   } catch (e) {
     status = e instanceof HttpError ? e.status : 500;
-    error = e instanceof HttpError ? e.code : "internal";
+    error = e instanceof HttpError ? traceErrorCode(e.code) : "internal";
     traceLog("http", {
       trace,
       method: c.req.method,
@@ -159,7 +159,7 @@ app.use("*", async (c, next) => {
       .clone()
       .json()
       .catch(() => null)) as { error?: unknown } | null;
-    if (typeof body?.error === "string") error = body.error;
+    if (typeof body?.error === "string") error = traceErrorCode(body.error);
   }
   traceLog("http", {
     trace,

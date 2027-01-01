@@ -26,4 +26,13 @@ void main() {
     expect(a, isNot(b));
     expect(a, matches(r'^[A-Za-z0-9_-]{16,80}$'));
   });
+
+  test('失敗種別は key を畳んだ動的な値から種別だけを残す', () {
+    expect(safeTraceErrorCode('checksum_mismatch'), 'checksum_mismatch');
+    expect(
+      safeTraceErrorCode('not_in_library: private/secret-photo.jpg'),
+      'not_in_library',
+    );
+    expect(safeTraceErrorCode('bad value/private-photo.jpg'), 'dynamic_error');
+  });
 }

@@ -15,6 +15,14 @@ export function tracePath(path: string): string {
   return path;
 }
 
+/** 失敗種別は固定の code だけ残す。`not_in_library: <key>` のように写真の key が畳まれた値は種別へ潰す。 */
+export function traceErrorCode(raw: string): string {
+  if (/^[a-z0-9_]+$/.test(raw)) return raw;
+  const prefix = raw.split(":")[0]?.trim() ?? "";
+  if (/^[a-z0-9_]+$/.test(prefix)) return prefix;
+  return "dynamic_error";
+}
+
 export function traceLog(ev: string, fields: Record<string, unknown>): void {
   console.log(
     `r2g.trace ${JSON.stringify({

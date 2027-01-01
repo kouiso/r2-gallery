@@ -8,3 +8,13 @@ String newTraceId() {
   final bytes = List<int>.generate(16, (_) => random.nextInt(256));
   return base64UrlEncode(bytes).replaceAll('=', '');
 }
+
+/// 診断ログへ残せる Worker の失敗種別。`not_in_library: <key>` のように
+/// 写真の key を畳んだ値が来ても、種別だけを残して key は落とす。
+String safeTraceErrorCode(String raw) {
+  final fixed = RegExp(r'^[a-z0-9_]+$');
+  if (fixed.hasMatch(raw)) return raw;
+  final prefix = raw.split(':').first.trim();
+  if (fixed.hasMatch(prefix)) return prefix;
+  return 'dynamic_error';
+}

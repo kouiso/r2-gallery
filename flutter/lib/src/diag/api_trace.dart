@@ -147,7 +147,9 @@ class ApiTraceInterceptor extends Interceptor {
       err.requestOptions,
       status: err.response?.statusCode,
       kind: dioErrorKind(err),
-      code: body is Map && body['error'] is String ? body['error'] as String : null,
+      code: body is Map && body['error'] is String
+          ? safeTraceErrorCode(body['error'] as String)
+          : null,
     );
     handler.next(err);
   }

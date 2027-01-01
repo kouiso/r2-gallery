@@ -87,6 +87,9 @@ class ApiTraceInterceptor extends Interceptor {
     }
     if (!_policy.canSendTrace(options.uri)) {
       options.headers.remove(header);
+      // 新しい Worker は inbound が無くても応答へ ID を返す。その echo を拾えば、
+      // 互換確認の最初の1回もアプリと Worker の記録を結べる
+      options.extra['r2gTraceStart'] = DateTime.now().millisecondsSinceEpoch;
       handler.next(options);
       return;
     }
@@ -99,9 +102,21 @@ class ApiTraceInterceptor extends Interceptor {
     handler.next(options);
   }
 
+  void _adoptEcho(Response? response) {
+    if (response == null) return;
+    final echoed = response.headers.value(header);
+    final options = response.requestOptions;
+    if (echoed != null &&
+        options.extra['r2gTrace'] is! String &&
+        RegExp(r'^[A-Za-z0-9_-]{16,80}$').hasMatch(echoed)) {
+      options.extra['r2gTrace'] = echoed;
+    }
+  }
+
   @override
   void onResponse(Response response, ResponseInterceptorHandler handler) {
     _policy.observeResponse(response);
+    _adoptEcho(response);
     _mark('api.done', response.requestOptions, status: response.statusCode);
     handler.next(response);
   }
@@ -109,6 +124,7 @@ class ApiTraceInterceptor extends Interceptor {
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
     _policy.observeResponse(err.response);
+    _adoptEcho(err.response);
     final body = err.response?.data;
     _mark(
       'api.fail',

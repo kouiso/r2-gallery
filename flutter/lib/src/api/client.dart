@@ -109,13 +109,21 @@ class ApiClient {
   Future<T> _get<T>(String path, T Function(Response r) read,
       {Map<String, dynamic>? query}) async {
     // 再試行は同じ操作の続きなので、Worker 側で一連の試行として辿れるよう ID は変えない
-    final trace = newTraceId();
+    var trace = newTraceId();
     for (var attempt = 0;; attempt++) {
       try {
         final res = await _dio.get('${conn!.endpoint}$path',
             options: _auth({'x-r2g-trace-id': trace}), queryParameters: query);
+        final effective = res.requestOptions.extra['r2gTrace'];
+        if (effective is String) trace = effective;
         return read(res);
       } catch (e) {
+        if (e is DioException) {
+          final effective = e.response?.requestOptions.extra['r2gTrace'];
+          // web の互換確認では最初の送信へ ID を載せられない。Worker が返した ID を
+          // 次の再試行へ使い、失敗とやり直しを同じ記録へ寄せる
+          if (effective is String) trace = effective;
+        }
         if (attempt >= _maxRetries || !_isTransient(e)) throw _toApiError(e);
         await Future<void>.delayed(retryDelay);
       }

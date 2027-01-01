@@ -30,7 +30,7 @@ class _ScriptedAdapter implements HttpClientAdapter {
         step,
         headers: {
           Headers.contentTypeHeader: [Headers.jsonContentType],
-          if (echoTrace) 'x-r2g-trace-id': ['server-trace'],
+          if (echoTrace) 'x-r2g-trace-id': ['server-trace-123456'],
         },
       );
     }
@@ -189,6 +189,19 @@ void main() {
 
     expect(adapter.traces[0], isNull);
     expect(adapter.traces[1], matches(r'^[A-Za-z0-9_-]{16,80}$'));
+  });
+
+  test('Web 互換確認の echo を GET の再試行へ引き継ぐ', () async {
+    final adapter = _ScriptedAdapter([503, 200], echoTrace: true);
+    final api = ApiClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      retryDelay: Duration.zero,
+      tracePolicy: ApiTracePolicy(waitForServerEcho: true),
+    )..setConnection(const Connection('https://w.example', 'tk'));
+
+    await api.libraries();
+
+    expect(adapter.traces, [isNull, 'server-trace-123456']);
   });
 
   test('Web 互換待ちで echo の無い旧 Worker へは Trace ID を付けない', () async {

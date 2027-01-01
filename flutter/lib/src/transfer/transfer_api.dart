@@ -109,10 +109,14 @@ class ApiClientTransferApi implements TransferApi {
     return ApiError(0, e.toString());
   }
 
-  Future<Map<String, Object?>> _postJson(String url, Object body, {String? trace}) =>
+  Future<({Map<String, Object?> data, String? trace})> _postJson(
+    String url,
+    Object body, {
+    String? trace,
+  }) =>
       _postJsonConn(_conn, url, body, trace: trace);
 
-  Future<Map<String, Object?>> _postJsonConn(
+  Future<({Map<String, Object?> data, String? trace})> _postJsonConn(
       Connection conn, String url, Object body, {String? trace}) async {
     try {
       final res = await _dio.post<Object?>(url,
@@ -125,7 +129,11 @@ class ApiClientTransferApi implements TransferApi {
             extra: {'r2gTraceEndpoint': conn.endpoint},
           ));
       final d = res.data;
-      return d is Map<String, Object?> ? d : const {};
+      final effective = res.requestOptions.extra['r2gTrace'];
+      return (
+        data: d is Map<String, Object?> ? d : const <String, Object?>{},
+        trace: effective is String ? effective : null,
+      );
     } catch (e) {
       throw _err(e);
     }
@@ -134,12 +142,14 @@ class ApiClientTransferApi implements TransferApi {
   @override
   Future<String> multipartCreate(String lib, String key, String contentType) async {
     final trace = newTraceId();
-    final d = await _postJson('${_base(lib)}/objects/multipart',
+    final posted = await _postJson('${_base(lib)}/objects/multipart',
         {'key': key, 'contentType': contentType},
         trace: trace);
-    final id = d['uploadId'];
+    final id = posted.data['uploadId'];
     if (id is! String || id.isEmpty) throw const ApiError(0, 'no uploadId');
-    _traceByUploadId[id] = trace;
+    // web の互換確認では create へ ID を載せられず、Worker が返した ID が正本になる。
+    // そのまま part へ使わないと create だけ別の記録に分かれる
+    _traceByUploadId[id] = posted.trace ?? trace;
     return id;
   }
 

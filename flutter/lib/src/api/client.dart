@@ -602,22 +602,33 @@ class ApiClient {
   Future<void> putThumb(String libId, String key, Uint8List bytes) async {
     final type = thumbContentType(bytes);
     // 形式を変えて出し直す再試行も同じ操作なので、Worker 側では同じ ID で辿る
-    final trace = newTraceId();
+    var trace = newTraceId();
+    void adopt(String? effective) {
+      if (effective != null) trace = effective;
+    }
+
     try {
-      await _putThumb(libId, key, bytes, type, trace: trace);
+      await _putThumb(libId, key, bytes, type,
+          trace: trace, onEffectiveTrace: adopt);
     } on ApiError catch (e) {
       // webp しか受けん前の worker がまだ動いとる間は、これまでどおり webp の札で送る。
       // 今の worker は札より中身で形式を記録するので、どちらに当たっても保存は正しくなる
       if (e.status != 415 || type != 'image/jpeg') rethrow;
-      await _putThumb(libId, key, bytes, 'image/webp', trace: trace);
+      await _putThumb(libId, key, bytes, 'image/webp',
+          trace: trace, onEffectiveTrace: adopt);
     }
   }
 
   Future<void> _putThumb(
       String libId, String key, Uint8List bytes, String contentType,
-      {String? trace}) async {
+      {String? trace, void Function(String?)? onEffectiveTrace}) async {
+    void adopt(RequestOptions options) {
+      final effective = options.extra['r2gTrace'];
+      onEffectiveTrace?.call(effective is String ? effective : null);
+    }
+
     try {
-      await _dio.put(
+      final res = await _dio.put(
         '${conn!.endpoint}${_lib(libId)}/thumb?key=${Uri.encodeQueryComponent(key)}',
         data: Stream.fromIterable([bytes]),
         options: _auth({
@@ -626,7 +637,11 @@ class ApiClient {
           'x-r2g-trace-id': ?trace,
         }),
       );
+      adopt(res.requestOptions);
     } catch (e) {
+      // web の互換確認では最初の送信へ ID を載せられない。形式を変えて出し直す
+      // 再試行では、Worker が返した ID を同じ操作の ID として使う
+      if (e is DioException && e.response != null) adopt(e.response!.requestOptions);
       throw _toApiError(e);
     }
   }
@@ -704,12 +719,17 @@ class ApiClient {
 
   // ---- multipart (大きいファイル用) ----
 
-  Future<String> _multipartCreate(String libId, String key, String contentType,
+  Future<({String uploadId, String? trace})> _multipartCreate(
+      String libId, String key, String contentType,
       {String? trace}) {
     return _post('${_lib(libId)}/objects/multipart',
-        {'key': key, 'contentType': contentType},
-        (r) => (r.data['uploadId'] as String?) ?? '',
-        trace: trace);
+        {'key': key, 'contentType': contentType}, (r) {
+      final effective = r.requestOptions.extra['r2gTrace'];
+      return (
+        uploadId: (r.data['uploadId'] as String?) ?? '',
+        trace: effective is String ? effective : null,
+      );
+    }, trace: trace);
   }
 
   Future<void> _multipartComplete(String libId, String key, String uploadId,
@@ -795,9 +815,13 @@ class ApiClient {
     bool verifyStorage = false,
   }) async {
     const partSize = 8 * 1024 * 1024;
-    final operationTrace = newTraceId();
-    final uploadId =
+    var operationTrace = newTraceId();
+    final created =
         await _multipartCreate(libId, key, contentType, trace: operationTrace);
+    final uploadId = created.uploadId;
+    // web の互換確認では create へ ID を載せられない。Worker が返した ID を
+    // part・complete・abort へ使い、1回のアップロードを同じ記録に寄せる
+    operationTrace = created.trace ?? operationTrace;
     final parts = <Map<String, dynamic>>[];
     var sent = 0;
     try {

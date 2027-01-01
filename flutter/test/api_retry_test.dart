@@ -44,6 +44,8 @@ class _ScriptedAdapter implements HttpClientAdapter {
 
 
 class _MultipartAdapter implements HttpClientAdapter {
+  _MultipartAdapter({this.echoTrace = false});
+  final bool echoTrace;
   final List<String?> traces = [];
   final List<String> paths = [];
 
@@ -70,6 +72,7 @@ class _MultipartAdapter implements HttpClientAdapter {
       200,
       headers: {
         Headers.contentTypeHeader: [Headers.jsonContentType],
+        if (echoTrace) 'x-r2g-trace-id': ['server-trace-123456'],
       },
     );
   }
@@ -176,6 +179,28 @@ void main() {
     expect(adapter.traces[2], adapter.traces[0]);
   });
 
+
+  test('Web 互換待ちの multipart は echo の Trace ID を part と complete へ引き継ぐ', () async {
+    final adapter = _MultipartAdapter(echoTrace: true);
+    final api = ApiClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      tracePolicy: ApiTracePolicy(waitForServerEcho: true),
+    )..setConnection(const Connection('https://w.example', 'tk'));
+
+    await api.putLargeObject(
+      'review',
+      'movie.mp4',
+      Uint8List.fromList([1, 2, 3]),
+      'video/mp4',
+    );
+
+    expect(adapter.traces, [
+      isNull,
+      'server-trace-123456',
+      'server-trace-123456',
+    ]);
+  });
+
   test('Web 互換待ちでは echo が見えるまで Trace ID を送らず、見えた後は付ける', () async {
     final adapter = _ScriptedAdapter([200, 200], echoTrace: true);
     final api = ApiClient(
@@ -200,6 +225,19 @@ void main() {
     )..setConnection(const Connection('https://w.example', 'tk'));
 
     await api.libraries();
+
+    expect(adapter.traces, [isNull, 'server-trace-123456']);
+  });
+
+  test('Web 互換確認の echo をサムネ形式の再送へ引き継ぐ', () async {
+    final adapter = _ScriptedAdapter([415, 200], echoTrace: true);
+    final api = ApiClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      retryDelay: Duration.zero,
+      tracePolicy: ApiTracePolicy(waitForServerEcho: true),
+    )..setConnection(const Connection('https://w.example', 'tk'));
+
+    await api.putThumb('review', 'a.jpg', Uint8List.fromList([0xff, 0xd8, 0xff, 1]));
 
     expect(adapter.traces, [isNull, 'server-trace-123456']);
   });

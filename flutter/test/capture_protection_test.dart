@@ -167,6 +167,28 @@ void main() {
     expect(app.wantsSecureWindow, isTrue);
   });
 
+  test('前面に置いたまま期限を迎えてもスイッチと保護をONへ戻す', () async {
+    final api = _Api()
+      ..expiresAt = DateTime.now().millisecondsSinceEpoch + 300;
+    final app = _app(api);
+    app.locked = true;
+    app.api.setConnection(const Connection('https://w.example', 'tok'));
+
+    await app.onCaptureAccessLink(
+      Uri.parse('r2g://capture-access#token=aaa.bbb.ccc'),
+    );
+    await app.setCaptureProtectionEnabled(false);
+    expect(app.captureAccessActive, isTrue);
+    expect(app.wantsSecureWindow, isFalse);
+
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+
+    expect(app.captureAccessAllowed, isFalse);
+    expect(app.captureAccessActive, isFalse);
+    expect(app.wantsSecureWindow, isTrue);
+    app.dispose();
+  });
+
   testWidgets('スイッチOFFがアプリのFLAG_SECURE要求へそのまま効く', (tester) async {
     final app = _app(_Api());
     final window = _Window();

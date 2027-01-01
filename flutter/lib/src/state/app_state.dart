@@ -150,6 +150,7 @@ class AppState extends ChangeNotifier {
   String? captureAccessError;
   String? _captureAccessToken;
   int _captureAccessVerifiedConnection = -1;
+  Timer? _captureAccessExpiryTimer;
 
   /// 認証ダイアログ表示中。ダイアログが出す一時停止/復帰を「バックグラウンドに行った」と数えないための印。
   bool authenticating = false;
@@ -1077,6 +1078,28 @@ class AppState extends ChangeNotifier {
       captureAccessAllowed = false;
       captureAccessExpiresAt = 0;
     }
+    _scheduleCaptureAccessExpiry();
+  }
+
+  /// 前面に置いたままでも期限の境界で再描画し、OFF のまま残らないようにする。
+  void _scheduleCaptureAccessExpiry() {
+    _captureAccessExpiryTimer?.cancel();
+    _captureAccessExpiryTimer = null;
+    if (!captureAccessAllowed) return;
+    final remaining =
+        captureAccessExpiresAt - DateTime.now().millisecondsSinceEpoch;
+    if (remaining <= 0) return;
+    _captureAccessExpiryTimer = Timer(Duration(milliseconds: remaining), () {
+      _captureAccessExpiryTimer = null;
+      if (_disposed) return;
+      if (captureAccessActive) {
+        _scheduleCaptureAccessExpiry();
+        return;
+      }
+      unawaited(_clearCaptureAccess().then((_) {
+        if (!_disposed) notifyListeners();
+      }));
+    });
   }
 
   /// Cloudflare Access の確認入口。Worker 側で Access JWT を確かめた後、用途を絞った証しをアプリのリンクへ返す。
@@ -1131,6 +1154,7 @@ class AppState extends ChangeNotifier {
       _captureAccessToken = permit;
       captureAccessAllowed = true;
       captureAccessExpiresAt = expiresAt;
+      _scheduleCaptureAccessExpiry();
       await Kv.set(Keys.captureAccessToken, permit);
       await Kv.set(Keys.captureAccessExpiresAt, '$expiresAt');
       return true;
@@ -1154,6 +1178,8 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _clearCaptureAccess() async {
+    _captureAccessExpiryTimer?.cancel();
+    _captureAccessExpiryTimer = null;
     _captureAccessToken = null;
     captureAccessAllowed = false;
     captureAccessExpiresAt = 0;
@@ -1366,6 +1392,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _captureAccessExpiryTimer?.cancel();
     _onlineSub?.cancel();
     _resumed.close();
     _contentChanged.close();

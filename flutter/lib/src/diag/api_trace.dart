@@ -24,18 +24,21 @@ class ApiTraceInterceptor extends Interceptor {
   static const header = 'x-r2g-trace-id';
   final String? Function() _endpoint;
 
+  bool _isApiPath(String path) =>
+      RegExp(r'(^|/)(v1|access)/').hasMatch(path);
+
   bool _isWorkerApi(RequestOptions options) {
+    // 接続先は reverse proxy の下のパスを含められる。先頭固定だと `/proxy/v1/...` を
+    // API と判定できず、実際の送信だけ記録から抜ける
     if (options.headers[header] is String) {
-      return options.uri.path.startsWith('/v1/') ||
-          options.uri.path.startsWith('/access/');
+      return _isApiPath(options.uri.path);
     }
     final endpoint = _endpoint();
     if (endpoint == null) return false;
     final base = endpoint.replaceAll(RegExp(r'/+$'), '');
     final url = options.uri.toString();
     if (url != base && !url.startsWith('$base/')) return false;
-    return options.uri.path.startsWith('/v1/') ||
-        options.uri.path.startsWith('/access/');
+    return _isApiPath(options.uri.path);
   }
 
   void _mark(String ev, RequestOptions options,

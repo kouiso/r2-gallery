@@ -172,7 +172,6 @@ void main() {
     expect(adapter.traces[2], adapter.traces[0]);
   });
 
-
   test('接続確認にも Trace ID を付ける', () async {
     final (api, adapter) = _client([200]);
     await api.probe('https://new.example', 'tk');
@@ -180,4 +179,12 @@ void main() {
     expect(adapter.traces[0], matches(r'^[A-Za-z0-9_-]{16,80}$'));
   });
 
+  test('接続先がパス付きでも Worker API に Trace ID を付ける', () async {
+    final adapter = _ScriptedAdapter([200]);
+    final api = ApiClient(dio: Dio()..httpClientAdapter = adapter)
+      ..setConnection(const Connection('https://w.example/proxy', 'tk'));
+    await api.libraries();
+    expect(adapter.traces.length, 1);
+    expect(adapter.traces[0], matches(r'^[A-Za-z0-9_-]{16,80}$'));
+  });
 }

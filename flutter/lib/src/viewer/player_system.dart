@@ -21,9 +21,9 @@ abstract class PlayerSystem {
   Future<void> resetBrightness();
 }
 
-/// MainActivity の app.r2gallery/player チャネル。Android 以外は何もしない。
+/// MainActivity の com.r2gallery.app/player チャネル。Android 以外は何もしない。
 class PlatformPlayerSystem implements PlayerSystem {
-  static const _ch = MethodChannel('app.r2gallery/player');
+  static const _ch = MethodChannel('com.r2gallery.app/player');
 
   bool get _on => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 

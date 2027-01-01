@@ -21,8 +21,8 @@ abstract class TransferPlatform {
 bool get _isAndroid => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
 class PlatformTransferBridge implements TransferPlatform {
-  static const _channel = MethodChannel('app.r2gallery/transfer');
-  static const _events = EventChannel('app.r2gallery/connectivity');
+  static const _channel = MethodChannel('com.r2gallery.app/transfer');
+  static const _events = EventChannel('com.r2gallery.app/connectivity');
 
   @override
   Future<void> setKeepAlive(bool active, {int waiting = 0}) => active

@@ -1,4 +1,4 @@
-appId: app.r2gallery
+appId: com.r2gallery.app
 ---
 # 手元の Worker に置いた写真と動画が一覧に出ること
 - launchApp

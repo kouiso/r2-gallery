@@ -32,7 +32,7 @@ echo "端末 → 127.0.0.1:8787/health:"
 adb shell 'printf "GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n" | toybox nc -w 5 127.0.0.1 8787' | tail -1
 adb install -r "$APK"
 # リリース版の manifest に INTERNET が無いと、どの接続先にも繋がらん（debug 版には Flutter の雛形が足すので気づきにくい）
-perms=$(adb shell dumpsys package app.r2gallery | sed -n '/requested permissions:/,/install permissions:/p')
+perms=$(adb shell dumpsys package com.r2gallery.app | sed -n '/requested permissions:/,/install permissions:/p')
 echo "$perms"
 if ! grep -q 'android.permission.INTERNET' <<<"$perms"; then
   echo "::error::APK が android.permission.INTERNET を要求していません。リリース版はネットに繋がりません"

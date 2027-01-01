@@ -132,7 +132,7 @@ void main() {
   testWidgets('設定の「エラーの詳しい理由を表示」で切り替えられる', (t) async {
     PackageInfo.setMockInitialValues(
       appName: 'R2 Gallery',
-      packageName: 'app.r2gallery',
+      packageName: 'com.r2gallery.app',
       version: '0.4.0',
       buildNumber: '400',
       buildSignature: '',

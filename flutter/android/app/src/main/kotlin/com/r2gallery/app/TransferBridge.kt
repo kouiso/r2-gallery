@@ -1,4 +1,4 @@
-package app.r2gallery.r2_gallery
+package com.r2gallery.app
 
 import android.Manifest
 import android.app.Activity
@@ -34,7 +34,7 @@ object TransferBridge {
 
     fun register(activity: Activity, messenger: BinaryMessenger) {
         val app = activity.applicationContext
-        MethodChannel(messenger, "app.r2gallery/transfer").setMethodCallHandler { call, result ->
+        MethodChannel(messenger, "com.r2gallery.app/transfer").setMethodCallHandler { call, result ->
             val waiting = call.argument<Number>("waiting")?.toInt()?.coerceAtLeast(0) ?: 0
             when (call.method) {
                 "start" -> {
@@ -60,7 +60,7 @@ object TransferBridge {
                 else -> result.notImplemented()
             }
         }
-        EventChannel(messenger, "app.r2gallery/connectivity").setStreamHandler(
+        EventChannel(messenger, "com.r2gallery.app/connectivity").setStreamHandler(
             object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
                     val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager

@@ -48,6 +48,7 @@ class VideoView extends StatefulWidget {
   final ScreenAwakeCoordinator? screenAwake;
   final PlaybackCoordinator? playbackCoordinator;
   final String? playbackLibrary;
+  final String? playbackKey;
 
   VideoView({
     super.key,
@@ -60,6 +61,7 @@ class VideoView extends StatefulWidget {
     this.screenAwake,
     this.playbackCoordinator,
     this.playbackLibrary,
+    this.playbackKey,
   }) : controllerFactory = controllerFactory ?? _networkController,
        system = system ?? PlatformPlayerSystem();
 
@@ -161,6 +163,7 @@ class _VideoViewState extends State<VideoView>
       controller: c,
       app: AppLockScope.maybeOf(context),
       library: widget.playbackLibrary,
+      mediaKey: widget.playbackKey,
       coordinator: widget.playbackCoordinator,
     );
     _session?.addListener(_onPlaybackChanged);

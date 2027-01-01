@@ -37,6 +37,15 @@ class PlaybackCoordinator {
   int _nextId = 0;
   final _prefix =
       '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-${Random.secure().nextInt(0x7fffffff).toRadixString(36)}';
+  // ビューワーのページ送りやリトライで session を作り直しても、利用者が動画ごとに
+  // 選んだ背景再生の切り替えを失わないよう、アプリの生きている間だけ保持する。
+  final _backgroundPreferences = <String, bool>{};
+
+  bool? backgroundPreference(String key) => _backgroundPreferences[key];
+
+  void setBackgroundPreference(String key, bool allowed) {
+    _backgroundPreferences[key] = allowed;
+  }
 
   Future<bool> audio(bool active) {
     // 遅いfocus取得が、後から完了した停止・次の所有者を追い越さないよう順序を揃える。
@@ -64,6 +73,7 @@ class PlaybackCoordinator {
     VoidCallback? onPipBackground,
     bool Function()? canEnterPip,
     bool Function()? isLocked,
+    String? backgroundPreferenceKey,
   }) => PlaybackSession._(
     this,
     'r2g-$_prefix-${++_nextId}',
@@ -74,6 +84,7 @@ class PlaybackCoordinator {
     onPipBackground ?? () {},
     canEnterPip ?? () => true,
     isLocked ?? () => false,
+    backgroundPreferenceKey: backgroundPreferenceKey,
   );
 }
 
@@ -87,8 +98,12 @@ class PlaybackSession extends ChangeNotifier {
     this._onRelock,
     this._onPipBackground,
     this._canEnterPip,
-    this._isLocked,
-  );
+    this._isLocked, {
+    String? backgroundPreferenceKey,
+  }) : _backgroundPreferenceKey = backgroundPreferenceKey,
+       backgroundAllowed = backgroundPreferenceKey == null
+           ? true
+           : coordinator.backgroundPreference(backgroundPreferenceKey) ?? true;
 
   final PlaybackCoordinator coordinator;
   final String id;
@@ -103,7 +118,8 @@ class PlaybackSession extends ChangeNotifier {
   bool foreground = true;
   bool _backgroundPaused = false;
   // 動画を聴く用途では背面でも止まらないことが既定。利用者は再生方法から切れる。
-  bool backgroundAllowed = true;
+  bool backgroundAllowed;
+  final String? _backgroundPreferenceKey;
   bool pip = false;
   bool pipPending = false;
   bool pipSupported = false;
@@ -255,9 +271,17 @@ class PlaybackSession extends ChangeNotifier {
       return;
     }
     backgroundAllowed = enabled;
+    _rememberBackgroundAllowed();
     _notify();
     await _scheduleBudget();
     if (!mayPlayHere) await pause();
+  }
+
+  void _rememberBackgroundAllowed() {
+    final key = _backgroundPreferenceKey;
+    if (key != null) {
+      coordinator.setBackgroundPreference(key, backgroundAllowed);
+    }
   }
 
   Future<void> lifecycle(AppLifecycleState state) async {

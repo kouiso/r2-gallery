@@ -193,6 +193,89 @@ void main() {
     await tester.pump();
   });
 
+  testWidgets('ページを離れて同じ動画へ戻っても、切ったバックグラウンド再生を引き継ぐ', (tester) async {
+    final port = FakePlaybackPort();
+    final owner = PlaybackCoordinator(port);
+    final made = <FakeVideo>[];
+    Widget view() => MaterialApp(
+      home: Scaffold(
+        body: VideoView(
+          url: 'https://fixture.invalid/a.mp4',
+          playbackLibrary: 'a',
+          playbackKey: 'folder/one.mp4',
+          controllerFactory: (_) {
+            final v = FakeVideo();
+            made.add(v);
+            return v;
+          },
+          playbackCoordinator: owner,
+        ),
+      ),
+    );
+    await tester.pumpWidget(view());
+    await tester.pump();
+    await tester.pump();
+    final first = owner.current!;
+    await first.setBackgroundAllowed(false);
+    expect(first.backgroundAllowed, isFalse);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    await tester.pumpWidget(view());
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(made, hasLength(2));
+    final second = owner.current!;
+    expect(second, isNot(same(first)));
+    expect(second.backgroundAllowed, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('リトライで作り直しても、切ったバックグラウンド再生を引き継ぐ', (tester) async {
+    final port = FakePlaybackPort();
+    final owner = PlaybackCoordinator(port);
+    final made = <FakeVideo>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: VideoView(
+            url: 'https://fixture.invalid/a.mp4',
+            playbackLibrary: 'a',
+            playbackKey: 'folder/one.mp4',
+            controllerFactory: (_) {
+              final v = FakeVideo();
+              made.add(v);
+              return v;
+            },
+            playbackCoordinator: owner,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    final first = owner.current!;
+    await first.setBackgroundAllowed(false);
+    expect(first.backgroundAllowed, isFalse);
+
+    final broken = made.single;
+    broken.value = broken.value.copyWith(errorDescription: 'lost connection');
+    await tester.pump();
+    expect(find.text('再生できませんでした'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.replay));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(made, hasLength(2));
+    final second = owner.current!;
+    expect(second, isNot(same(first)));
+    expect(second.backgroundAllowed, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
   testWidgets('非対応のOS操作を成功表示せず、基本再生を維持する', (tester) async {
     final port = FakePlaybackPort()..supported = false;
     final owner = PlaybackCoordinator(port);

@@ -90,12 +90,14 @@ class _Rig {
     Future<bool> Function()? authorize,
     Future<Duration?> Function()? budget,
     VoidCallback? relock,
+    String? backgroundPreferenceKey,
   }) {
     final session = owner.create(
       controller: _Video(this),
       authorize: authorize ?? () async => true,
       backgroundBudget: budget ?? () async => null,
       onRelock: relock ?? () {},
+      backgroundPreferenceKey: backgroundPreferenceKey,
     );
     sessions.add(session);
     return session;
@@ -158,6 +160,18 @@ void main() {
     await session.play();
     expect(session.controller.value.position, const Duration(seconds: 32));
     expect(rig.maximum, 1);
+  });
+
+  test('同じ媒体キーの新しいsessionは、切った背景再生を引き継ぐ', () async {
+    final first = rig.create(backgroundPreferenceKey: 'lib:one.mp4');
+    await first.initialize();
+    await first.setBackgroundAllowed(false);
+    await first.close();
+
+    final second = rig.create(backgroundPreferenceKey: 'lib:one.mp4');
+    expect(second.backgroundAllowed, isFalse);
+    final other = rig.create(backgroundPreferenceKey: 'lib:other.mp4');
+    expect(other.backgroundAllowed, isTrue);
   });
 
   test('背景再生に非対応なら既定値でも背面で止める', () async {

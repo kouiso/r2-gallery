@@ -285,6 +285,7 @@ class PlaybackBinding {
     required VideoPlayerController controller,
     required AppState? app,
     String? library,
+    String? mediaKey,
     PlaybackCoordinator? coordinator,
     bool Function()? canAccess,
   }) {
@@ -299,6 +300,11 @@ class PlaybackBinding {
                 account == app.offlineAccountId &&
                 app.connected &&
                 (app.locked || (lib != null && app.canReadOffline(lib)))));
+    // 署名URLではなく media そのものへ結び付ける。lib/key へ区切り文字が入っても
+    // 別の組と衝突しないよう、長さを前置した形にする。
+    final preferenceKey = lib != null && mediaKey != null
+        ? '${lib.length}:$lib$mediaKey'
+        : null;
     late PlaybackSession session;
     session = owner.create(
       controller: controller,
@@ -316,6 +322,7 @@ class PlaybackBinding {
       onPipBackground: () => app?.onBackground(),
       canEnterPip: () => app == null || !app.canLock || app.relockGraceMs > 0,
       isLocked: () => app?.locked ?? false,
+      backgroundPreferenceKey: preferenceKey,
     );
     void changed() => session.authorizationChanged(
       connectionChanged: !connectionValid(),

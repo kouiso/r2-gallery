@@ -31,7 +31,7 @@ argument-hint: "<PR番号またはURL>"
 
 ### bot のレビューの扱い
 
-- **bot のレビューの扱い**: Devin Review は起こさず、待たず、マージの条件にしない。マージの前に、今の head への「判定: must 0件」が、作った AI とは別のレビュー役から出ていて、反証役の異議が残っていない事が要る。判定は COMMENT でもよい。Approve は付けられる時に付け、無くても止めない。検査など、ほかの条件は変えない。手順 2d の相互確認が反証役の確かめに当たる。`Cross-review unavailable:` の回と、異議が残った回（unresolved が1以上）は数えない。数える回の 4a の COMMENT で MUST が 0 件の時は、本文に「判定: must 0件」の1行を書く。4b の COMMENT は、結論の行の「must 0 件」がこれに当たる。すでに付いている Devin Review と CodeRabbit の指摘は、重さを問わず全部に、直した commit か直さない理由を返信し、解決してからマージする。
+- **bot のレビューの扱い**: Devin Review は起こさず、待たず、マージの条件にしない。マージの前に、今の head への「判定: must 0件」が、作った AI とは別のレビュー役から出ていて、反証役の異議が残っていない事が要る。判定は COMMENT でもよい。Approve は付けられる時に付け、無くても止めない。検査など、ほかの条件は変えない。手順 2d の相互確認が反証役の確かめに当たる。`Cross-review unavailable:` の回と、異議が残った回（unresolved が1以上）は数えない。数える回の 4a の COMMENT で MUST が 0 件の時は、本文に「判定: must 0件」の1行を書く。4b の COMMENT は、結論の行の「must 0 件」がこれに当たる。MUST が1件以上の時は、どの回でも本文に「判定: must N件」の1行を書く。すでに付いている Devin Review と CodeRabbit の指摘は、重さを問わず全部に、直した commit か直さない理由を返信し、解決してからマージする。
 - レビュー担当は bot の指摘を入力として読み、判断は自分で書く。
 
 ## 文句が出たら、その場でこのファイルを直す（/bad を待たへん）
@@ -366,7 +366,7 @@ Before any review work, fetch each PR's linked Issue and exclude PRs that fail a
 | Filter | Exclude condition |
 | --- | --- |
 | PR `isDraft` | true → exclude (WIP) |
-| PR `reviewDecision` | `APPROVED` で、数えられる今の head への判定もある → exclude（判定が無ければ見る） |
+| 今の head への判定 | 下の「今の head への判定で外す」の表で決める（`reviewDecision` は問わない） |
 | Linked Issue project status | NOT `Code Review` → exclude (not ready) |
 
 Issue status fetch is a 2-step process: PR → linked Issue node ID → Issue's project items.
@@ -397,6 +397,27 @@ gh api graphql -f query='{
 }'
 ```
 
+**今の head への判定で外す**: 作った AI とは別のレビュー役が出した review のうち、`commit.oid` が今の `headRefOid` と同じで、`body` に下の印のどれかがある物を探し、一番新しい1つを見る。表は上から順に当て、最初に当てはまった行で決める。
+
+| 一番新しい review の印 | 扱い |
+| --- | --- |
+| 無い（review が無い・古い head への判定だけ・Approve だけで判定の行が無い） | 見る |
+| `Cross-review unavailable:` か「反証役: 未実施」のように、反証が未実施と書いてある（「判定: must 0件」が並んでいても、この行に当てる） | 外さない。2d を回せるようになっていれば、もう一度見る。まだ回せない時は同じ head に review を重ねず、「反証待ち」と報告する |
+| 「判定: must N件」（N は1以上）か `レビュアー異議あり:` | その review より後に作者の動きがあれば見る。無ければ外し、「作者待ち」と報告する |
+| 「判定: must 0件」か、結論の行の「must 0 件」 | 外す。マージの条件に数えられる判定が済んでいる |
+
+- 作者の動きは、PR の作者の名義で付いたスレッドか PR への書き込みと、PR の本文の更新。新しい commit が来た時は head が変わるので、表の1行目に当たる。
+- 作者とレビュー役が同じ名義の時は、レビュー役が出した物（review とそのインラインの指摘、出し直し、`@<author>` を付けた bot への返信）を作者の動きに数えない。bot の書き込みと、bot による本文の更新も数えない。
+- 今の判定がある事を分かったうえで、もう一度見るよう頼まれた PR は、この表では外さない。
+- 外した PR と「反証待ち」の PR は、番号と理由を1行ずつ報告する。
+
+```bash
+# 作者の動き: 上の review の submittedAt より後の物だけを見る
+gh api --paginate repos/<OWNER>/<REPO>/pulls/<PR_NUMBER>/comments --jq '.[] | [.user.login, .created_at, .pull_request_review_id, .in_reply_to_id, .body] | @json'
+gh api --paginate repos/<OWNER>/<REPO>/issues/<PR_NUMBER>/comments --jq '.[] | [.user.login, .created_at, .body] | @json'
+gh api graphql -f query='{ repository(owner:"<OWNER>", name:"<REPO>") { pullRequest(number: <PR_NUMBER>) { author { login } lastEditedAt editor { login } } } }'
+```
+
 **Exception**: a related-PR pair (Phase 0.5b) may include a Draft side. Report to kouiso for judgment instead of auto-adding.
 
 #### 0.5b — Related-PR autodetect (cross-repo)
@@ -423,6 +444,8 @@ Classify a found PR as a likely pair if ANY of:
 - Branch name match (e.g., `feature/723_welcome-time-sale` across native + api)
 - Same issue number `#NNN` in title/body
 - Same parent epic via `closingIssuesReferences` chain
+
+見つけた PR にも 0.5a の「今の head への判定で外す」を当てる。外れる PR はマージ順を見るためだけに表へ載せ、レビューはし直さない。
 
 **Surface ALL detected pairs to kouiso at scope confirmation** with a table:
 

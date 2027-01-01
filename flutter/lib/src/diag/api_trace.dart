@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'perf_log.dart';
 import 'trace.dart';
@@ -16,13 +17,34 @@ String dioErrorKind(DioException e) =>
         ? DioExceptionType.connectionError.name
         : e.type.name;
 
+/// Web 版が旧い Worker へ繋がった時、独自ヘッダを最初から足すと CORS の事前確認で
+/// 一覧取得そのものが止まる。応答に echo が見えた新しい Worker へだけヘッダを出す。
+class ApiTracePolicy {
+  ApiTracePolicy({bool? waitForServerEcho})
+      : _waitForServerEcho = waitForServerEcho ?? kIsWeb;
+
+  final bool _waitForServerEcho;
+  final Set<String> _supportedOrigins = {};
+
+  bool canSendTrace(Uri uri) =>
+      !_waitForServerEcho || _supportedOrigins.contains(uri.origin);
+
+  void observeResponse(Response? response) {
+    if (response == null) return;
+    if (response.headers.value(ApiTraceInterceptor.header) != null) {
+      _supportedOrigins.add(response.requestOptions.uri.origin);
+    }
+  }
+}
+
 /// Worker の API 呼び出しだけに Trace ID を付ける。
 /// 署名 URL の `/m/`・`/t/`・`/v/` は写真の key が path に出るため、ここでは記録しない。
 class ApiTraceInterceptor extends Interceptor {
-  ApiTraceInterceptor(this._endpoint);
+  ApiTraceInterceptor(this._endpoint, this._policy);
 
   static const header = 'x-r2g-trace-id';
   final String? Function() _endpoint;
+  final ApiTracePolicy _policy;
 
   bool _isApiPath(String path) =>
       RegExp(r'(^|/)(v1|access)/').hasMatch(path);
@@ -63,6 +85,11 @@ class ApiTraceInterceptor extends Interceptor {
       handler.next(options);
       return;
     }
+    if (!_policy.canSendTrace(options.uri)) {
+      options.headers.remove(header);
+      handler.next(options);
+      return;
+    }
     final trace = options.headers[header] is String
         ? options.headers[header] as String
         : newTraceId();
@@ -74,12 +101,14 @@ class ApiTraceInterceptor extends Interceptor {
 
   @override
   void onResponse(Response response, ResponseInterceptorHandler handler) {
+    _policy.observeResponse(response);
     _mark('api.done', response.requestOptions, status: response.statusCode);
     handler.next(response);
   }
 
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
+    _policy.observeResponse(err.response);
     final body = err.response?.data;
     _mark(
       'api.fail',

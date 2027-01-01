@@ -54,6 +54,7 @@ class FakeServer {
   int? failPart;
   Completer<void>? holdPut;
   final List<int> partNumbers = [];
+  final List<String?> multipartTraces = [];
   // このパートは本文を受けたまま返事をしない（送信中にアプリを消す場面を作る）
   int? stallPart;
   int stalls = 0;
@@ -234,6 +235,7 @@ class FakeServer {
     }
     if (p.endsWith('/objects/multipart') && r.method == 'POST') {
       multipartCreates++;
+      multipartTraces.add(r.headers.value('x-r2g-trace-id'));
       final b = jsonDecode(utf8.decode(await _body(r))) as Map<String, dynamic>;
       if (existingKeys.contains(b['key'])) return json({'error': 'exists'}, 409);
       final id = 'u${++_uploads}';
@@ -241,6 +243,7 @@ class FakeServer {
       return json({'uploadId': id});
     }
     if (p.endsWith('/objects/multipart/part') && r.method == 'PUT') {
+      multipartTraces.add(r.headers.value('x-r2g-trace-id'));
       final body = await _body(r);
       if (r.uri.queryParameters['part'] == '$failPart') {
         res.statusCode = 500;
@@ -282,6 +285,7 @@ class FakeServer {
       return json({'partNumber': n, 'etag': 'e$n'});
     }
     if (p.endsWith('/objects/multipart/complete')) {
+      multipartTraces.add(r.headers.value('x-r2g-trace-id'));
       final b = jsonDecode(utf8.decode(await _body(r))) as Map<String, dynamic>;
       final session = _parts[b['uploadId']];
       if (session == null) return json({'error': 'NoSuchUpload'}, 400);
@@ -1778,6 +1782,9 @@ void main() {
       await settle(q);
       expect(q.tasks.single.status, WebTaskStatus.done, reason: q.tasks.single.error);
       expect(s.multipartCreates, 1);
+      expect(s.multipartTraces, isNotEmpty);
+      expect(s.multipartTraces.first, matches(r'^[A-Za-z0-9_-]{16,80}$'));
+      expect(s.multipartTraces, everyElement(s.multipartTraces.first));
     });
 
     test('続きから送った物の保存結果が不正でも、作り直して送り直さない', () async {

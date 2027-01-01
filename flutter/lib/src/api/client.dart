@@ -40,17 +40,19 @@ class TooLargeError implements Exception {
 /// worker API クライアント。KMP版 ApiClient.kt と同等のエンドポイント群。
 class ApiClient {
   /// [dio] と [retryDelay] はテストで通信を差し替え・待ち時間を縮めるための口。
-  ApiClient({Dio? dio, this.retryDelay = const Duration(milliseconds: 300)})
-      : _dio = dio ??
+  ApiClient({Dio? dio, this.retryDelay = const Duration(milliseconds: 300), ApiTracePolicy? tracePolicy})
+      : tracePolicy = tracePolicy ?? ApiTracePolicy(),
+        _dio = dio ??
             Dio(BaseOptions(
               connectTimeout: const Duration(seconds: 15),
               // 大きい動画をワーカー越しにPUTする経路があるので受け側は長めに取る
               receiveTimeout: const Duration(minutes: 5),
               sendTimeout: const Duration(minutes: 5),
             )) {
-    _dio.interceptors.add(ApiTraceInterceptor(() => conn?.endpoint));
+    _dio.interceptors.add(ApiTraceInterceptor(() => conn?.endpoint, this.tracePolicy));
   }
 
+  final ApiTracePolicy tracePolicy;
   Connection? conn;
 
   final Dio _dio;
@@ -706,8 +708,10 @@ class ApiClient {
 
   /// 続きから送る呼び手向けの完了。保存された大きさが [size] と違えば [unverifiedUpload]。
   Future<void> completeMultipartVerified(String libId, String key,
-          String uploadId, List<Map<String, dynamic>> parts, int size) =>
-      _multipartComplete(libId, key, uploadId, parts, expectedSize: size);
+          String uploadId, List<Map<String, dynamic>> parts, int size,
+          {String? trace}) =>
+      _multipartComplete(libId, key, uploadId, parts,
+          expectedSize: size, trace: trace);
 
   /// 大きいファイルは multipart で分割アップ（R2 の最小パート 5MB に合わせる）。
   Future<void> putLargeObject(

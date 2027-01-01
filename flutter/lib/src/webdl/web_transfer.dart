@@ -1226,8 +1226,8 @@ class WebTransferQueue extends ChangeNotifier {
           t.loaded = 0;
         },
         // 一括で送る時（putFile）と同じく、保存された大きさを確かめてから完了にする
-        complete: (id, parts) => api.completeMultipartVerified(
-            t.lib, key, id, [for (final p in parts) p.toJson()], size),
+        complete: (id, parts) =>
+            transfer.multipartComplete(t.lib, key, id, parts, expectedSize: size),
         cancelToken: token,
       );
     } finally {

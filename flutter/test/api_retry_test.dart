@@ -5,11 +5,13 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:r2_gallery/src/api/client.dart';
 import 'package:r2_gallery/src/api/models.dart';
+import 'package:r2_gallery/src/diag/api_trace.dart';
 
 /// 呼ばれたメソッドを記録し、あらかじめ並べた応答（例外 or ステータス）を順に返す。
 class _ScriptedAdapter implements HttpClientAdapter {
-  _ScriptedAdapter(this.script);
+  _ScriptedAdapter(this.script, {this.echoTrace = false});
   final List<Object> script;
+  final bool echoTrace;
   final List<String> methods = [];
   final List<String?> traces = [];
 
@@ -27,6 +29,7 @@ class _ScriptedAdapter implements HttpClientAdapter {
         step,
         headers: {
           Headers.contentTypeHeader: [Headers.jsonContentType],
+          if (echoTrace) 'x-r2g-trace-id': ['server-trace'],
         },
       );
     }
@@ -170,6 +173,35 @@ void main() {
     expect(adapter.traces[0], matches(r'^[A-Za-z0-9_-]{16,80}$'));
     expect(adapter.traces[1], adapter.traces[0]);
     expect(adapter.traces[2], adapter.traces[0]);
+  });
+
+  test('Web 互換待ちでは echo が見えるまで Trace ID を送らず、見えた後は付ける', () async {
+    final adapter = _ScriptedAdapter([200, 200], echoTrace: true);
+    final api = ApiClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      retryDelay: Duration.zero,
+      tracePolicy: ApiTracePolicy(waitForServerEcho: true),
+    )..setConnection(const Connection('https://w.example', 'tk'));
+
+    await api.libraries();
+    await api.libraries();
+
+    expect(adapter.traces[0], isNull);
+    expect(adapter.traces[1], matches(r'^[A-Za-z0-9_-]{16,80}$'));
+  });
+
+  test('Web 互換待ちで echo の無い旧 Worker へは Trace ID を付けない', () async {
+    final adapter = _ScriptedAdapter([200, 200]);
+    final api = ApiClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      retryDelay: Duration.zero,
+      tracePolicy: ApiTracePolicy(waitForServerEcho: true),
+    )..setConnection(const Connection('https://w.example', 'tk'));
+
+    await api.libraries();
+    await api.libraries();
+
+    expect(adapter.traces, [isNull, isNull]);
   });
 
   test('接続確認にも Trace ID を付ける', () async {

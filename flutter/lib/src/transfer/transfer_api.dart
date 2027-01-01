@@ -31,7 +31,8 @@ abstract class TransferApi {
       Uint8List bytes,
       {CancelToken? cancelToken, void Function(int sent)? onProgress});
   Future<void> multipartComplete(
-      String lib, String key, String uploadId, List<UploadPart> parts);
+      String lib, String key, String uploadId, List<UploadPart> parts,
+      {int? expectedSize});
   Future<void> multipartAbort(String lib, String key, String uploadId);
 
   /// 積んだ時の接続へ abort を送る。行が覚えている接続に送るのが正しいので、
@@ -76,7 +77,7 @@ class ApiClientTransferApi implements TransferApi {
               receiveTimeout: const Duration(minutes: 5),
               sendTimeout: const Duration(minutes: 5),
             )) {
-    _dio.interceptors.add(ApiTraceInterceptor(() => api.conn?.endpoint));
+    _dio.interceptors.add(ApiTraceInterceptor(() => api.conn?.endpoint, api.tracePolicy));
   }
 
   final ApiClient api;
@@ -169,32 +170,40 @@ class ApiClientTransferApi implements TransferApi {
 
   @override
   Future<void> multipartComplete(
-      String lib, String key, String uploadId, List<UploadPart> parts) async {
-    await _postJson('${_base(lib)}/objects/multipart/complete', {
-      'key': key,
-      'uploadId': uploadId,
-      'parts': [for (final p in parts) p.toJson()],
-    }, trace: _traceByUploadId.putIfAbsent(uploadId, newTraceId));
+      String lib, String key, String uploadId, List<UploadPart> parts,
+      {int? expectedSize}) async {
+    final trace = _traceByUploadId.putIfAbsent(uploadId, newTraceId);
+    if (expectedSize != null) {
+      await api.completeMultipartVerified(lib, key, uploadId,
+          [for (final p in parts) p.toJson()], expectedSize,
+          trace: trace);
+    } else {
+      await _postJson('${_base(lib)}/objects/multipart/complete', {
+        'key': key,
+        'uploadId': uploadId,
+        'parts': [for (final p in parts) p.toJson()],
+      }, trace: trace);
+    }
     _traceByUploadId.remove(uploadId);
   }
 
   @override
   Future<void> multipartAbort(String lib, String key, String uploadId) async {
+    final trace = _traceByUploadId.remove(uploadId) ?? newTraceId();
     await _postJson('${_base(lib)}/objects/multipart/abort',
-        {'key': key, 'uploadId': uploadId},
-        trace: _traceByUploadId.putIfAbsent(uploadId, newTraceId));
-    _traceByUploadId.remove(uploadId);
+        {'key': key, 'uploadId': uploadId}, trace: trace);
   }
 
   @override
   Future<void> multipartAbortOn(String endpoint, String token, String lib,
       String key, String uploadId) async {
     final conn = Connection(endpoint, token);
+    final trace = _traceByUploadId.remove(uploadId) ?? newTraceId();
     await _postJsonConn(
         conn,
         '${conn.endpoint}/v1/${Uri.encodeComponent(lib)}/objects/multipart/abort',
         {'key': key, 'uploadId': uploadId},
-        trace: _traceByUploadId.putIfAbsent(uploadId, newTraceId));
+        trace: trace);
   }
 
   @override

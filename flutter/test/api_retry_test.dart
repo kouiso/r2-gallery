@@ -305,6 +305,11 @@ void main() {
     expect(adapter.traces[0], matches(r'^[A-Za-z0-9_-]{16,80}$'));
   });
 
+  test('壊れた接続先文字列でも診断の正規化は API 呼び出しを止めない', () {
+    expect(normalizeTraceEndpoint('http://[::1'), 'http://[::1');
+    expect(normalizeTraceEndpoint('https://W.EXAMPLE:443/'), 'https://w.example');
+  });
+
   test('接続先がパス付きでも Worker API に Trace ID を付ける', () async {
     final adapter = _ScriptedAdapter([200]);
     final api = ApiClient(dio: Dio()..httpClientAdapter = adapter)

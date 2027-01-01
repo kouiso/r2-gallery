@@ -42,7 +42,9 @@ class ApiTracePolicy {
 String normalizeTraceEndpoint(String endpoint) {
   // 大文字の host や既定 port は Uri が正規形へ落とす。生の接続先文字列のまま比べると、
   // 同じ Worker なのに API と判定できず互換待ちのヘッダだけが残る
-  final normalized = Uri.parse(endpoint).toString();
+  // 壊れた接続先の判定で診断が本処理を止めないよう、解釈できない文字列は生のまま比較へ残す
+  final parsed = Uri.tryParse(endpoint);
+  final normalized = parsed == null ? endpoint : parsed.toString();
   return normalized.replaceAll(RegExp(r'/+$'), '');
 }
 

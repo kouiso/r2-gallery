@@ -227,7 +227,6 @@ cosmetic issues written in MUST-tone AND real mischarge bugs tagged medium.
   Pre-existing debt is NEVER MUST: propose separately as follow-up (§2.1).
 - f. 画面・API・CLI・CI の設定など動きが変わる PR で、今の版（head）で撮った実機か実行の証拠が PR 本文かコメントに無い。証拠の形は、前後の動きは動画、静止点は注釈つきの画像、CLI・CI はログ。
 - g. 使う人に見える物（画面・文言・リンク・通知・操作の手順・制限）か、後で手入れが要る物（設定項目・CI を止める検査・hook・決まり）を、出どころの無いまま足す・変える・外す。見方は Appendix A の「根拠の無い変更」。
-- h. Appendix A の「テストを書く・直す・消す基準」に反する。当たるのは、振る舞いを変えたのにテストも「要らない理由」も無い物と、落ちるテストを消す・`skip`・期待値を弱めるで通した物。
 
 **SUGGEST gate (kouiso 2026-07-23) — emit ONLY when ALL THREE hold:**
 1. Introduced by THIS PR's diff (PR起因) — never pre-existing code
@@ -1067,8 +1066,8 @@ PR そのものへの指摘（本文・タイトル・テンプレ・証跡・is
 
 | Try in order | Catalog source |
 | --- | --- |
-| `[MUST]` | BUG / SECURITY / TYPE-UNSAFE / TYPE-NONULL-ASSERT / TYPE-LOOSE / STYLE-ENUM / STYLE-NO-DESTRUCT / PERF-NAMED / DESIGN-DEEP-NEST / DESIGN-WRONG-CONTROL / DESIGN-WRONG-COLLECTION / DESIGN-DUPLICATION / MAINTAIN-MAGIC-NUM-5 / STYLE-RETURNVAL-MISUSE / CONFLICT-ARTIFACT / UNGROUNDED-CHANGE（MUST の g） / TEST-STANDARD（MUST の h） / EVIDENCE-MISSING（Severity Decision Tree の MUST の f。この一覧に無くても落とさない） |
-| `[SHOULD]` | DESIGN-EXTRACT-FUNCTION / DESIGN-COMMON-EXTRACT-2 / PERF-OPTIONAL / NAMING-IMPROVEMENT |
+| `[MUST]` | BUG / SECURITY / TYPE-UNSAFE / TYPE-NONULL-ASSERT / TYPE-LOOSE / STYLE-ENUM / STYLE-NO-DESTRUCT / PERF-NAMED / DESIGN-DEEP-NEST / DESIGN-WRONG-CONTROL / DESIGN-WRONG-COLLECTION / DESIGN-DUPLICATION / MAINTAIN-MAGIC-NUM-5 / STYLE-RETURNVAL-MISUSE / CONFLICT-ARTIFACT / UNGROUNDED-CHANGE（MUST の g） / EVIDENCE-MISSING（Severity Decision Tree の MUST の f。この一覧に無くても落とさない） |
+| `[SHOULD]` | DESIGN-EXTRACT-FUNCTION / DESIGN-COMMON-EXTRACT-2 / PERF-OPTIONAL / NAMING-IMPROVEMENT / TEST-STANDARD（Appendix A の「テストを書く・直す・消す基準」に反する物） |
 | `[SUGGEST]` | STYLE-HOIST-ARROW / MAINTAIN-MAGIC-NUM-2 / STATE-MGMT / CLEANUP-LEAK / CATCH-SWALLOW |
 | `[Q]` | intent-unclear |
 | `[IMO]` | alternative-style AND reviewee is education-target (account age < 6 months OR merged-PR count < 10 — `gh api .../users/<login>` + `gh search prs`) |

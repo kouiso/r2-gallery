@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -202,6 +203,31 @@ void main() {
     await api.libraries();
 
     expect(adapter.traces, [isNull, isNull]);
+  });
+
+  test('Web 互換待ちでは大文字 host と既定 port の揺れでも Trace ID を外す', () async {
+    final adapter = _ScriptedAdapter([200]);
+    final api = ApiClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      retryDelay: Duration.zero,
+      tracePolicy: ApiTracePolicy(waitForServerEcho: true),
+    )..setConnection(const Connection('https://W.EXAMPLE:443', 'tk'));
+
+    await api.libraries();
+
+    expect(adapter.traces, [isNull]);
+  });
+
+  test('写真の key に API と同名の区間があっても署名取得へ Trace ID を付けない', () async {
+    final adapter = _ScriptedAdapter([200]);
+    final api = ApiClient(dio: Dio()..httpClientAdapter = adapter)
+      ..setConnection(const Connection('https://w.example', 'tk'));
+    final out = File('${Directory.systemTemp.path}/r2-signed-media-test.bin');
+
+    await api.downloadToFile(
+        'https://w.example/m/lib/folder/v1/photo.jpg', out.path);
+
+    expect(adapter.traces, [isNull]);
   });
 
   test('Web 互換確認は同じ origin でも接続先の path ごとに分ける', () async {

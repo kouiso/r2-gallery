@@ -39,8 +39,12 @@ class ApiTracePolicy {
   }
 }
 
-String normalizeTraceEndpoint(String endpoint) =>
-    endpoint.replaceAll(RegExp(r'/+$'), '');
+String normalizeTraceEndpoint(String endpoint) {
+  // 大文字の host や既定 port は Uri が正規形へ落とす。生の接続先文字列のまま比べると、
+  // 同じ Worker なのに API と判定できず互換待ちのヘッダだけが残る
+  final normalized = Uri.parse(endpoint).toString();
+  return normalized.replaceAll(RegExp(r'/+$'), '');
+}
 
 /// Worker の API 呼び出しだけに Trace ID を付ける。
 /// 署名 URL の `/m/`・`/t/`・`/v/` は写真の key が path に出るため、ここでは記録しない。
@@ -50,9 +54,6 @@ class ApiTraceInterceptor extends Interceptor {
   static const header = 'x-r2g-trace-id';
   final String? Function() _endpoint;
   final ApiTracePolicy _policy;
-
-  bool _isApiPath(String path) =>
-      RegExp(r'(^|/)(v1|access)/').hasMatch(path);
 
   String? _targetEndpoint(RequestOptions options) {
     final explicit = options.extra['r2gTraceEndpoint'];
@@ -66,7 +67,14 @@ class ApiTraceInterceptor extends Interceptor {
     // API と判定できず、実際の送信だけ記録から抜ける
     final url = options.uri.toString();
     if (url != endpoint && !url.startsWith('$endpoint/')) return false;
-    return _isApiPath(options.uri.path);
+    // 署名 media の key は `v1` や `access` という区間を含められる。path 全体を探すと
+    // 写真の key を診断ログへ残すので、接続先を外した先頭の API 区間だけを見る
+    final rest = url == endpoint ? '' : url.substring(endpoint.length);
+    final path = rest.replaceFirst(RegExp(r'^/+'), '/');
+    return path == '/v1' ||
+        path.startsWith('/v1/') ||
+        path == '/access' ||
+        path.startsWith('/access/');
   }
 
   void _mark(String ev, RequestOptions options,

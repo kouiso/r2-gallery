@@ -67,6 +67,7 @@ import { bucketFor } from "./lib/env";
 import { rebuildAllCatalogs } from "./lib/catalog";
 import { ALLOWED_METHODS, corsHeaders, HttpError, isAuthorized, json } from "./lib/http";
 import { purgeTrash } from "./lib/objects";
+import { TRACE_HEADER, traceIdFrom, traceLog, tracePath } from "./lib/trace";
 import { handleDuplicates, handleDuplicateScan, handleObjectsCheck } from "./routes/duplicates";
 import { handleMedia } from "./routes/media";
 import {
@@ -106,7 +107,7 @@ import {
 export type { Env } from "./lib/env";
 export { forbiddenHost } from "./lib/import";
 
-const app = new Hono<{ Bindings: Env }>();
+const app = new Hono<{ Bindings: Env; Variables: { trace: string } }>();
 
 app.onError((e) => {
   if (e instanceof HttpError) return json({ error: e.code }, e.status);
@@ -127,6 +128,47 @@ app.use("*", async (c, next) => {
     return json({ error: "method" }, 405);
   }
   return next();
+});
+
+// 1回の API 呼び出しをアプリ側の `r2g.perf` と結ぶ記録。key は query/body にあるので path だけを残す。
+app.use("*", async (c, next) => {
+  const trace = traceIdFrom(c.req.raw);
+  c.set("trace", trace);
+  const started = Date.now();
+  let status: number;
+  let error: string | undefined;
+  try {
+    await next();
+    status = c.res.status;
+  } catch (e) {
+    status = e instanceof HttpError ? e.status : 500;
+    error = e instanceof HttpError ? e.code : "internal";
+    traceLog("http", {
+      trace,
+      method: c.req.method,
+      path: tracePath(new URL(c.req.url).pathname),
+      status,
+      ms: Date.now() - started,
+      error,
+    });
+    throw e;
+  }
+  c.header(TRACE_HEADER, trace);
+  if (status >= 400) {
+    const body = (await c.res
+      .clone()
+      .json()
+      .catch(() => null)) as { error?: unknown } | null;
+    if (typeof body?.error === "string") error = body.error;
+  }
+  traceLog("http", {
+    trace,
+    method: c.req.method,
+    path: tracePath(new URL(c.req.url).pathname),
+    status,
+    ms: Date.now() - started,
+    ...(error ? { error } : {}),
+  });
 });
 
 // Public routes: signed media/thumb and health — no bearer needed.
@@ -253,7 +295,9 @@ app.put("/v1/:lib/thumb", (c) =>
 );
 app.post("/v1/:lib/objects/import", (c) => handleImportRoute(c.req.raw, c.env, c.req.param("lib")));
 app.put("/v1/:lib/title", (c) => handleTitlePut(c.req.raw, c.env, c.req.param("lib")));
-app.post("/v1/:lib/title/suggest", (c) => handleTitleSuggest(c.req.raw, c.env, c.req.param("lib")));
+app.post("/v1/:lib/title/suggest", (c) =>
+  handleTitleSuggest(c.req.raw, c.env, c.req.param("lib"), c.get("trace")),
+);
 app.post("/v1/ops/copy", (c) => handleCopyMove(c.req.raw, c.env, "copy"));
 app.post("/v1/ops/move", (c) => handleCopyMove(c.req.raw, c.env, "move"));
 app.post("/v1/:lib/ops/:action{mkdir|trash|restore}", (c) =>

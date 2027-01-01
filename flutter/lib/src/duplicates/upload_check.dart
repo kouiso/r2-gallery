@@ -112,7 +112,7 @@ Future<UploadCheckOutcome> runUploadCheck({
     try {
       hashes[i] = await hasher(sources[i]);
     } on Exception catch (e) {
-      debugPrint('upload duplicate hash failed for ${sources[i].name}: $e');
+      debugPrint('upload duplicate hash failed: $e');
       unresolved.add(i);
     }
   }

@@ -1,0 +1,87 @@
+import { SELF } from "cloudflare:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { tracePath } from "./lib/trace";
+
+const ORIGIN = "https://trace.test";
+
+function api(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  headers.set("authorization", "Bearer test-access-token");
+  return SELF.fetch(`${ORIGIN}${path}`, { ...init, headers });
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("Trace ID", () => {
+  it("安全な inbound ID を応答へ返し、Worker の記録でも同じ ID・状態・時間を出す", async () => {
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const trace = "trace-test_123456";
+    const res = await api("/v1/libraries", { headers: { "x-r2g-trace-id": trace } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-r2g-trace-id")).toBe(trace);
+
+    const line = spy.mock.calls
+      .map((args) => String(args[0]))
+      .find((v) => v.startsWith("r2g.trace ") && v.includes(trace));
+    expect(line).toBeDefined();
+    const j = JSON.parse(line!.slice("r2g.trace ".length)) as Record<string, unknown>;
+    expect(j.v).toBe(1);
+    expect(j.src).toBe("worker");
+    expect(j.ev).toBe("http");
+    expect(j.at).toEqual(expect.any(Number));
+    expect(j.method).toBe("GET");
+    expect(j.path).toBe("/v1/libraries");
+    expect(j.status).toBe(200);
+    expect(j.ms).toEqual(expect.any(Number));
+    expect(j.trace).toBe(trace);
+  });
+
+  it("例外で返す API エラーにも同じ Trace ID を返し、失敗種別を記録する", async () => {
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const trace = "trace-error-123456";
+    const res = await api("/v1/a/title", {
+      method: "PUT",
+      headers: { "x-r2g-trace-id": trace, "content-type": "application/json" },
+      body: "{",
+    });
+    expect(res.status).toBe(400);
+    expect(res.headers.get("x-r2g-trace-id")).toBe(trace);
+    const line = spy.mock.calls
+      .map((args) => String(args[0]))
+      .find((v) => v.startsWith("r2g.trace ") && v.includes(trace) && v.includes('"ev":"http"'));
+    expect(line).toBeDefined();
+    const j = JSON.parse(line!.slice("r2g.trace ".length)) as Record<string, unknown>;
+    expect(j.status).toBe(400);
+    expect(j.error).toBe("bad_json");
+  });
+
+  it("不正な inbound ID は引き継がず、新しい安全な ID を返す", async () => {
+    const res = await api("/v1/libraries", {
+      headers: { "x-r2g-trace-id": "bad id with space" },
+    });
+    const trace = res.headers.get("x-r2g-trace-id");
+    expect(trace).toMatch(/^[A-Za-z0-9_-]{16,80}$/);
+    expect(trace).not.toBe("bad id with space");
+  });
+
+  it("CORS の事前確認で Trace ID ヘッダを通す", async () => {
+    const res = await SELF.fetch(`${ORIGIN}/v1/libraries`, {
+      method: "OPTIONS",
+      headers: {
+        origin: "https://app.example",
+        "access-control-request-method": "GET",
+        "access-control-request-headers": "authorization, x-r2g-trace-id",
+      },
+    });
+    expect(res.headers.get("access-control-allow-headers")).toContain("x-r2g-trace-id");
+    expect(res.headers.get("access-control-expose-headers")).toContain("x-r2g-trace-id");
+  });
+
+  it("media の path は写真の key を残さない", () => {
+    expect(tracePath("/m/a/private/photo.jpg")).toBe("/m/:lib/:key");
+    expect(tracePath("/t/a/private/photo.jpg.webp")).toBe("/t/:lib/:key");
+    expect(tracePath("/v/a/private/movie.mp4")).toBe("/v/:lib/:key");
+    expect(tracePath("/v1/a/folders")).toBe("/v1/a/folders");
+  });
+});

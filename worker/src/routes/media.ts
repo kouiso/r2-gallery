@@ -117,7 +117,7 @@ export async function handleMedia(
             await journalBestEffort(env, lib, { thumb: [key], thumbEtags: { [key]: stored.etag } });
           }
         } catch (e) {
-          console.error("thumb_store_failed", lib, key, e);
+          console.error("thumb_store_failed", lib, e);
         }
         return jpegResponse(copy, "t", orig.etag);
       }

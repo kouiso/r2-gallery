@@ -354,7 +354,7 @@ export async function recordHashBestEffort(
   try {
     await appendHashes(env, lib, { [key]: rec });
   } catch (e) {
-    console.error("hash_record_failed", lib, key, e);
+    console.error("hash_record_failed", lib, e);
   }
 }
 
@@ -371,7 +371,7 @@ export async function dropHashBestEffort(
       delete d.items[key];
     });
   } catch (e) {
-    console.error("hash_drop_failed", lib, key, e);
+    console.error("hash_drop_failed", lib, e);
   }
 }
 

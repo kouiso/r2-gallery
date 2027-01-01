@@ -13,6 +13,7 @@ class _ThumbAdapter implements HttpClientAdapter {
   _ThumbAdapter(this.statuses);
   final List<int> statuses;
   final List<String?> contentTypes = [];
+  final List<String?> traces = [];
 
   @override
   Future<ResponseBody> fetch(
@@ -24,6 +25,7 @@ class _ThumbAdapter implements HttpClientAdapter {
     contentTypes.add(
       options.headers['Content-Type']?.toString() ?? options.contentType,
     );
+    traces.add(options.headers['x-r2g-trace-id'] as String?);
     final status = statuses[contentTypes.length - 1];
     return ResponseBody.fromString(
       jsonEncode({'ok': true}),
@@ -96,6 +98,9 @@ void main() {
     final (api, adapter) = _client([415, 201]);
     await api.putThumb('review', 'a.jpg', _jpeg);
     expect(adapter.contentTypes, ['image/jpeg', 'image/webp']);
+    expect(adapter.traces.length, 2);
+    expect(adapter.traces[0], matches(r'^[A-Za-z0-9_-]{16,80}$'));
+    expect(adapter.traces[1], adapter.traces[0]);
   });
 
   test('WEBP が 415 で断られたら送り直さず失敗にする', () async {

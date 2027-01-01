@@ -147,7 +147,7 @@ class ApiSignatureSource implements SignatureSource {
         bytes = await _cachedIfCurrent(url, t.thumbEtag);
       } on Object catch (e) {
         // 置き場が壊れていても通信で取れば済む
-        debugPrint('signature cache read failed: ${t.key}: $e');
+        debugPrint('signature cache read failed: $e');
       }
     }
     if (bytes == null || bytes.isEmpty) {
@@ -180,7 +180,7 @@ class ApiSignatureSource implements SignatureSource {
         current = await _thumbVersion(url);
       } on Object catch (e) {
         // 版を確かめられない時は置き場を使わず取り直す
-        debugPrint('signature thumb version check failed: $url: $e');
+        debugPrint('signature thumb version check failed: $e');
         return null;
       }
     }
@@ -213,7 +213,7 @@ class ApiSignatureSource implements SignatureSource {
       try {
         await api.putThumb(t.item.lib ?? lib, t.key, jpeg);
       } on Object catch (e) {
-        debugPrint('signature thumb put failed: ${t.key}: $e');
+        debugPrint('signature thumb put failed: $e');
       }
     }
     // 置いたサムネと同じバイト列から作る。原本を直接数えると、後で他の端末がサムネから作った署名とずれる

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter/scheduler.dart';
 
+import 'diag_log.dart';
 import 'perf_rss_stub.dart' if (dart.library.io) 'perf_rss_io.dart' as rss;
 
 /// 実機の計測口。`--dart-define=R2_PERF_LOG=true` のビルドだけ logcat に
@@ -18,15 +19,15 @@ class PerfLog {
 
   static final Stopwatch _clock = Stopwatch()..start();
 
-  /// 1 行: `r2g.perf {"t":<main からの ms>,"ev":"<name>",...fields}`。
+  /// 1 行: `r2g.perf` に共通 envelope（`v`・`src`・`ev`・`at`）と
+  /// `t`（main からの ms）を乗せた JSON。
   /// enabled が false なら何もしない。
   static void mark(String ev, [Map<String, Object?> fields = const {}]) {
     if (!enabled) return;
-    final payload = <String, Object?>{
+    final payload = diagEnvelope('app', ev, {
       't': _clock.elapsedMilliseconds,
-      'ev': ev,
       ...fields,
-    };
+    });
     debugPrint('r2g.perf ${jsonEncode(payload)}');
   }
 

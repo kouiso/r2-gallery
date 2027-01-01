@@ -89,7 +89,7 @@ export async function moveTitleBestEffort(
       delete m[fromKey];
     });
   } catch (e) {
-    console.error("title_move_failed", fromLib, fromKey, e);
+    console.error("title_move_failed", fromLib, e);
   }
 }
 

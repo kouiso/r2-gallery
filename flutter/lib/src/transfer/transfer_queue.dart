@@ -1472,7 +1472,7 @@ class TransferQueue extends ChangeNotifier {
       debugPrint('staged upload not removed: $e');
     } on TimeoutException {
       // 残ったファイルは次の起動時の掃除に任せる
-      debugPrint('staged upload delete timed out: $p');
+      debugPrint('staged upload delete timed out');
     }
   }
 

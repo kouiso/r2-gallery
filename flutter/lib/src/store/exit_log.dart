@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../diag/diag_log.dart';
+
 /// 前回までの終了理由の1件。Android の ApplicationExitInfo と同じ欄を持つ。
 /// ANR とネイティブの異常終了の時だけ trace にスタックの先頭が入る。
 /// 低メモリの終了にはスタックが無い（#1 作業1）
@@ -135,7 +137,8 @@ class ExitLog {
       await tmp.rename(file.path);
       // releases 版の私的な領域は adb から読めないので、行は logcat にも出す
       for (final r in added) {
-        final line = r.toJson()..remove('trace');
+        final fields = r.toJson()..remove('trace');
+        final line = diagEnvelope('app', 'exit', fields, at: r.timestamp);
         debugPrint('r2g.exit ${jsonEncode(line)}');
       }
     } catch (e) {

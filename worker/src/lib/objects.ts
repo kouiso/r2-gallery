@@ -112,7 +112,7 @@ async function deleteLeftover(bucket: R2Bucket, key: string): Promise<void> {
       await bucket.delete(key);
       return;
     } catch (e) {
-      console.error("trash_leftover_delete_failed", key, e);
+      console.error("trash_leftover_delete_failed", e);
     }
   }
 }
@@ -180,7 +180,7 @@ export async function dropThumbBestEffort(env: Env, lib: string, key: string): P
   try {
     await deleteThumb(env, lib, key);
   } catch (e) {
-    console.error("thumb_delete_failed", lib, key, e);
+    console.error("thumb_delete_failed", lib, e);
   }
 }
 

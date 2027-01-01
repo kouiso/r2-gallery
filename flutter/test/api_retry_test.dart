@@ -11,11 +11,13 @@ class _ScriptedAdapter implements HttpClientAdapter {
   _ScriptedAdapter(this.script);
   final List<Object> script;
   final List<String> methods = [];
+  final List<String?> traces = [];
 
   @override
   Future<ResponseBody> fetch(RequestOptions options,
       Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
     methods.add(options.method);
+    traces.add(options.headers['x-r2g-trace-id'] as String?);
     final step = script.length >= methods.length
         ? script[methods.length - 1]
         : script.last;
@@ -30,6 +32,42 @@ class _ScriptedAdapter implements HttpClientAdapter {
     }
     throw DioException.connectionError(
         requestOptions: options, reason: 'boom');
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+
+class _MultipartAdapter implements HttpClientAdapter {
+  final List<String?> traces = [];
+  final List<String> paths = [];
+
+  @override
+  Future<ResponseBody> fetch(RequestOptions options,
+      Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
+    await requestStream?.drain<void>();
+    traces.add(options.headers['x-r2g-trace-id'] as String?);
+    paths.add('${options.method} ${options.uri.path}');
+    final Object body = switch (options.method) {
+      'POST' when options.uri.path.endsWith('/multipart') => {'uploadId': 'u'},
+      'PUT' when options.uri.path.endsWith('/multipart/part') => {
+          'partNumber': 1,
+          'etag': 'e',
+        },
+      'POST' when options.uri.path.endsWith('/multipart/complete') => {
+          'key': 'movie.mp4',
+          'size': 3,
+        },
+      _ => <String, Object>{},
+    };
+    return ResponseBody.fromString(
+      jsonEncode(body),
+      200,
+      headers: {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
+      },
+    );
   }
 
   @override
@@ -91,4 +129,55 @@ void main() {
     expect(adapter.methods, ['PUT']);
     expect(adapter2.methods, ['PUT']);
   });
+
+  test('Worker への呼び出しには Trace ID を付け、GET の再試行では同じ ID を使う', () async {
+    final (api, adapter) = _client([_fail, 200]);
+    await api.libraries();
+    expect(adapter.traces.length, 2);
+    expect(adapter.traces[0], matches(r'^[A-Za-z0-9_-]{16,80}$'));
+    expect(adapter.traces[1], adapter.traces[0]);
+  });
+
+  test('POST と PUT にも Trace ID を付ける', () async {
+    final (api, adapter) = _client([200, 200]);
+    try {
+      await api.trash('review', 'a.jpg');
+    } catch (_) {}
+    try {
+      await api.putThumb('review', 'a.jpg', Uint8List.fromList([1, 2, 3]));
+    } catch (_) {}
+    expect(adapter.traces.length, 2);
+    expect(adapter.traces[0], matches(r'^[A-Za-z0-9_-]{16,80}$'));
+    expect(adapter.traces[1], matches(r'^[A-Za-z0-9_-]{16,80}$'));
+  });
+
+  test('大きい物の multipart 送信は create・part・complete を同じ Trace ID で追う', () async {
+    final adapter = _MultipartAdapter();
+    final api = ApiClient(dio: Dio()..httpClientAdapter = adapter)
+      ..setConnection(const Connection('https://w.example', 'tk'));
+    await api.putLargeObject(
+      'review',
+      'movie.mp4',
+      Uint8List.fromList([1, 2, 3]),
+      'video/mp4',
+    );
+    expect(adapter.paths, [
+      'POST /v1/review/objects/multipart',
+      'PUT /v1/review/objects/multipart/part',
+      'POST /v1/review/objects/multipart/complete',
+    ]);
+    expect(adapter.traces.length, 3);
+    expect(adapter.traces[0], matches(r'^[A-Za-z0-9_-]{16,80}$'));
+    expect(adapter.traces[1], adapter.traces[0]);
+    expect(adapter.traces[2], adapter.traces[0]);
+  });
+
+
+  test('接続確認にも Trace ID を付ける', () async {
+    final (api, adapter) = _client([200]);
+    await api.probe('https://new.example', 'tk');
+    expect(adapter.traces.length, 1);
+    expect(adapter.traces[0], matches(r'^[A-Za-z0-9_-]{16,80}$'));
+  });
+
 }

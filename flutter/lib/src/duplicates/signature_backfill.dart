@@ -241,7 +241,7 @@ class SignatureBackfill {
         _deferred.add(t.key);
       case SignatureOutcomeKind.error:
         _errors.add(t.key);
-        debugPrint('signature failed: ${t.key}: ${out.error}');
+        debugPrint('signature failed: ${out.error}');
     }
     _notify();
   }

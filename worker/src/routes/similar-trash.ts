@@ -99,7 +99,7 @@ async function deleteSidecarBestEffort(env: Env, path: string): Promise<void> {
   try {
     await env.META.delete(path);
   } catch (e) {
-    console.error("similar_sidecar_delete_failed", path, e);
+    console.error("similar_sidecar_delete_failed", e);
   }
 }
 
@@ -196,7 +196,7 @@ export async function handleSimilarTrash(
       await putSidecar(env, sidecarOf(it), planned);
       it.planned = planned;
     } catch (e) {
-      console.error("similar_sidecar_failed", lib, it.key, e);
+      console.error("similar_sidecar_failed", lib, e);
       // 書けたかどうか分からないので消しておく（残ると無い物を「まだ戻せる」と数えてしまう）
       await deleteSidecarBestEffort(env, sidecarOf(it));
       it.error = "sidecar_failed";
@@ -211,7 +211,7 @@ export async function handleSimilarTrash(
       it.phase = "moved";
       return;
     } catch (e) {
-      console.error("similar_trash_move_failed", lib, it.key, e);
+      console.error("similar_trash_move_failed", lib, e);
       // 行き先が既に在って写さなかった時だけは、ゴミ箱側の物はこの呼び出しの写しではない
       copied = !(e instanceof HttpError && e.code === "destination_exists");
     }
@@ -227,7 +227,7 @@ export async function handleSimilarTrash(
       try {
         await bucket.delete(it.trashKey);
       } catch (e) {
-        console.error("similar_trash_leftover_delete_failed", lib, it.trashKey, e);
+        console.error("similar_trash_leftover_delete_failed", lib, e);
       }
     }
     it.error = "move_failed";
@@ -247,7 +247,7 @@ export async function handleSimilarTrash(
       if (!back) {
         // 控えは残す。アルバムはまだ書き換えていないので、ゴミ箱から戻せば元どおりになる
         it.phase = "stuck";
-        console.error("similar_put_back_failed", lib, it.key, it.trashKey);
+        console.error("similar_put_back_failed", lib);
         return;
       }
       it.phase = "back";
@@ -324,7 +324,7 @@ export async function handleSimilarTrash(
       else await env.META.delete(sidecarOf(it));
       it.planned = actual;
     } catch (e) {
-      console.error("similar_sidecar_rewrite_failed", lib, it.key, e);
+      console.error("similar_sidecar_rewrite_failed", lib, e);
     }
   });
 
@@ -583,7 +583,7 @@ async function moveBack(
       // 途中まで進んで投げた時も、元の key に同じ中身が在れば戻っている（残った写しは消す）
       return (await moveBackFromTrash(env, bucket, trashKey, key, false)).obj;
     } catch (e) {
-      console.error("similar_move_back_failed", key, attempt, e);
+      console.error("similar_move_back_failed", attempt, e);
       // 元の key に別の物が置かれた・ゴミ箱側が無い時は、試し直しても戻せない
       if (
         e instanceof HttpError &&

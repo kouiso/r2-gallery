@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 
 import '../api/client.dart';
+import '../diag/api_trace.dart';
+import '../diag/trace.dart';
 import '../api/models.dart';
 
 /// multipart の確定済みパート。再開時に送り直さないよう台帳に残す。
@@ -67,14 +69,19 @@ abstract class TransferApi {
 
 /// 本物の ApiClient の接続情報を使う実装。パート単位の呼び出しは ApiClient に無いのでここで持つ。
 class ApiClientTransferApi implements TransferApi {
-  ApiClientTransferApi(this.api);
-  final ApiClient api;
+  ApiClientTransferApi(this.api, {Dio? dio})
+      : _dio = dio ??
+            Dio(BaseOptions(
+              connectTimeout: const Duration(seconds: 15),
+              receiveTimeout: const Duration(minutes: 5),
+              sendTimeout: const Duration(minutes: 5),
+            )) {
+    _dio.interceptors.add(ApiTraceInterceptor(() => api.conn?.endpoint));
+  }
 
-  final Dio _dio = Dio(BaseOptions(
-    connectTimeout: const Duration(seconds: 15),
-    receiveTimeout: const Duration(minutes: 5),
-    sendTimeout: const Duration(minutes: 5),
-  ));
+  final ApiClient api;
+  final Dio _dio;
+  final Map<String, String> _traceByUploadId = {};
 
   Connection get _conn {
     final c = api.conn;
@@ -101,15 +108,18 @@ class ApiClientTransferApi implements TransferApi {
     return ApiError(0, e.toString());
   }
 
-  Future<Map<String, Object?>> _postJson(String url, Object body) =>
-      _postJsonConn(_conn, url, body);
+  Future<Map<String, Object?>> _postJson(String url, Object body, {String? trace}) =>
+      _postJsonConn(_conn, url, body, trace: trace);
 
   Future<Map<String, Object?>> _postJsonConn(
-      Connection conn, String url, Object body) async {
+      Connection conn, String url, Object body, {String? trace}) async {
     try {
       final res = await _dio.post<Object?>(url,
           data: body,
-          options: Options(headers: {'Authorization': 'Bearer ${conn.token}'}));
+          options: Options(headers: {
+            'Authorization': 'Bearer ${conn.token}',
+            'x-r2g-trace-id': ?trace,
+          }));
       final d = res.data;
       return d is Map<String, Object?> ? d : const {};
     } catch (e) {
@@ -119,10 +129,13 @@ class ApiClientTransferApi implements TransferApi {
 
   @override
   Future<String> multipartCreate(String lib, String key, String contentType) async {
+    final trace = newTraceId();
     final d = await _postJson('${_base(lib)}/objects/multipart',
-        {'key': key, 'contentType': contentType});
+        {'key': key, 'contentType': contentType},
+        trace: trace);
     final id = d['uploadId'];
     if (id is! String || id.isEmpty) throw const ApiError(0, 'no uploadId');
+    _traceByUploadId[id] = trace;
     return id;
   }
 
@@ -139,6 +152,7 @@ class ApiClientTransferApi implements TransferApi {
         options: _auth({
           'Content-Type': 'application/octet-stream',
           'Content-Length': bytes.length,
+          'x-r2g-trace-id': _traceByUploadId.putIfAbsent(uploadId, newTraceId),
         }),
         cancelToken: cancelToken,
         onSendProgress: onProgress == null ? null : (s, _) => onProgress(s),
@@ -160,13 +174,16 @@ class ApiClientTransferApi implements TransferApi {
       'key': key,
       'uploadId': uploadId,
       'parts': [for (final p in parts) p.toJson()],
-    });
+    }, trace: _traceByUploadId.putIfAbsent(uploadId, newTraceId));
+    _traceByUploadId.remove(uploadId);
   }
 
   @override
   Future<void> multipartAbort(String lib, String key, String uploadId) async {
     await _postJson('${_base(lib)}/objects/multipart/abort',
-        {'key': key, 'uploadId': uploadId});
+        {'key': key, 'uploadId': uploadId},
+        trace: _traceByUploadId.putIfAbsent(uploadId, newTraceId));
+    _traceByUploadId.remove(uploadId);
   }
 
   @override
@@ -176,7 +193,8 @@ class ApiClientTransferApi implements TransferApi {
     await _postJsonConn(
         conn,
         '${conn.endpoint}/v1/${Uri.encodeComponent(lib)}/objects/multipart/abort',
-        {'key': key, 'uploadId': uploadId});
+        {'key': key, 'uploadId': uploadId},
+        trace: _traceByUploadId.putIfAbsent(uploadId, newTraceId));
   }
 
   @override

@@ -1,5 +1,5 @@
 import { createExecutionContext, env, fetchMock, SELF } from "cloudflare:test";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Env } from "./lib/env";
 import { cleanSuggestion } from "./lib/deepseek";
@@ -30,11 +30,11 @@ const put = (lib: string, body: unknown) =>
   api(`/v1/${lib}/title`, { method: "PUT", body: JSON.stringify(body) });
 
 // 差し替えた env（キー・向け先）で本物の経路（認証・エラー変換）を通す
-const suggest = (e: Env, body: unknown, lib = "a") =>
+const suggest = (e: Env, body: unknown, lib = "a", extraHeaders: Record<string, string> = {}) =>
   worker.fetch(
     new Request(`${ORIGIN}/v1/${lib}/title/suggest`, {
       method: "POST",
-      headers: { authorization: "Bearer test-access-token" },
+      headers: { authorization: "Bearer test-access-token", ...extraHeaders },
       body: JSON.stringify(body),
     }),
     e,
@@ -195,6 +195,68 @@ describe("名前の案 POST /v1/:lib/title/suggest", () => {
       .get("https://deepseek.test")
       .intercept({ path: "/chat/completions", method: "POST" })
       .reply(200, JSON.stringify({ choices: [{ message: { content } }] }));
+
+  it("DeepSeek の成功を Trace ID・応答時間つきで残す", async () => {
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    fetchMock
+      .get("https://deepseek.test")
+      .intercept({ path: "/chat/completions", method: "POST" })
+      .reply(200, JSON.stringify({ choices: [{ message: { content: "夕焼け" } }] }));
+    const trace = "title-trace-123456";
+    const res = await suggest(AI_ENV, { key: MOVIE, consent: true }, "a", {
+      "x-r2g-trace-id": trace,
+    });
+    expect(res.status).toBe(200);
+    const line = spy.mock.calls
+      .map((args) => String(args[0]))
+      .find((v) => v.startsWith("r2g.trace ") && v.includes('"ev":"ai.title"'));
+    expect(line).toBeDefined();
+    const j = JSON.parse(line!.slice("r2g.trace ".length)) as Record<string, unknown>;
+    expect(j.trace).toBe(trace);
+    expect(j.ok).toBe(true);
+    expect(j.ms).toEqual(expect.any(Number));
+    expect(JSON.stringify(j)).not.toContain(MOVIE);
+  });
+
+  it("inbound が無い時も AI の記録と応答ヘッダの Trace ID は同じ", async () => {
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    fetchMock
+      .get("https://deepseek.test")
+      .intercept({ path: "/chat/completions", method: "POST" })
+      .reply(200, JSON.stringify({ choices: [{ message: { content: "夕焼け" } }] }));
+    const res = await suggest(AI_ENV, { key: MOVIE, consent: true });
+    expect(res.status).toBe(200);
+    const trace = res.headers.get("x-r2g-trace-id");
+    expect(trace).toMatch(/^[A-Za-z0-9_-]{16,80}$/);
+    const line = spy.mock.calls
+      .map((args) => String(args[0]))
+      .find((v) => v.startsWith("r2g.trace ") && v.includes('"ev":"ai.title"'));
+    expect(line).toBeDefined();
+    expect(line).toContain(`"trace":"${trace}"`);
+  });
+
+  it("DeepSeek の失敗は種別を Trace ID・応答時間つきで残す", async () => {
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    fetchMock
+      .get("https://deepseek.test")
+      .intercept({ path: "/chat/completions", method: "POST" })
+      .reply(429, "rate limited");
+    const trace = "title-trace-654321";
+    const res = await suggest(AI_ENV, { key: MOVIE, consent: true }, "a", {
+      "x-r2g-trace-id": trace,
+    });
+    expect(res.status).toBe(429);
+    const line = spy.mock.calls
+      .map((args) => String(args[0]))
+      .find((v) => v.startsWith("r2g.trace ") && v.includes('"ev":"ai.title"'));
+    expect(line).toBeDefined();
+    const j = JSON.parse(line!.slice("r2g.trace ".length)) as Record<string, unknown>;
+    expect(j.trace).toBe(trace);
+    expect(j.ok).toBe(false);
+    expect(j.error).toBe("ai_rate_limited");
+    expect(j.ms).toEqual(expect.any(Number));
+    expect(JSON.stringify(j)).not.toContain(MOVIE);
+  });
 
   it("許可が無ければ DeepSeek へ送らない", async () => {
     const res = await suggest(AI_ENV, { key: MOVIE });

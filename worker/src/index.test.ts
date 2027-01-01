@@ -2683,12 +2683,10 @@ describe("中身のハッシュの記録", () => {
       const res = await putVia("hash4/up.png", body, { "x-content-sha256": await sha256Hex(body) });
       expect(res.status).toBe(201);
       // log の書き込みそのものが失敗した時と同じ（put が null を返す）
-      expect(log).toHaveBeenCalledWith(
-        "hash_record_failed",
-        "a",
-        "hash4/up.png",
-        expect.anything(),
-      );
+      expect(log).toHaveBeenCalledWith("hash_record_failed", "a", expect.anything());
+      expect(
+        log.mock.calls.flat().some((v) => typeof v === "string" && v.includes("hash4/up.png")),
+      ).toBe(false);
     } finally {
       spy.mockRestore();
       log.mockRestore();

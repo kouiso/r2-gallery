@@ -2116,8 +2116,7 @@ class GalleryState extends ChangeNotifier {
           }
         } catch (e) {
           thumbBackfillFailures++;
-          debugPrint('thumb backfill failed ($thumbBackfillFailures): '
-              '${next.item.key}: $e');
+          debugPrint('thumb backfill failed ($thumbBackfillFailures): $e');
         }
       }
       // 引き直しは待たずに投げる。待つ間に来た呼び出しがキューに積まれたまま取り残されるため

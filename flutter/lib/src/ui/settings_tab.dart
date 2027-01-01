@@ -8,6 +8,7 @@ import '../duplicates/duplicates_screen.dart';
 import '../offline/offline_screen.dart';
 import '../state/app_state.dart';
 import '../state/pairing.dart';
+import '../store/capture_access.dart';
 import '../store/lock_policy.dart';
 import '../store/pin.dart';
 import 'connect_edit_screen.dart';
@@ -249,7 +250,7 @@ class _SettingsTabState extends State<SettingsTab> {
                 ? (on) => app.setDeviceLockEnabled(on)
                 : null,
           ),
-          if (!app.isWeb) ...[
+          if (supportsCaptureAccess) ...[
             if (app.captureAccessActive)
               SwitchListTile(
                 key: const ValueKey('capture-protection-switch'),

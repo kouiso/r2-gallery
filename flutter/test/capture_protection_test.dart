@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart' as hash;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -259,6 +260,20 @@ void main() {
       findsNothing,
     );
     expect(find.byKey(const ValueKey('capture-access-manage')), findsOneWidget);
+  });
+
+  testWidgets('iOSではAndroid専用の保護管理行を出さない', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    final app = _app(_Api());
+    app.connected = true;
+    await _pumpSettings(tester, app);
+
+    expect(find.byKey(const ValueKey('capture-access-manage')), findsNothing);
+    expect(
+      find.byKey(const ValueKey('capture-protection-switch')),
+      findsNothing,
+    );
+    debugDefaultTargetPlatformOverride = null;
   });
 
   test('許可の期限が切れるとOFF設定でも保護ONへ戻る', () {

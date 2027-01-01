@@ -67,7 +67,14 @@ import { bucketFor } from "./lib/env";
 import { rebuildAllCatalogs } from "./lib/catalog";
 import { ALLOWED_METHODS, corsHeaders, HttpError, isAuthorized, json } from "./lib/http";
 import { purgeTrash } from "./lib/objects";
-import { TRACE_HEADER, traceErrorCode, traceIdFrom, traceLog, tracePath } from "./lib/trace";
+import {
+  TRACE_HEADER,
+  errorLabel,
+  traceErrorCode,
+  traceIdFrom,
+  traceLog,
+  tracePath,
+} from "./lib/trace";
 import { handleDuplicates, handleDuplicateScan, handleObjectsCheck } from "./routes/duplicates";
 import { handleMedia } from "./routes/media";
 import {
@@ -109,9 +116,9 @@ export { forbiddenHost } from "./lib/import";
 
 const app = new Hono<{ Bindings: Env; Variables: { trace: string } }>();
 
-app.onError((e) => {
+app.onError((e, c) => {
   if (e instanceof HttpError) return json({ error: e.code }, e.status);
-  console.error("unhandled", e instanceof Error ? e.name : "error");
+  console.error("unhandled", c.get("trace"), errorLabel(e));
   return json(
     { error: "internal", detail: e instanceof Error ? `${e.name}: ${e.message}` : String(e) },
     500,

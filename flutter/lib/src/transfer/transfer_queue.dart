@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import '../api/client.dart';
 import '../api/models.dart';
 import '../diag/error_details.dart';
+import '../diag/error_label.dart';
 import '../offline/offline_store.dart';
 import '../state/pairing.dart';
 import '../store/kv.dart';
@@ -1318,7 +1319,7 @@ class TransferQueue extends ChangeNotifier {
         await api.multipartAbort(t.lib, key, id);
       }
     } on ApiError catch (e) {
-      debugPrint('stale multipart not aborted: ${e.runtimeType}');
+      debugPrint('stale multipart not aborted: ${errorLabel(e)}');
     }
   }
 
@@ -1354,7 +1355,7 @@ class TransferQueue extends ChangeNotifier {
       if (!_forThisConn(t)) return;
       if (thumb != null && thumb.isNotEmpty) await api.putThumb(t.lib, key, thumb);
     } catch (e) {
-      debugPrint('upload thumb skipped: ${e.runtimeType}');
+      debugPrint('upload thumb skipped: ${errorLabel(e)}');
     }
   }
 
@@ -1372,7 +1373,7 @@ class TransferQueue extends ChangeNotifier {
       t.albumAdded = true;
       t.albumError = null;
     } on Exception catch (e) {
-      debugPrint('album attach failed: ${e.runtimeType}');
+      debugPrint('album attach failed: ${errorLabel(e)}');
       t.albumError = ErrorDetails.compose('アルバムへの追加だけ失敗しました', e);
     }
   }

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../api/models.dart';
+import '../diag/error_label.dart';
 import '../transfer/transfer_queue.dart';
 import 'content_hash.dart';
 
@@ -203,7 +204,7 @@ class UploadCheckController extends ChangeNotifier {
       r = await _run(() => _disposed);
     } on Exception catch (e) {
       // 照合はアップロードの前置きにすぎない。何が起きても止めずに上げる
-      debugPrint('upload duplicate check failed: ${e.runtimeType}');
+      debugPrint('upload duplicate check failed: ${errorLabel(e)}');
       r = const UploadCheckOutcome(status: UploadCheckStatus.failed);
     }
     if (_disposed) return;

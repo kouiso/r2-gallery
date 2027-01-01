@@ -7,6 +7,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 
 import '../diag/api_trace.dart';
+import '../diag/error_label.dart';
 import '../diag/trace.dart';
 import 'models.dart';
 import 'review_meta.dart';
@@ -861,7 +862,7 @@ class ApiClient {
             trace: operationTrace);
       } catch (abortError) {
         // 呼び出し側に返すのは元の失敗。abort の失敗は残骸が残ったことだけ記録する
-        debugPrint('multipart abort failed: ${abortError.runtimeType}');
+        debugPrint('multipart abort failed: ${errorLabel(abortError)}');
       }
       rethrow;
     }

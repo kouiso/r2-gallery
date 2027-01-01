@@ -1,7 +1,9 @@
 import { SELF } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { traceErrorCode, tracePath } from "./lib/trace";
+import { HttpError } from "./lib/http";
+import { errorLabel, StoreError, traceErrorCode, tracePath } from "./lib/trace";
+import indexSource from "./index.ts?raw";
 
 const ORIGIN = "https://trace.test";
 
@@ -120,6 +122,60 @@ describe("Trace ID", () => {
     expect(tracePath("/t/a/private/photo.jpg.webp")).toBe("/t/:lib/:key");
     expect(tracePath("/v/a/private/movie.mp4")).toBe("/v/:lib/:key");
     expect(tracePath("/v1/a/folders")).toBe("/v1/a/folders");
+  });
+
+  it("知らない形の path は key を残さず、決まった1語にする", () => {
+    for (const path of [
+      "//m/main/a.jpg",
+      "/M/main/a.jpg",
+      "/%6d/main/a.jpg",
+      "/v1//m/main/a.jpg",
+      "/v1/a/private/a.jpg",
+      "/v1/a.jpg/folders",
+      "/v1/a/folders/a.jpg",
+      "/v1/a/albums/x/items/a.jpg",
+      "/a.jpg",
+      "/m",
+    ]) {
+      expect(tracePath(path), path).toBe("unknown_path");
+    }
+    expect(tracePath("/v1/a/albums/a.jpg/items")).toBe("/v1/a/albums/:id/items");
+  });
+
+  it("実際の要求でも、形が崩れた path の key を記録しない", async () => {
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    await api("//m/main/secret-photo.jpg");
+    const lines = spy.mock.calls.map((args) => String(args[0]));
+    expect(lines.some((v) => v.includes('"path":"unknown_path"'))).toBe(true);
+    expect(lines.join("\n")).not.toContain("secret-photo");
+  });
+
+  it("Worker が持つ route は、どれも unknown_path にならない", () => {
+    const routes = [...indexSource.matchAll(/app\.(?:get|post|put|patch|delete|all)\("([^"]+)"/g)]
+      .map((m) => m[1]!)
+      .flatMap((r) => {
+        const actions = /:action\{([^}]+)\}/.exec(r);
+        return actions ? actions[1]!.split("|").map((a) => r.replace(actions[0], a)) : [r];
+      });
+    expect(routes.length).toBeGreaterThan(30);
+    for (const r of routes) {
+      const path = r.replace(":lib", "a").replace(":id", "abc");
+      expect(tracePath(path), r).not.toBe("unknown_path");
+    }
+  });
+
+  it("例外は番号と固定の種別だけを出し、message を出さない", () => {
+    const secret = "private/secret-photo.jpg";
+    expect(errorLabel(new HttpError(404, `not_in_library: ${secret}`))).toBe(
+      "HttpError 404 not_in_library",
+    );
+    expect(errorLabel(new StoreError("hash_log_write_failed"))).toBe(
+      "StoreError hash_log_write_failed",
+    );
+    expect(errorLabel(Object.assign(new Error(secret), { code: 10001 }))).toBe("Error 10001");
+    expect(errorLabel(Object.assign(new Error(secret), { code: secret }))).toBe("Error");
+    expect(errorLabel(new TypeError(secret))).toBe("TypeError");
+    expect(errorLabel(secret)).toBe("error");
   });
 
   it("失敗種別は key を畳んだ動的な値から種別だけを残す", () => {

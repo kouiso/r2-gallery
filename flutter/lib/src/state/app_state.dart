@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../api/client.dart';
 import '../diag/error_details.dart';
+import '../diag/error_label.dart';
 import '../diag/perf_log.dart';
 import '../api/models.dart';
 import '../config/baked.dart' as baked;
@@ -1690,7 +1691,7 @@ class GalleryState extends ChangeNotifier {
       }
       // 回線や相手の一時の不調なら、差し替えは裏の手入れなので帯を出さず取れた分だけ替える。
       // 残りは開く時に openTarget が1件ずつ引き直す（#24 作業B の端の場合）
-      debugPrint('resign stopped: ${err.runtimeType}');
+      debugPrint('resign stopped: ${errorLabel(err)}');
     }
     PerfLog.mark('resign.done', {
       'n': byKey.length,
@@ -1724,7 +1725,7 @@ class GalleryState extends ChangeNotifier {
       } catch (err) {
         // 差し替えの失敗は _resignLoaded が帯か記録で扱い済み。ここは終わりを待つだけで、
         // 直ったかは直後の signedUrlExpired で判定し、直らなければ1件を引き直す
-        debugPrint('resign wait failed: ${err.runtimeType}');
+        debugPrint('resign wait failed: ${errorLabel(err)}');
       }
       if (_disposed) return null;
       final now = ordered();
@@ -2116,7 +2117,7 @@ class GalleryState extends ChangeNotifier {
           }
         } catch (e) {
           thumbBackfillFailures++;
-          debugPrint('thumb backfill failed ($thumbBackfillFailures): ${e.runtimeType}');
+          debugPrint('thumb backfill failed ($thumbBackfillFailures): ${errorLabel(e)}');
         }
       }
       // 引き直しは待たずに投げる。待つ間に来た呼び出しがキューに積まれたまま取り残されるため

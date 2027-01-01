@@ -99,7 +99,9 @@ Apply only the PASS rows, through this repo's route. This repo has two gates and
 
 1. Allow-list: a PR that edits `ALLOWED_TESTER_SHA256` in `tools/app-distribute.sh` together with
    `tools/app-distribute.test.mjs` (the test pins the list). Merging is what authorises the address for
-   future distributions.
+   future distributions. The script compares each address with that single hash, so adding a second person
+   also requires changing the comparison and its test: overwriting the value drops the owner, and appending a
+   second hash to it refuses everyone.
 2. FAD tester record: these commands affect the whole Firebase project, not one app.
    Confirm that the person's approval covers that scope before running either command after the PR merges:
    - Add: `pnpm dlx firebase-tools appdistribution:testers:add <addr> --project r2-gallery-c0ca`

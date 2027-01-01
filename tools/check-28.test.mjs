@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,5 +54,19 @@ describe.skipIf(process.platform === "win32")("check-28.sh", () => {
         queued,
       ]),
     ).toBe(1);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("use-dist-id.sh", () => {
+  it("points the checks at the distributed build's application ID and classes", () => {
+    const copy = path.join(dir, "maestro");
+    cpSync(path.join(root, ".maestro"), copy, { recursive: true });
+    const run = spawnSync("bash", [path.join(root, ".maestro/use-dist-id.sh"), copy], { encoding: "utf8" });
+    expect(run.status).toBe(0);
+    const sh = readFileSync(path.join(copy, "check-27.sh"), "utf8");
+    expect(sh).toContain("ID=app.r2gallery\n");
+    expect(sh).toContain("ACT=$ID/app.r2gallery.r2_gallery.MainActivity");
+    expect(sh).toContain('"$ID/app.r2gallery.r2_gallery.TransferService"');
+    expect(readFileSync(path.join(copy, "check-27/start.yaml"), "utf8")).toContain("appId: app.r2gallery\n");
   });
 });

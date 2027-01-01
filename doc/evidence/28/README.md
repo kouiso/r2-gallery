@@ -10,6 +10,7 @@ Android の実機では確かめていない。
 | 端末 | GitHub Actions の Android エミュレータ。API 34・pixel_6・x86_64（AOSP） |
 | いまの版 | この枝の release ビルド（debug 鍵）。違いは接続先が手元の Worker・平文の通信を許す、の2つ |
 | 配布版 | `be34aa2`（`fad-dist-state` に記録した 2026-12-09 の配布、版 0.4.0+4000）を同じ形でビルドし直した物。配った APK そのものではない |
+| 識別子 | いまの版は `com.r2gallery.app`、配布版は変更前の `app.r2gallery`。配布版の回は検収の側を `.maestro/use-dist-id.sh` で合わせる |
 | 接続先 | CI の中の手元の Worker（miniflare）。素材は全部合成データ（約 200 MB の mp4、約 30 MB の mp4 3本、30 区間の HLS） |
 | APK の SHA-256 | ビルドは回と台ごとに作り直すので一致しない。各回の成果物の `evidence.log` の先頭にある |
 
@@ -32,8 +33,9 @@ Android の実機では確かめていない。
 音は出していない。「継続」は画面を開かずに終わった物、「復元」は次の起動で続きから終えた物、
 「前面」はアプリを出したまま回線だけを切った物。
 判定の根拠は各回の成果物の `results.tsv` と `facts.tsv`。
+下の表は書いてある回（head）の記録。PR の最新の head で流し直した結果は PR の本文に書く。
 
-### いまの版（11 行すべて PASS）
+### いまの版（head `e6bdca1` の回は 11 行すべて PASS）
 
 [52895173595](https://github.com/kouiso/r2-gallery/actions/runs/52895173595)（head `e6bdca1`）。11 行を1行ずつ別の台で流し、どの行も1回目で PASS。
 

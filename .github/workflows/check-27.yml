@@ -179,6 +179,11 @@ jobs:
           flutter-version: "${{ steps.fver.outputs.v }}"
           channel: stable
 
+      # 配布版は識別子を変える前の版なので、検収の側を前の識別子へ合わせる。アプリは書き換えない
+      - name: Point the checks at the distributed build's application ID
+        if: matrix.target == 'dist'
+        run: bash .maestro/use-dist-id.sh .maestro
+
       - name: Build the release APK for the local worker
         env:
           TARGET: ${{ matrix.target }}

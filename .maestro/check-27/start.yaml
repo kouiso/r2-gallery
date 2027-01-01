@@ -1,4 +1,4 @@
-appId: app.r2gallery
+appId: com.r2gallery.app
 ---
 # 起動直後の「画面ロックがありません」を閉じて、下タブが出るまで待つ
 - runFlow: ../common/dismiss-no-lock.yaml

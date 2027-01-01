@@ -910,7 +910,7 @@ void main() {
     });
 
     test('http/https 以外へのリダイレクトはたどらず失敗にする', () async {
-      s.redirects['bad.mp4'] = 'file:///data/data/app.r2gallery/shared_prefs/x.mp4';
+      s.redirects['bad.mp4'] = 'file:///data/data/com.r2gallery.app/shared_prefs/x.mp4';
       queue.enqueue('lib', [video('bad.mp4')]);
       await run();
       final t = queue.tasks.single;

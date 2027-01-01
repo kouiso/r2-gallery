@@ -1,4 +1,4 @@
-package app.r2gallery.r2_gallery;
+package com.r2gallery.app;
 
 /**
  * 小窓まわりの判定。android.* に触れない純粋な関数だけを置き、JVM 単体の検査で境界を固定する。
@@ -71,8 +71,8 @@ public final class PipPolicy {
     }
 
     /** 小窓のボタンが送る放送の名前。アプリ内の受信側だけがこの 2 つを受ける。 */
-    public static final String ACTION_PLAY = "app.r2gallery.pip.PLAY";
-    public static final String ACTION_PAUSE = "app.r2gallery.pip.PAUSE";
+    public static final String ACTION_PLAY = "com.r2gallery.app.pip.PLAY";
+    public static final String ACTION_PAUSE = "com.r2gallery.app.pip.PAUSE";
 
     /**
      * 小窓に出すボタンが押された時に Dart へ送る命令。再生中なら一時停止、それ以外は再生。

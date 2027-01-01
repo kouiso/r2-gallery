@@ -1,4 +1,4 @@
-appId: app.r2gallery
+appId: com.r2gallery.app
 ---
 # 一覧の長押しからオフライン保存を積む
 - tapOn: "写真(\\s.*)?"

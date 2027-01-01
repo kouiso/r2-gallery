@@ -1,4 +1,4 @@
-package app.r2gallery.r2_gallery;
+package com.r2gallery.app;
 
 /**
  * 写真・動画を選ぶ Intent の仕様。javac だけで検査できるよう、action・型・複数可否・

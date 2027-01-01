@@ -10,11 +10,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.*
 import androidx.compose.ui.unit.*
-import app.r2gallery.model.*
-import app.r2gallery.queue.*
-import app.r2gallery.theme.AppTheme
-import app.r2gallery.ui.*
-import app.r2gallery.vm.*
+import com.r2gallery.app.model.*
+import com.r2gallery.app.queue.*
+import com.r2gallery.app.theme.AppTheme
+import com.r2gallery.app.ui.*
+import com.r2gallery.app.vm.*
 import org.jetbrains.skia.EncodedImageFormat
 import java.awt.Color as AwtColor
 import java.awt.GradientPaint

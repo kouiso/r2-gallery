@@ -9,7 +9,7 @@ void main() {
   test('既存Keychainの属性保護が完了するまで読まず、新規値も同期しない端末限定属性で扱う', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
-    const policy = MethodChannel('app.r2gallery/private-storage');
+    const policy = MethodChannel('com.r2gallery.app/private-storage');
     const secure = MethodChannel(
       'plugins.it_nomads.com/flutter_secure_storage',
     );

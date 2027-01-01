@@ -61,7 +61,7 @@ Future<(AppState, _Api)> _pump(WidgetTester t) async {
   FlutterSecureStorage.setMockInitialValues({Keys.deviceLock: '0'});
   PackageInfo.setMockInitialValues(
       appName: 'R2 Gallery',
-      packageName: 'app.r2gallery',
+      packageName: 'com.r2gallery.app',
       version: '0.4.0',
       buildNumber: '400',
       buildSignature: '');

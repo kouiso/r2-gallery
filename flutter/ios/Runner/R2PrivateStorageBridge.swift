@@ -6,7 +6,7 @@ final class R2PrivateStorageBridge {
   private let channel: FlutterMethodChannel
 
   init(messenger: FlutterBinaryMessenger) {
-    channel = FlutterMethodChannel(name: "app.r2gallery/private-storage", binaryMessenger: messenger)
+    channel = FlutterMethodChannel(name: "com.r2gallery.app/private-storage", binaryMessenger: messenger)
     channel.setMethodCallHandler { call, result in
       guard call.method == "prepare" else { result(FlutterMethodNotImplemented); return }
       do {

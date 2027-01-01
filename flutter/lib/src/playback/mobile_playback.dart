@@ -56,7 +56,7 @@ class MobilePlayback {
 class NativePlaybackPort implements PlaybackPort {
   NativePlaybackPort(
     this.audio, {
-    this.channel = const MethodChannel('app.r2gallery/playback'),
+    this.channel = const MethodChannel('com.r2gallery.app/playback'),
   }) {
     channel.setMethodCallHandler(_receive);
   }

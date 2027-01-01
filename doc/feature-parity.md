@@ -119,6 +119,7 @@ HEIC を読めない環境（Web 版の Chrome・Edge・Firefox、Android 7.0〜
 | S11 | 接続の復旧導線（失敗の積み直し、復帰時の再試行） | ☑ | `transfer_queue_test.dart`、`transfers_ui_test.dart` |
 | S12 | ライブラリ切替の補助（鍵、切替元の一覧保持） | ☑ | `settings_port_test.dart` S12、`library_switch_test.dart` |
 | S13 | エラーの詳しい理由を画面に出す切り替え（#237。既定は OFF、トークン・署名は伏せる） | ☑ | `error_details_test.dart`、`settings_headings_test.dart` |
+| S14 | Cloudflare Access で許可された利用者だけのスクリーンショット保護 ON/OFF（#315。既定は ON、許可が無い・期限切れではスイッチを出さず保護ON） | ◐ | `capture_protection_test.dart`、`worker/src/lib/access.test.ts`、PR #317 のエミュレータ証跡。本物の Access/IdP と本番 Worker は運用確認待ち |
 
 ## main に入っていたもの
 
@@ -207,6 +208,7 @@ HEIC を読めない環境（Web 版の Chrome・Edge・Firefox、Android 7.0〜
 | IC-S5 | 今すぐロック・再ロック猶予 | React app state + Android lifecycle | component test + 実機 | 設計/要実機 |
 | IC-S6 | 版数表示 | React 設定画面に `versionName/versionCode` を Capacitor bridge から表示 | APKの表示目視/CI test | 設計 |
 | IC-S7 | 接続先変更 | React で endpoint/token 更新。移行済み値は secure store | component test | 設計 |
+| IC-S8 | Access 許可者だけのスクリーンショット保護 ON/OFF | React 設定画面に同じ条件でスイッチを出し、Capacitor bridge が FLAG_SECURE を切り替える。許可判定は同じ Worker 経路 | component test + 実機 screencap/最近画面 | 設計/要実機 |
 | IC-E1 | 前回までの終了理由 | Kotlin ApplicationExitInfo を読み React 設定/診断へ表示 | JVM mock test + 実機 | 設計/要実機 |
 | IC-E2 | エラー詳細表示 | React で detail 表示、Kotlin/Worker error を正規化 | component test | 設計 |
 | IC-D1 | 重複検出の一覧 | React 一覧 + 既存 API/目録 | component test | 設計（#245/#253の判定には触れない） |

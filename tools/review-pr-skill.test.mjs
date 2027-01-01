@@ -15,6 +15,13 @@ const section = (startMarker, endMarker) => {
 // レビュー投稿は、読んだ head と必要な開示を必ず PR へ結び付ける。
 // head drift の修復で本文だけ新しくなり、投稿が古い head や空の body へ行く事故を防ぐ。
 describe('review-pr skill の投稿契約', () => {
+  it('相互確認が両方使えない回は Approve の枝に入らず、must 0件と書かない', () => {
+    const body = readFileSync('.agents/skills/review-pr/SKILL.md', 'utf8')
+    const gate = body.slice(body.indexOf('#### Phase 3e'), body.indexOf('**UI unseen = Approve しない。**'))
+    expect(gate).toContain('`Cross-review unavailable:` の回は 4b に入らない')
+    expect(gate).toContain('「判定: must 0件」も「must 0 件」も書かない')
+  })
+
   it('head drift 後は Phase 2 からやり直し、新しい head と gate を使う', () => {
     expect(body).toContain('re-run Phase 2 for the new or changed files')
     expect(body).toContain('replace the reviewed head SHA with the new head')

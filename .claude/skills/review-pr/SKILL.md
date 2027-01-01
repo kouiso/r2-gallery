@@ -1198,6 +1198,8 @@ Mechanical branch on counts (no AI judgment). 件数は、今回投稿する指�
 | `[MUST] = 0` AND `[SHOULD] = 0` AND cross-review unresolved W = 0 AND Phase 3c の「前回の指摘が未対応」の開示が有る（画像だけの Approve body には書けない） | Phase 4a、`event: COMMENT`。Approve しない。「前回の指摘が未対応」の1行をレビュー本文に書く |
 | `[MUST] = 0` AND `[SHOULD] = 0` AND cross-review unresolved W ≥ 1 AND Phase 3c の「前回の指摘が未対応」の開示が有る | Phase 4a、`event: COMMENT`。Approve しない。未解決の異議と「前回の指摘が未対応」の1行を両方レビュー本文に書く |
 
+`Cross-review unavailable:` の回は 4b に入らない。4b に当たる回は 4a の `event: COMMENT` にする。どの event でも、本文にその `Cross-review unavailable:` の行を書き、「判定: must 0件」も「must 0 件」も書かない。
+
 **`event` の決め方はこの表が唯一の正本。** 次の2つだけがこの表を上書きして `COMMENT` に落とす:
 - 自分が作った PR など、GitHub の仕様で `REQUEST_CHANGES` / `APPROVE` が使えない時。
 - 上の「UI unseen」の時。落とすのは表が `APPROVE` を選んだ時だけ。表が `REQUEST_CHANGES` を選んだ時は、画面を見ていなくてもそのまま出す（コードで確かめた必須修正を `COMMENT` に弱めない）。

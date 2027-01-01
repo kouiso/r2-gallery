@@ -227,6 +227,7 @@ cosmetic issues written in MUST-tone AND real mischarge bugs tagged medium.
   Pre-existing debt is NEVER MUST: propose separately as follow-up (§2.1).
 - f. 画面・API・CLI・CI の設定など動きが変わる PR で、今の版（head）で撮った実機か実行の証拠が PR 本文かコメントに無い。証拠の形は、前後の動きは動画、静止点は注釈つきの画像、CLI・CI はログ。
 - g. 使う人に見える物（画面・文言・リンク・通知・操作の手順・制限）か、後で手入れが要る物（設定項目・CI を止める検査・hook・決まり）を、出どころの無いまま足す・変える・外す。見方は Appendix A の「根拠の無い変更」。
+- h. 検査を切るコメント（`oxlint-disable`・`eslint-disable`・`@ts-ignore`・`@ts-expect-error`・`// ignore:`・`shellcheck disable` など）を、差分で新しく足す。外すのは2つだけ。生成の道具が出すファイルの中の物と、規則が止める書き方そのものが仕様で要る所（制御文字を弾く正規表現など）で理由を同じ所のコメントに書いた物。`any` と型の検査を切るコメントは、理由があっても外さない。
 
 **SUGGEST gate (kouiso 2026-07-23) — emit ONLY when ALL THREE hold:**
 1. Introduced by THIS PR's diff (PR起因) — never pre-existing code
@@ -1066,7 +1067,7 @@ PR そのものへの指摘（本文・タイトル・テンプレ・証跡・is
 
 | Try in order | Catalog source |
 | --- | --- |
-| `[MUST]` | BUG / SECURITY / TYPE-UNSAFE / TYPE-NONULL-ASSERT / TYPE-LOOSE / STYLE-ENUM / STYLE-NO-DESTRUCT / PERF-NAMED / DESIGN-DEEP-NEST / DESIGN-WRONG-CONTROL / DESIGN-WRONG-COLLECTION / DESIGN-DUPLICATION / MAINTAIN-MAGIC-NUM-5 / STYLE-RETURNVAL-MISUSE / CONFLICT-ARTIFACT / UNGROUNDED-CHANGE（MUST の g） / EVIDENCE-MISSING（Severity Decision Tree の MUST の f。この一覧に無くても落とさない） |
+| `[MUST]` | BUG / SECURITY / TYPE-UNSAFE / TYPE-NONULL-ASSERT / TYPE-LOOSE / STYLE-ENUM / STYLE-NO-DESTRUCT / PERF-NAMED / DESIGN-DEEP-NEST / DESIGN-WRONG-CONTROL / DESIGN-WRONG-COLLECTION / DESIGN-DUPLICATION / MAINTAIN-MAGIC-NUM-5 / STYLE-RETURNVAL-MISUSE / CONFLICT-ARTIFACT / UNGROUNDED-CHANGE（MUST の g） / LINT-SUPPRESS（MUST の h） / EVIDENCE-MISSING（Severity Decision Tree の MUST の f。この一覧に無くても落とさない） |
 | `[SHOULD]` | DESIGN-EXTRACT-FUNCTION / DESIGN-COMMON-EXTRACT-2 / PERF-OPTIONAL / NAMING-IMPROVEMENT / TEST-STANDARD（Appendix A の「テストを書く・直す・消す基準」に反する物） |
 | `[SUGGEST]` | STYLE-HOIST-ARROW / MAINTAIN-MAGIC-NUM-2 / STATE-MGMT / CLEANUP-LEAK / CATCH-SWALLOW |
 | `[Q]` | intent-unclear |
@@ -1133,7 +1134,7 @@ Origin: 2026-07-30 kouiso 「webはいままいぺーじや課金管理以外の
 
 | Condition | Adjustment |
 | --- | --- |
-| `*.test.ts` / `__tests__/` / `cypress/` / `e2e/` | -1 step (MUST→SHOULD, SHOULD→SUGGEST, etc.) |
+| `*.test.ts` / `__tests__/` / `cypress/` / `e2e/` | -1 step (MUST→SHOULD, SHOULD→SUGGEST, etc.)。TEST-STANDARD と LINT-SUPPRESS には当てない |
 | generated / lockfile / `*.snap` / `*.lock` | -1 step |
 | PR diff 外の既存コードにもとからある問題 | **drop** (scope violation) |
 | domain core / shared util / shared schema | no adjustment |
@@ -1764,7 +1765,7 @@ PRの差分に含まれるコメントを全てチェックし、以下に該当
 書いた人が良かれと思って足した制限・確認画面・注意書き・検査は、本人には気づきにくい。印象で決めず、出どころをたどって決める。
 
 1. 差分が足す・変える・外す物のうち、使う人に見える物と、後で手入れが要る仕組みだけを書き出す。単体試験・E2E・コメント・動きの変わらない内部の直しは書き出さない。頼まれた物を動かすのに欠かせない部品（読み込み中と失敗の表示など）は、頼まれた物に含める。
-2. 物ごとに出どころを1つ探す。探すのは PR と紐づく Issue の本文・コメント・レビューまで。出どころになるのは、人の言葉（リンクか日付つきの引用）、実害の証拠、法令やストア規約の条文、測った数字。AI が自分の考えで書いた文は、投稿者の名義が人でも出どころにしない。
+2. 物ごとに出どころを1つ探す。探すのは PR と、紐づく Issue と、親 PBI の本文・コメント・レビューまで。出どころになるのは、人の言葉（リンクか日付つきの引用）、実害の証拠、法令やストア規約の条文、測った数字。AI が自分の考えで書いた文は、投稿者の名義が人でも出どころにしない。
 3. 条文や規約が理由なら原文を開く。求めている範囲を超えて足した分は、出どころが無い物として扱う。
 4. 理由が「念のため」「一般的に」「利用者は〜のはず」の類なら、出どころを必ず開く。
 5. 決まった事だけが書かれ、人の言葉の引用が無い物は、MUST にせず `[Q]` で原文と日付を求める。
@@ -1778,14 +1779,14 @@ PRの差分に含まれるコメントを全てチェックし、以下に該当
 - 本番コードの振る舞いを変えたら、同じ PR でテストを足すか直す。要らない時は、理由を PR 本文に書く。
 - 期待値は仕様・Issue から取る。実装を動かして出た値を写さない。
 - 入力は同値クラスごとに代表1件と、結果が変わる境界（下限の外・下限・上限・上限の外）を取る。失敗の経路（無効な入力・権限なし・外部の失敗）も書く。
-- 直した行を戻しても落ちないテストは、何も守っていない。書き直すか消す。
+- その直しを守るために足したテストは、直した行を戻すと落ちることを確かめる。落ちないなら何も守っていないので、書き直すか消す。
 - mock の呼ばれ方だけを確かめず、観測できる結果を確かめる。外への送信そのものが振る舞いである所は、送った内容を確かめる。
 - 仕様が変わって守る物が無くなったテストは、理由を PR 本文に書いてから消す。
 - 落ちるテストや不安定なテストを、消す・`skip`・期待値を弱めるで緑にしない。
 
 ### 証跡の監査
 
-PR 本文の証跡（動画・画像・ログ）を、差分と突き合わせて見る。証跡の決まりの正本は skill `pr-rules`。
+PR 本文とコメントの証跡（動画・画像・ログ）を、差分と突き合わせて見る。証跡の決まりの正本は skill `pr-rules`。
 
 - 差分で変わった振る舞いが写っているか。別の画面・今の head より前の版・別の環境やデータの物は、証跡が無い物として扱う（MUST の f）。
 - 変わった経路の前後が欠けていれば不足。同じ画面の重複や無関係な画面の大量添付は `[SHOULD]`。

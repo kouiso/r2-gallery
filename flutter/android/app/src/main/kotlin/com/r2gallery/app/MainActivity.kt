@@ -1,4 +1,4 @@
-package app.r2gallery.r2_gallery
+package com.r2gallery.app
 
 import android.Manifest
 import android.app.ActivityManager
@@ -59,7 +59,7 @@ class MainActivity : FlutterFragmentActivity() {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
         // 「端末に保存」。書き込み許可のダイアログと裏スレッドでのコピーをこの口で行う
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.r2gallery/export")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.r2gallery.app/export")
             .setMethodCallHandler { call, result ->
                 val path = call.argument<String>("path")
                 val name = call.argument<String>("name")
@@ -91,7 +91,7 @@ class MainActivity : FlutterFragmentActivity() {
                     }.start()
                 }
             }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.r2gallery/player")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.r2gallery.app/player")
             .setMethodCallHandler { call, result ->
                 val audio = getSystemService(AudioManager::class.java)
                 val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
@@ -155,7 +155,7 @@ class MainActivity : FlutterFragmentActivity() {
                     else -> result.notImplemented()
                 }
             }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.r2gallery/lock")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.r2gallery.app/lock")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     // 再ロック猶予はスリープ中も進み、端末の時計を戻しても縮まん時計で測る
@@ -175,7 +175,7 @@ class MainActivity : FlutterFragmentActivity() {
             }
         // 前回までの終了理由を Dart 側の ExitLog へ渡す口（#1 作業1）。
         // クラッシュの原因を adb の logcat・dumpsys activity exit-info から追えるようにする
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.r2gallery/diag")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.r2gallery.app/diag")
             .setMethodCallHandler { call, result ->
                 if (call.method != "exitReasons") {
                     result.notImplemented()
@@ -212,7 +212,7 @@ class MainActivity : FlutterFragmentActivity() {
         // 取り込みブラウザが拾ったメディアを、ページと同じ Cookie で取り直すための口。
         // webview_flutter は Cookie の読み出しを公開しておらず、HttpOnly の Cookie は JS からも読めない。
         // Dart 側からしか呼べない口で、閲覧中のページ（JS）からは届かない
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.r2gallery/cookies")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.r2gallery.app/cookies")
             .setMethodCallHandler { call, result ->
                 val url = call.arguments as? String
                 if (call.method == "get" && url != null &&

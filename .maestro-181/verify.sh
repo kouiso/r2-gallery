@@ -10,7 +10,7 @@ WORK=${2:-${WORK:?}}
 REC=$WORK/rec
 RES=$WORK/results.md
 WLOG=$WORK/wrangler.log
-PKG=app.r2gallery
+PKG=com.r2gallery.app
 TOKEN=live-token
 mkdir -p "$REC"
 : > "$RES"
@@ -107,15 +107,15 @@ PROBE=$(curl -s -H "Authorization: Bearer $TOKEN" \
 echo "worker_first_page: $PROBE" >> "$RES"
 
 launch() {
-  # マージ後 manifest の activity 名は namespace (app.r2gallery.r2_gallery) で解決される
+  # マージ後 manifest の activity 名は namespace (com.r2gallery.app) で解決される
   # ため "$PKG/.MainActivity" は存在しないクラスを指し起動に失敗する。
-  adb shell am start -n "$PKG/app.r2gallery.r2_gallery.MainActivity" >/dev/null 2>&1 || \
+  adb shell am start -n "$PKG/com.r2gallery.app.MainActivity" >/dev/null 2>&1 || \
     adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
   # 手順の前提はアプリが前面に居ること。ドロワー上で fling しても何も動かないので、
   # 前面に出るまで立ち上げ直し、出なければ logcat を残して落とす。
   for _ in $(seq 1 10); do
     adb shell dumpsys window 2>/dev/null | grep -q "mCurrentFocus.*$PKG" && return 0
-    adb shell am start -n "$PKG/app.r2gallery.r2_gallery.MainActivity" >/dev/null 2>&1
+    adb shell am start -n "$PKG/com.r2gallery.app.MainActivity" >/dev/null 2>&1
     sleep 2
   done
   adb logcat -d > "$WORK/logcat-launch.txt" 2>/dev/null || true

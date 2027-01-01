@@ -1,4 +1,4 @@
-appId: app.r2gallery
+appId: com.r2gallery.app
 ---
 # 埋め込みの接続先で、トークン入力の画面を通らずに写真タブまで来ること（上書き更新の利用者が詰まらんため）
 - launchApp:

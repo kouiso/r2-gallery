@@ -11,7 +11,7 @@ Repo: r2-gallery. Looked at: `tools/app-distribute.sh`, `tools/app-distribute.te
 
 | env | Firebase project | OS | app id | tester |
 | --- | --- | --- | --- | --- |
-| prod | `r2-gallery-c0ca` (no. 380147062326, the prefix of the app id) | Android only | `1:380147062326:android:5a77ec11925136089c2a97` (`app.r2gallery`) | `ALLOWED_TESTERS` in `tools/app-distribute.sh`: kouiso@ritmo.co.jp only; groups are refused |
+| prod | `r2-gallery-c0ca` (no. 380147062326, the prefix of the app id) | Android only | `1:380147062326:android:5a77ec11925136089c2a97` (`com.r2gallery.app`) | `ALLOWED_TESTERS` in `tools/app-distribute.sh`: kouiso@ritmo.co.jp only; groups are refused |
 
 `r2-gallery-c0ca` is the production project. Report the env as 本番 / prod, never `single`.
 

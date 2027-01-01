@@ -64,7 +64,7 @@ class ExitLog {
   static final ExitLog instance = ExitLog(_channelReader);
 
   /// [read] は試験で終了理由を差し替える口。実機では Android の
-  /// `app.r2gallery/diag` チャンネルを呼ぶ（SDK 30 未満は空を返す）
+  /// `com.r2gallery.app/diag` チャンネルを呼ぶ（SDK 30 未満は空を返す）
   ExitLog(this._read, {Future<Directory> Function()? dir})
       : _dir = dir ?? _defaultDir;
 
@@ -78,7 +78,7 @@ class ExitLog {
       Directory('${(await getApplicationSupportDirectory()).path}/diag');
 
   static Future<List<Map<String, Object?>>> _channelReader() async {
-    const ch = MethodChannel('app.r2gallery/diag');
+    const ch = MethodChannel('com.r2gallery.app/diag');
     final list = await ch.invokeMethod<List<Object?>>('exitReasons');
     return [
       for (final e in list ?? const <Object?>[])

@@ -244,6 +244,7 @@ describe('review-pr skill の投稿契約', () => {
     expect(waiting).toBeGreaterThan(unverified)
     expect(counted).toBeGreaterThan(waiting)
     expect(scope).toContain('同じ head に review を重ねず')
+    expect(scope).toContain('まだ回せなくても、「判定: must N件」（N は1以上）が並んでいて、その review より後に作者の動きがあれば見る')
     expect(scope).toContain('作者の動きに数えない')
   })
 

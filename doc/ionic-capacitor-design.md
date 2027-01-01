@@ -428,12 +428,12 @@ capacitor/src/
 
 ## 9. 後で補助として足せる検査の候補
 
-この節は設計の中心ではない。端末分岐を減らす仕組みは、3〜8節の責務分け・capability 指向・mode 固定で作る。CI・ESLint・dependency-cruiser への端末分岐検査は今回足さない。
+この節は設計の中心ではない。端末分岐を減らす仕組みは、3〜8節の責務分け・capability 指向・mode 固定で作る。CI・oxlint・dependency-cruiser への端末分岐検査は今回足さない。
 
 実装が進み、同じ種類の逸脱が繰り返し出た時だけ、次を補助として足すかを別途決める。
 
 - import の向きを見る dependency-cruiser
-- inner zone への Capacitor import を知らせる ESLint 設定
+- inner zone への Capacitor import を知らせる oxlint 設定
 - 生成物や例外的な書き方を見る軽いテキスト走査
 
 これらは合否の主軸ではなく、設計どおりに分かれているかを知らせる補助線である。補助を入れる場合も、画面と機能が端末を知らない設計を先に保ち、検査は逸脱の早期発見に留める。

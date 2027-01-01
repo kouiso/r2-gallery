@@ -25,6 +25,9 @@ class _Api extends ApiClient {
   int expiresAt = DateTime.now().millisecondsSinceEpoch + 600000;
 
   @override
+  Future<List<Library>> libraries() async => const [];
+
+  @override
   Future<int> verifyCaptureAccess(String jwt) async {
     verifyCalls++;
     final err = verifyError;
@@ -92,6 +95,15 @@ void main() {
     expect(app.wantsSecureWindow, isTrue);
   });
 
+  test('端末ロックを使わなくても画面保護は既定ONで効く', () async {
+    final app = _app(_Api());
+    app.connected = true;
+    app.deviceLockProbe = DeviceLockProbe.unavailable;
+    expect(app.canLock, isFalse);
+    expect(app.captureProtectionEnabled, isTrue);
+    expect(app.wantsSecureWindow, isTrue);
+  });
+
   test('許可済みならOFFへ変えられ、FLAG_SECUREの希望が外れる', () async {
     final app = _app(_Api());
     app.locked = true;
@@ -104,6 +116,25 @@ void main() {
 
     app.captureAccessAllowed = false;
     expect(app.wantsSecureWindow, isTrue, reason: '許可が失われたら保存済みのOFFでも保護へ戻す');
+  });
+
+  test('起動の接続復元を待ってからAccessリンクの証しを確かめる', () async {
+    FlutterSecureStorage.setMockInitialValues({
+      'r2g.endpoint': 'https://w.example',
+      'r2g.token': 'tok',
+    });
+    final api = _Api();
+    final app = _app(api);
+    final restoring = app.init();
+
+    await app.onCaptureAccessLink(
+      Uri.parse('r2g://capture-access#token=aaa.bbb.ccc'),
+    );
+
+    expect(api.verifyCalls, 1);
+    expect(app.captureAccessAllowed, isTrue);
+    await restoring;
+    app.dispose();
   });
 
   test('Accessリンクの証しはWorkerで確かめてから許可済みにする', () async {

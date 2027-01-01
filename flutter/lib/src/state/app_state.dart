@@ -1049,10 +1049,10 @@ class AppState extends ChangeNotifier {
       deviceLockEnabled: deviceLockEnabled,
       deviceAvailable: deviceUnlockOffered);
 
-  /// 窓を保護するか（Android の FLAG_SECURE）。ロック中だけでなく、ロックが効く間はずっと。
-  /// 解除中に裏へ回った瞬間の画面が、最近使ったアプリの一覧に残るのを防ぐため。
+  /// 窓を保護するか（Android の FLAG_SECURE）。画面撮影の保護はロックを使わない
+  /// 利用者へも既定で効かせる。OFF にできるのは Access で許可された端末だけ。
   bool get wantsSecureWindow =>
-      (locked || (sessionOpen && canLock)) && captureProtectionEffective;
+      (locked || sessionOpen) && captureProtectionEffective;
 
   /// 期限切れの確認は残っていても許可として扱わない。表示も効果も即座に保護 ON へ戻す。
   bool get captureAccessActive =>
@@ -1138,6 +1138,9 @@ class AppState extends ChangeNotifier {
     }
     final permit = params['token'];
     if (permit == null || permit.isEmpty) return;
+    // ブラウザから戻ってアプリが起き直した時は、保存した接続が戻る前に来る。
+    // 復元前に捨てると確認できたはずの証しが消える。
+    await ready;
     await _verifyCaptureAccess(permit);
   }
 

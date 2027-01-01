@@ -806,7 +806,8 @@ void main() {
       // 解除中も保護したまま（裏へ回った瞬間の画面を一覧に残さない）
       expect(app.wantsSecureWindow, isTrue);
       await app.setDeviceLockEnabled(false);
-      expect(app.wantsSecureWindow, isFalse);
+      expect(app.wantsSecureWindow, isTrue,
+          reason: '画面撮影の保護はロックとは別に既定ON');
     });
 
     testWidgets('アプリは保護の要否が変わる度に窓へ伝える', (tester) async {
@@ -817,7 +818,7 @@ void main() {
       await tester.pump();
       await app.setDeviceLockEnabled(false);
       await tester.pump();
-      expect(secure.calls, [true, false]);
+      expect(secure.calls, [true]);
     });
   });
 }

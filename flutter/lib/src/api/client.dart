@@ -861,7 +861,7 @@ class ApiClient {
             trace: operationTrace);
       } catch (abortError) {
         // 呼び出し側に返すのは元の失敗。abort の失敗は残骸が残ったことだけ記録する
-        debugPrint('multipart abort failed: $abortError');
+        debugPrint('multipart abort failed: ${abortError.runtimeType}');
       }
       rethrow;
     }

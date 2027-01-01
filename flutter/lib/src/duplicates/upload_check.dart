@@ -112,7 +112,7 @@ Future<UploadCheckOutcome> runUploadCheck({
     try {
       hashes[i] = await hasher(sources[i]);
     } on Exception catch (e) {
-      debugPrint('upload duplicate hash failed: $e');
+      debugPrint('upload duplicate hash failed: ${e.runtimeType}');
       unresolved.add(i);
     }
   }
@@ -203,7 +203,7 @@ class UploadCheckController extends ChangeNotifier {
       r = await _run(() => _disposed);
     } on Exception catch (e) {
       // 照合はアップロードの前置きにすぎない。何が起きても止めずに上げる
-      debugPrint('upload duplicate check failed: $e');
+      debugPrint('upload duplicate check failed: ${e.runtimeType}');
       r = const UploadCheckOutcome(status: UploadCheckStatus.failed);
     }
     if (_disposed) return;

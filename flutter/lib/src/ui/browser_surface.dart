@@ -389,7 +389,7 @@ class _BrowserSurfaceState extends State<BrowserSurface>
           .then(
             (_) {},
             onError: (Object e) {
-              debugPrint('browser js skipped: $e');
+              debugPrint('browser js skipped: ${e.runtimeType}');
             },
           ),
     );

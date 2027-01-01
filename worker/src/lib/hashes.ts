@@ -285,7 +285,12 @@ export async function mutateHashes(
       }
     } catch (e) {
       // base にはもう入っている。消えなかった log は次の畳み込みで消す
-      console.error("hash_log_cleanup_failed", lib, keys.length, e);
+      console.error(
+        "hash_log_cleanup_failed",
+        lib,
+        keys.length,
+        e instanceof Error ? e.name : "error",
+      );
     }
     return data;
   }
@@ -336,7 +341,7 @@ async function appendHashes(
     try {
       await mutateHashes(env, lib, () => false);
     } catch (e) {
-      console.error("hash_compact_failed", lib, e);
+      console.error("hash_compact_failed", lib, e instanceof Error ? e.name : "error");
     }
   }
 }
@@ -354,7 +359,7 @@ export async function recordHashBestEffort(
   try {
     await appendHashes(env, lib, { [key]: rec });
   } catch (e) {
-    console.error("hash_record_failed", lib, e);
+    console.error("hash_record_failed", lib, e instanceof Error ? e.name : "error");
   }
 }
 
@@ -371,7 +376,7 @@ export async function dropHashBestEffort(
       delete d.items[key];
     });
   } catch (e) {
-    console.error("hash_drop_failed", lib, e);
+    console.error("hash_drop_failed", lib, e instanceof Error ? e.name : "error");
   }
 }
 
@@ -402,7 +407,7 @@ export async function dropHashesBestEffort(
     });
     return dropped;
   } catch (e) {
-    console.error("hash_drop_failed", lib, keys.length, e);
+    console.error("hash_drop_failed", lib, keys.length, e instanceof Error ? e.name : "error");
     return false;
   }
 }
@@ -547,7 +552,7 @@ export async function ensureHashes(
     } catch (e) {
       // 記録できなくても今回の答えは出せる。次回また計算するだけ
       unsaved += batch.size;
-      console.error("hash_record_failed", lib, e);
+      console.error("hash_record_failed", lib, e instanceof Error ? e.name : "error");
     }
   };
   // 溜まった量か経った時間ごとに記録する。最後にまとめて書くと、途中で落ちた時に 1 件も残らず、

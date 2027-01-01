@@ -186,7 +186,7 @@ class WebFetcher {
       await body.stream.listen((_) {}).cancel();
     } on Exception catch (e) {
       // 既に閉じた流れの後始末で失敗しても、取得の結果には関係ない
-      debugPrint('web fetch: discard failed: $e');
+      debugPrint('web fetch: discard failed: ${e.runtimeType}');
     }
   }
 }

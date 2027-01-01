@@ -241,7 +241,7 @@ class SignatureBackfill {
         _deferred.add(t.key);
       case SignatureOutcomeKind.error:
         _errors.add(t.key);
-        debugPrint('signature failed: ${out.error}');
+        debugPrint('signature failed: ${out.error.runtimeType}');
     }
     _notify();
   }
@@ -300,7 +300,7 @@ class SignatureBackfill {
 
   /// 送れなかった分は作っていない扱いに戻し、次の周回で作り直す（Worker には届いていないので）
   void _unsent(List<SignatureUpload> batch, Object e) {
-    debugPrint('signature post failed (${batch.length}): $e');
+    debugPrint('signature post failed (${batch.length}): ${e.runtimeType}');
     for (final u in batch) {
       _done.remove(u.key);
       _failed.remove(u.key);

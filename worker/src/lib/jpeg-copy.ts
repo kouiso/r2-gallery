@@ -38,7 +38,7 @@ export async function jpegCopy(
     if (buf.length < 3 || buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) return null;
     return buf;
   } catch (e) {
-    console.error("jpeg_copy_failed", e);
+    console.error("jpeg_copy_failed", e instanceof Error ? e.name : "error");
     return null;
   }
 }

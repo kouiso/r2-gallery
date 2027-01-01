@@ -114,7 +114,7 @@ class AlbumsHomeState extends ChangeNotifier with _SafeNotify {
         error = err.toString();
         notifyListeners();
       } else {
-        debugPrint('albums resign stopped: $err');
+        debugPrint('albums resign stopped: ${err.runtimeType}');
       }
     } finally {
       _resigning = false;
@@ -395,7 +395,7 @@ abstract class _PagedMediaState extends ChangeNotifier with _SafeNotify {
         notifyListeners();
         return;
       }
-      debugPrint('album resign stopped: $err');
+      debugPrint('album resign stopped: ${err.runtimeType}');
     }
     if (byKey.isEmpty) return;
     items = [for (final it in items) byKey[_rowId(it)] ?? it];
@@ -423,7 +423,7 @@ abstract class _PagedMediaState extends ChangeNotifier with _SafeNotify {
       } catch (err) {
         // 差し替えの失敗は _resignLoaded が帯か記録で扱い済み。ここは終わりを待つだけで、
         // 直ったかは直後の signedUrlExpired で判定し、直らなければ1件を引き直す
-        debugPrint('resign wait failed: $err');
+        debugPrint('resign wait failed: ${err.runtimeType}');
       }
       if (_disposed) return null;
       final at = indexIn(items);

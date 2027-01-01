@@ -75,7 +75,7 @@ Future<List<Album>> writableAlbums(ApiClient api, String lib) async {
     return all.where((a) => a.id != otherAlbumId && !a.readOnly).toList();
   } on Exception catch (e) {
     // 一覧が取れなくても新規作成はできるので、空の一覧で続ける（KMP 版と同じ）
-    debugPrint('albums load failed: $e');
+    debugPrint('albums load failed: ${e.runtimeType}');
     return const [];
   }
 }
@@ -150,7 +150,7 @@ class _AlbumPickerDialogState extends State<AlbumPickerDialog> {
     final done = widget.onPick(albumId, newTitle).then<String?>((_) => null,
         onError: (Object e) {
       if (e is! Exception) throw e;
-      debugPrint('album add failed: $e');
+      debugPrint('album add failed: ${e.runtimeType}');
       return ErrorDetails.compose(failure, e);
     });
     Navigator.of(context).pop(AlbumPickOutcome(done));

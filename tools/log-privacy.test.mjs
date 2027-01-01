@@ -52,7 +52,44 @@ function callTexts(source, marker) {
 // 写真人の key・表示名・ゴミ箱 key・認証情報は公開ログへ出さない。エラー名と件数だけで追える形に保つ。
 const PRIVATE_TOKEN = /\b(key|trashKey|title|url|path|secret|token)\b/;
 
+// 例外の文字列には写真のパスや署名つき URL がそのまま入る。補間してよい式を並べて、それ以外は全部落とす
+const SAFE_DART_VALUE =
+  /^([\w.]+\.runtimeType|e\.code|batch\.length|thumbBackfillFailures|method|jsonEncode\((payload|line)\))$/;
+
+function unsafeDartValues(call) {
+  const args = call.slice('debugPrint('.length).trim();
+  // 文字列以外を直接渡すと中身が分からないので落とす
+  if (!/^['"]/.test(args)) return [args];
+  return [...args.matchAll(/\$\{([^{}]*)\}|\$([A-Za-z_]\w*)/g)]
+    .map((m) => m[1] ?? m[2])
+    .filter((value) => !SAFE_DART_VALUE.test(value));
+}
+
+// Worker は例外を丸ごと渡すと message まで記録されるので、型名だけを許す
+const RAW_ERROR = /\b(e|err|error)\b(?!\s+instanceof\b|\.name\b)/;
+
+function passesRawError(call) {
+  const args = call.slice('console.error'.length).replace(/"[^"]*"|'[^']*'/g, '""');
+  return RAW_ERROR.test(args);
+}
+
 describe('記録の privacy', () => {
+  it('例外の文字列を出す形は落ち、型名と種別は通る', () => {
+    for (const bad of [
+      "debugPrint('a: $e')",
+      "debugPrint('a: $err')",
+      "debugPrint('a: ${e.message}')",
+      "debugPrint('a: ${out.error}')",
+      'debugPrint(e.toString())',
+    ]) {
+      expect(unsafeDartValues(bad), bad).not.toEqual([]);
+    }
+    expect(unsafeDartValues("debugPrint('error a: ${out.error.runtimeType} ${e.code}')")).toEqual([]);
+    expect(passesRawError('console.error("a", lib, e)')).toBe(true);
+    expect(passesRawError('console.error("a", e.message)')).toBe(true);
+    expect(passesRawError('console.error("a", e instanceof Error ? e.name : "error")')).toBe(false);
+  });
+
   it('複数行の呼び出しも検査できる', () => {
     const calls = callTexts("console.error(\n  'x',\n  key,\n);\nafter();", 'console.error');
     expect(calls).toHaveLength(1);
@@ -70,9 +107,29 @@ describe('記録の privacy', () => {
     expect(offenders).toEqual([]);
   });
 
+  it('Worker の console.error に例外を丸ごと渡さない', () => {
+    const offenders = [];
+    for (const file of sourceFiles('worker/src')) {
+      for (const call of callTexts(readFileSync(file, 'utf8'), 'console.error')) {
+        if (passesRawError(call)) offenders.push(`${file}: ${call.split('\n')[0].trim()}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('アプリの debugPrint に例外の文字列を出さない', () => {
+    const offenders = [];
+    for (const file of sourceFiles('flutter/lib')) {
+      for (const call of callTexts(readFileSync(file, 'utf8'), 'debugPrint')) {
+        for (const value of unsafeDartValues(call)) offenders.push(`${file}: ${value}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
   it('アプリの debugPrint に写真の key・名前・URL・認証情報を直接埋め込まない', () => {
     const offenders = [];
-    for (const file of sourceFiles('flutter/lib/src')) {
+    for (const file of sourceFiles('flutter/lib')) {
       const source = readFileSync(file, 'utf8');
       for (const call of callTexts(source, 'debugPrint')) {
         if (PRIVATE_TOKEN.test(call)) offenders.push(`${file}: ${call.split('\n')[0].trim()}`);

@@ -147,7 +147,8 @@ export async function journalBestEffort(
       await env.META.put(key, body, { httpMetadata: { contentType: "application/json" } });
       return;
     } catch (e) {
-      if (attempt === 2) console.error("catalog_journal_failed", lib, e);
+      if (attempt === 2)
+        console.error("catalog_journal_failed", lib, e instanceof Error ? e.name : "error");
     }
   }
   // WHY: 追記が書けないと在る物が一覧から欠ける。応答の後に間をあけてやり直し、
@@ -329,7 +330,7 @@ export async function rebuildAllCatalogs(env: Env): Promise<void> {
     try {
       await rebuildCatalog(env, lib.id, bucket);
     } catch (e) {
-      console.error("catalog_rebuild_failed", lib.id, e);
+      console.error("catalog_rebuild_failed", lib.id, e instanceof Error ? e.name : "error");
     }
   }
 }
@@ -632,7 +633,7 @@ export async function loadCatalog(
   const maxAge = maxAgeMs(env);
   const startBackground = () => {
     const work = rebuildInBackground(env, lib, bucket).catch((e) =>
-      console.error("catalog_rebuild_failed", lib, e),
+      console.error("catalog_rebuild_failed", lib, e instanceof Error ? e.name : "error"),
     );
     if (opts.ctx) opts.ctx.waitUntil(work);
   };
@@ -646,7 +647,7 @@ export async function loadCatalog(
       if (!got || got === "backlog" || Date.now() - got.state.startedAt > maxAge) background();
       return got && got !== "backlog" ? toCatalog(got.state) : null;
     } catch (e) {
-      console.error("catalog_unavailable", lib, e);
+      console.error("catalog_unavailable", lib, e instanceof Error ? e.name : "error");
       return null;
     }
   }
@@ -671,7 +672,7 @@ export async function loadCatalog(
     } catch (e) {
       // 作り直しが落ちても、残っている索引と追記で答えて一覧を止めない。
       // 揃いは裏のやり直しと日次の cron で取り戻す
-      console.error("catalog_rebuild_failed", lib, e);
+      console.error("catalog_rebuild_failed", lib, e instanceof Error ? e.name : "error");
       background();
     }
     composed = (await compose(env, lib, true)) as Composed | null;

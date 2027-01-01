@@ -111,7 +111,7 @@ const app = new Hono<{ Bindings: Env; Variables: { trace: string } }>();
 
 app.onError((e) => {
   if (e instanceof HttpError) return json({ error: e.code }, e.status);
-  console.error("unhandled", e instanceof Error ? e.message : String(e));
+  console.error("unhandled", e instanceof Error ? e.name : "error");
   return json(
     { error: "internal", detail: e instanceof Error ? `${e.name}: ${e.message}` : String(e) },
     500,
@@ -314,7 +314,7 @@ export default {
       console.log("trash purge", removed);
     } catch (e) {
       // ゴミ箱の掃除が落ちても、索引の作り直しは走らせる（落ちたままだと索引が古いまま残る）
-      console.error("trash_purge_failed", e);
+      console.error("trash_purge_failed", e instanceof Error ? e.name : "error");
     }
     // Worker を通らずに R2 へ置かれた物を拾い、溜まった追記を畳む
     await rebuildAllCatalogs(env);

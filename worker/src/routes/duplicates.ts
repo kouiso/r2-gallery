@@ -58,7 +58,7 @@ export async function handleDuplicateScan(env: Env, lib: string, ctx: Ctx): Prom
         return dropped;
       });
     } catch (e) {
-      console.error("hash_prune_failed", lib, e);
+      console.error("hash_prune_failed", lib, e instanceof Error ? e.name : "error");
     }
   }
   return json({ pending: r.pending, hashed: r.hashed, skipped: r.skipped });

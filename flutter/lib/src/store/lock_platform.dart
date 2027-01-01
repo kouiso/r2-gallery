@@ -64,7 +64,7 @@ class PlatformSecureWindow implements SecureWindow {
       // 古い MainActivity の上で動いた時。保護は付かんが、画面のロック自体は効いとる
       debugPrint('setSecure is not available on this build');
     } on PlatformException catch (e) {
-      debugPrint('setSecure failed: ${e.message}');
+      debugPrint('setSecure failed: ${e.code}');
     }
   }
 }

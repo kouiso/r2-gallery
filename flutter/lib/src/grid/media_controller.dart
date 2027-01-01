@@ -182,7 +182,7 @@ class MediaController extends ChangeNotifier implements SelectionSurface {
               ? '$queued件をオフライン保存に追加しました'
               : 'オフライン保存済みです')));
     } on Exception catch (e) {
-      debugPrint('offline save failed: $e');
+      debugPrint('offline save failed: ${e.runtimeType}');
       messenger.showSnackBar(
         SnackBar(content: Text(ErrorDetails.compose('オフライン保存に追加できませんでした', e))),
       );

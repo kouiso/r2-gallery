@@ -152,7 +152,7 @@ class DetectedThumbs {
       };
     } on Exception catch (e) {
       // サムネは飾り。取れなければアイコンのままにする
-      debugPrint('detected thumb skipped: $e');
+      debugPrint('detected thumb skipped: ${e.runtimeType}');
       return null;
     }
   }

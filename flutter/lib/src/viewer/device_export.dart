@@ -40,7 +40,7 @@ class PlatformMediaStore implements MediaStoreBridge {
       // ネイティブ側は利用者向けの文言を message に入れて返す
       throw DeviceExportError(e.message ?? '端末への保存に失敗しました');
     } on MissingPluginException catch (e) {
-      debugPrint('export channel missing: $e');
+      debugPrint('export channel missing: ${e.runtimeType}');
       throw const DeviceExportError('端末への保存に失敗しました');
     }
   }
@@ -91,7 +91,7 @@ class DeviceExporter {
       try {
         await dir.delete(recursive: true);
       } on FileSystemException catch (e) {
-        debugPrint('export temp cleanup failed: $e');
+        debugPrint('export temp cleanup failed: ${e.runtimeType}');
       }
     }
   }

@@ -142,7 +142,7 @@ class ExitLog {
         debugPrint('r2g.exit ${jsonEncode(line)}');
       }
     } catch (e) {
-      debugPrint('exit log: $e');
+      debugPrint('exit log: ${e.runtimeType}');
     }
   }
 }

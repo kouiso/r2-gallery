@@ -360,7 +360,7 @@ Future<int> confirmAndUpload(
         try {
           albumId = await app.api.albumCreate(lib, pick.newTitle!);
         } on Exception catch (e) {
-          debugPrint('album create failed: $e');
+          debugPrint('album create failed: ${e.runtimeType}');
           messenger?.showSnackBar(
               const SnackBar(content: Text('アルバムを作れませんでした。入れ先なしでアップロードします')));
         }

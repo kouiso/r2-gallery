@@ -53,7 +53,7 @@ export async function restoredThumb(
   try {
     thumb = await env.META.head(path);
   } catch (e) {
-    console.error("thumb_probe_failed", lib, e);
+    console.error("thumb_probe_failed", lib, e instanceof Error ? e.name : "error");
     return null;
   }
   if (!thumb) return false;
@@ -63,7 +63,7 @@ export async function restoredThumb(
     await env.META.delete(path);
   } catch (e) {
     // 消せなくても、索引は「サムネ無し」にする（アプリは原本から作り、置き直して上書きする）
-    console.error("stale_thumb_delete_failed", lib, e);
+    console.error("stale_thumb_delete_failed", lib, e instanceof Error ? e.name : "error");
   }
   return false;
 }
@@ -355,7 +355,11 @@ export async function handleLibOps(
         const copied = !(e instanceof HttpError && e.code === "destination_exists");
         if (left && moved && copied) {
           await bucket.delete(trashKey).catch((d: unknown) => {
-            console.error("trash_leftover_delete_failed", lib, d);
+            console.error(
+              "trash_leftover_delete_failed",
+              lib,
+              d instanceof Error ? d.name : "error",
+            );
           });
         }
         // 元に残っている（動いていない）か、元にもゴミ箱にも無い（別の操作が先に動かした・消した）

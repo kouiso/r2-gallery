@@ -39,7 +39,7 @@ export async function loadTitlesBestEffort(env: Env, lib: string): Promise<Recor
   try {
     return await loadTitles(env, lib);
   } catch (e) {
-    console.error("titles_unavailable", lib, e);
+    console.error("titles_unavailable", lib, e instanceof Error ? e.name : "error");
     return {};
   }
 }
@@ -89,7 +89,7 @@ export async function moveTitleBestEffort(
       delete m[fromKey];
     });
   } catch (e) {
-    console.error("title_move_failed", fromLib, e);
+    console.error("title_move_failed", fromLib, e instanceof Error ? e.name : "error");
   }
 }
 
@@ -118,7 +118,7 @@ export async function renameTitlesBestEffort(
       return changed ? undefined : false;
     });
   } catch (e) {
-    console.error("title_rename_failed", lib, e);
+    console.error("title_rename_failed", lib, e instanceof Error ? e.name : "error");
   }
 }
 
@@ -137,6 +137,6 @@ export async function dropTitlesBestEffort(env: Env, lib: string, keys: string[]
       return changed ? undefined : false;
     });
   } catch (e) {
-    console.error("title_drop_failed", lib, e);
+    console.error("title_drop_failed", lib, e instanceof Error ? e.name : "error");
   }
 }

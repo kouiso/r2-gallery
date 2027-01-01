@@ -199,7 +199,7 @@ export async function handleAlbum(
           catalogs.set(id, await loadCatalog(env, id, target.bucket, { ctx }));
         } catch (e) {
           // 索引が読めない時は従来どおり 1 件ずつ確かめる
-          console.error("catalog_unavailable", id, e);
+          console.error("catalog_unavailable", id, e instanceof Error ? e.name : "error");
         }
       }),
     );

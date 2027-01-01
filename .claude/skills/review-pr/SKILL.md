@@ -366,14 +366,14 @@ Before any review work, fetch each PR's linked Issue and exclude PRs that fail a
 | Filter | Exclude condition |
 | --- | --- |
 | PR `isDraft` | true → exclude (WIP) |
-| PR `reviewDecision` | `APPROVED` → exclude (already approved) |
+| PR `reviewDecision` | `APPROVED` で、数えられる今の head への判定もある → exclude（判定が無ければ見る） |
 | Linked Issue project status | NOT `Code Review` → exclude (not ready) |
 
 Issue status fetch is a 2-step process: PR → linked Issue node ID → Issue's project items.
 
 ```bash
 # Step 1: get PR metadata + linked Issue node IDs
-gh pr view <PR_NUMBER> --repo <OWNER/REPO> --json isDraft,reviewDecision,closingIssuesReferences
+gh pr view <PR_NUMBER> --repo <OWNER/REPO> --json isDraft,reviewDecision,closingIssuesReferences,headRefOid,reviews
 # closingIssuesReferences gives Issue numbers; resolve to node IDs:
 gh api graphql -f query='{
   repository(owner:"<OWNER>", name:"<REPO>") {

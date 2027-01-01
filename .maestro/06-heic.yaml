@@ -1,4 +1,4 @@
-appId: app.r2gallery
+appId: com.r2gallery.app
 # サムネの補完は一覧が取れてから裏で走るので、確認ごと流れを繰り返す
 retry:
   maxRetries: 20

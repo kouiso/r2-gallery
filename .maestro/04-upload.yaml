@@ -1,4 +1,4 @@
-appId: app.r2gallery
+appId: com.r2gallery.app
 ---
 # 端末のファイルを選んでアップロードし、一覧と Worker の両方に入ること
 - launchApp

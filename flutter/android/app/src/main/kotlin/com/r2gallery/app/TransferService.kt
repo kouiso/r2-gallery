@@ -1,4 +1,4 @@
-package app.r2gallery.r2_gallery
+package com.r2gallery.app
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -95,7 +95,7 @@ class TransferService : Service() {
     companion object {
         private const val CHANNEL = "transfers"
         private const val NOTIFICATION_ID = 42
-        private const val ACTION_STOP = "app.r2gallery.transfer.STOP"
+        private const val ACTION_STOP = "com.r2gallery.app.transfer.STOP"
 
         /** 転送中か（サービスが前面で動いているか）。画面を閉じた時にエンジンを残すかの目安。 */
         @Volatile

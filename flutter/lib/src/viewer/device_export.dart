@@ -23,9 +23,9 @@ abstract class MediaStoreBridge {
   Future<void> save(String path, String displayName, String mime);
 }
 
-/// MainActivity の app.r2gallery/export チャネル。Android 以外では使えない。
+/// MainActivity の com.r2gallery.app/export チャネル。Android 以外では使えない。
 class PlatformMediaStore implements MediaStoreBridge {
-  static const _ch = MethodChannel('app.r2gallery/export');
+  static const _ch = MethodChannel('com.r2gallery.app/export');
 
   @override
   bool get supported =>

@@ -114,6 +114,33 @@ void main() {
       await session.close();
     });
 
+    test('背景再生を切ると入る設定が外れ、戻すと付き直す', () async {
+      final port = FakePlaybackPort();
+      final session = _make(port, FakeVideo());
+      await session.initialize();
+      await session.play();
+      expect(port.arms.last, (true, 16, 9));
+      await session.setBackgroundAllowed(false);
+      expect(port.arms.last.$1, isFalse);
+      await session.setBackgroundAllowed(true);
+      expect(port.arms.last, (true, 16, 9));
+      await session.close();
+    });
+
+    test('背景再生を切った動画は自動小窓へ入らず、inactive で止まる', () async {
+      final port = FakePlaybackPort();
+      final video = FakeVideo();
+      final session = _make(port, video);
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      await session.lifecycle(AppLifecycleState.inactive);
+      expect(video.value.isPlaying, isFalse);
+      expect(session.pip, isFalse);
+      expect(session.pipPending, isFalse);
+      await session.close();
+    });
+
     test('終了後・失敗後は入る設定が外れる', () async {
       for (final failed in [false, true]) {
         final port = FakePlaybackPort();

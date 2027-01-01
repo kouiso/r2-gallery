@@ -305,7 +305,7 @@ void main() {
       await session.close();
     });
 
-    test('native が「×」と決めたら、すぐ止めて背景再生も切る', () async {
+    test('native が「×」と決めたら、すぐ止める。背景再生の選択は変えない', () async {
       final port = FakePlaybackPort();
       final video = FakeVideo();
       final session = _make(port, video);
@@ -317,6 +317,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(video.value.isPlaying, isFalse);
       expect(port.bound, isNull);
+      expect(session.backgroundAllowed, isTrue);
       await session.close();
     });
 

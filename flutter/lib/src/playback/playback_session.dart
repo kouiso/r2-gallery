@@ -103,7 +103,9 @@ class PlaybackSession extends ChangeNotifier {
   }) : _backgroundPreferenceKey = backgroundPreferenceKey,
        backgroundAllowed = backgroundPreferenceKey == null
            ? true
-           : coordinator.backgroundPreference(backgroundPreferenceKey) ?? true;
+           : coordinator.backgroundPreference(backgroundPreferenceKey) ?? true {
+    _backgroundTurnedOff = !backgroundAllowed;
+  }
 
   final PlaybackCoordinator coordinator;
   final String id;
@@ -119,6 +121,9 @@ class PlaybackSession extends ChangeNotifier {
   bool _backgroundPaused = false;
   // 動画を聴く用途では背面でも止まらないことが既定。利用者は再生方法から切れる。
   bool backgroundAllowed;
+  // 端末側の失敗で切れた時と、利用者がスイッチで切った時を分ける。引き継ぐのは後者だけ。
+  bool _backgroundTurnedOff = false;
+  bool get backgroundTurnedOff => _backgroundTurnedOff;
   final String? _backgroundPreferenceKey;
   bool pip = false;
   bool pipPending = false;
@@ -271,6 +276,7 @@ class PlaybackSession extends ChangeNotifier {
       return;
     }
     backgroundAllowed = enabled;
+    _backgroundTurnedOff = !enabled;
     _rememberBackgroundAllowed();
     _notify();
     await _scheduleBudget();
@@ -521,7 +527,7 @@ class PlaybackSession extends ChangeNotifier {
     }
     if (!active && restoring == false) {
       // ×で閉じたと native が決めた。時間差を待たずに止める。
-      backgroundAllowed = false;
+      // ×は今の再生を止めるだけで、背景再生を切る選択ではないので、許可は変えない。
       unawaited(stop());
     } else if (!active && restoring == null) {
       // native が値を渡さない古い経路でだけ、通常画面への復帰と小窓の閉鎖を、
@@ -530,7 +536,6 @@ class PlaybackSession extends ChangeNotifier {
         const Duration(milliseconds: 250),
         () {
           if (live && !foreground && !pip) {
-            backgroundAllowed = false;
             unawaited(stop());
           }
         },

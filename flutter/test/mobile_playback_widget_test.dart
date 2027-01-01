@@ -39,6 +39,16 @@ Future<void> _capture(WidgetTester tester, String name) async {
   });
 }
 
+class _UnpreparedPort extends FakePlaybackPort {
+  static const reason = 'システムの再生操作を準備できませんでした';
+  @override
+  Future<void> bind(PlaybackSession session) async {
+    supported = false;
+    await super.bind(session);
+    session.message = reason;
+  }
+}
+
 class _NoMetaApi extends ApiClient {
   @override
   Future<ReviewMeta?> meta(String libId, String key) async => null;
@@ -209,6 +219,101 @@ void main() {
     final second = owner.current!;
     expect(second, isNot(same(first)));
     expect(second.backgroundAllowed, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  for (final restoring in [false, null]) {
+    for (final turnedOff in [false, true]) {
+      final route = restoring == null ? '古い経路' : 'native の判定';
+      final choice = turnedOff ? '利用者が切っていればオフ' : '切っていなければオン';
+      testWidgets('小窓を×で閉じて署名URLが差し替わっても、$choiceのまま（$route）', (tester) async {
+        final port = FakePlaybackPort();
+        final owner = PlaybackCoordinator(port);
+        final made = <FakeVideo>[];
+        Widget view(String url) => MaterialApp(
+          home: Scaffold(
+            body: VideoView(
+              url: url,
+              playbackLibrary: 'a',
+              playbackKey: 'folder/one.mp4',
+              controllerFactory: (_) {
+                final v = FakeVideo();
+                made.add(v);
+                return v;
+              },
+              playbackCoordinator: owner,
+            ),
+          ),
+        );
+        addTearDown(
+          () => tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          ),
+        );
+        await tester.pumpWidget(view('https://fixture.invalid/a.mp4?e=1'));
+        await tester.pump();
+        await tester.pump();
+        final first = owner.current!;
+        if (turnedOff) await first.setBackgroundAllowed(false);
+        expect(await first.enterPip(const Rect.fromLTWH(0, 0, 9, 9)), isTrue);
+        first.pipChanged(true);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        await tester.pump();
+        expect(made.single.value.isPlaying, isTrue);
+        first.pipChanged(false, restoring: restoring);
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump();
+        expect(made.single.value.isPlaying, isFalse, reason: '×は今の再生を止める');
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pump();
+        expect(made.single.value.isPlaying, isFalse, reason: '戻っても勝手に鳴らさない');
+
+        await tester.pumpWidget(view('https://fixture.invalid/a.mp4?e=2'));
+        await tester.pump();
+        await tester.pump();
+        await tester.pump();
+        final second = owner.current!;
+        expect(second, isNot(same(first)));
+        expect(second.backgroundAllowed, !turnedOff);
+        // 開き直した時に読む、覚えた選択の方も確かめる
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        await tester.pumpWidget(view('https://fixture.invalid/a.mp4?e=3'));
+        await tester.pump();
+        await tester.pump();
+        expect(owner.current!.backgroundAllowed, !turnedOff);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      });
+    }
+  }
+
+  testWidgets('背景再生を準備できない端末では、署名URLの差し替えで理由の文言を置き換えない', (tester) async {
+    final owner = PlaybackCoordinator(_UnpreparedPort());
+    Widget view(String url) => MaterialApp(
+      home: Scaffold(
+        body: VideoView(
+          url: url,
+          controllerFactory: (_) => FakeVideo(),
+          playbackCoordinator: owner,
+        ),
+      ),
+    );
+    await tester.pumpWidget(view('https://fixture.invalid/a.mp4?e=1'));
+    await tester.pump();
+    await tester.pump();
+    // 再生を始めると文言は消えるので、止めた状態で差し替える
+    await owner.current!.pause();
+    await tester.pumpWidget(view('https://fixture.invalid/a.mp4?e=2'));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(owner.current!.message, _UnpreparedPort.reason);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });

@@ -24,8 +24,8 @@ final class R2PlaybackBridge: NSObject, AVPictureInPictureControllerDelegate {
        playerProvider: @escaping (Int64) -> AVPlayer?,
        attachTexture: @escaping (Int64, Bool) -> Void,
        viewProvider: @escaping () -> UIView?) {
-    channel = FlutterMethodChannel(name: "app.r2gallery/playback", binaryMessenger: messenger)
-    playerChannel = FlutterMethodChannel(name: "app.r2gallery/player", binaryMessenger: messenger)
+    channel = FlutterMethodChannel(name: "com.r2gallery.app/playback", binaryMessenger: messenger)
+    playerChannel = FlutterMethodChannel(name: "com.r2gallery.app/player", binaryMessenger: messenger)
     self.playerProvider = playerProvider
     self.attachTexture = attachTexture
     self.viewProvider = viewProvider

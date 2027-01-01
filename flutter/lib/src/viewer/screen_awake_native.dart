@@ -9,7 +9,7 @@ ScreenAwakeDriver createScreenAwakeDriver() => NativeScreenAwakeDriver();
 
 /// OS の保存設定や CPU の WakeLock は触らず、前景の窓だけを対象にする。
 class NativeScreenAwakeDriver implements ScreenAwakeDriver {
-  static const _channel = MethodChannel('app.r2gallery/player');
+  static const _channel = MethodChannel('com.r2gallery.app/player');
   bool get _supported => !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS);
 

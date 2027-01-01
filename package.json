@@ -24,15 +24,15 @@
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "0.12.21",
-    "@cloudflare/workers-types": "^5.20261203.1",
+    "@cloudflare/workers-types": "^5.20261223.1",
     "onnxruntime-node": "1.31.1",
-    "oxfmt": "0.76.0",
-    "oxlint": "1.91.0",
-    "oxlint-plugin-eslint": "1.91.0",
+    "oxfmt": "0.85.0",
+    "oxlint": "1.100.0",
+    "oxlint-plugin-eslint": "1.100.0",
     "sharp": "0.35.6",
     "typescript": "~6.0",
     "vitest": "3.2.7",
-    "wrangler": "^4.171.0"
+    "wrangler": "^4.177.0"
   },
   "pnpm": {
     "neverBuiltDependencies": [

@@ -12,11 +12,11 @@ for f in theme/Theme.kt model/Models.kt model/Retention.kt vm/GalleryModels.kt \
   [ -f "$SRC/$f" ] && cp "$SRC/$f" "$DST/$f" || echo "skip $f"
 done
 cat > "$DST/lock/Time.kt" <<'K'
-package app.r2gallery.lock
+package com.r2gallery.app.lock
 fun currentTimeMillis(): Long = System.currentTimeMillis()
 K
 # TransferModels が参照する型だけ（本物は ApiClient.kt にあり、通信に依存するのでコピーしない）
 cat > "$DST/api/MultipartPart.kt" <<'K'
-package app.r2gallery.api
+package com.r2gallery.app.api
 data class MultipartPart(val partNumber: Int, val etag: String)
 K

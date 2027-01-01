@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-PKG=app/r2gallery/r2_gallery
+PKG=com/r2gallery/app
 SRC=flutter/android/app/src
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
@@ -18,6 +18,6 @@ javac -d "$OUT" \
   "$SRC/test/java/$PKG/ForegroundPromotionProbe.java" \
   "$SRC/test/java/$PKG/PickSpecProbe.java"
 
-java -cp "$OUT" app.r2gallery.r2_gallery.PipPolicyProbe
-java -cp "$OUT" app.r2gallery.r2_gallery.ForegroundPromotionProbe
-java -cp "$OUT" app.r2gallery.r2_gallery.PickSpecProbe "$SRC/main/kotlin/$PKG/UploadPicker.kt"
+java -cp "$OUT" com.r2gallery.app.PipPolicyProbe
+java -cp "$OUT" com.r2gallery.app.ForegroundPromotionProbe
+java -cp "$OUT" com.r2gallery.app.PickSpecProbe "$SRC/main/kotlin/$PKG/UploadPicker.kt"

@@ -1,4 +1,4 @@
-package app.r2gallery.r2_gallery;
+package com.r2gallery.app;
 
 import java.util.ArrayDeque;
 

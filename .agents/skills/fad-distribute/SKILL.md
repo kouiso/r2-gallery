@@ -15,7 +15,7 @@ instead, like `r2-web-deploy` does for the web build:
 
 1. Every 15 minutes it reads the `main` SHA and compares it with `.source-sha` on the
    `fad-dist-state` branch of this repo (the last SHA it distributed).
-2. When they differ it builds the Flutter release APK (`app-release.apk`, `applicationId app.r2gallery`) with
+2. When they differ it builds the Flutter release APK (`app-release.apk`, `applicationId com.r2gallery.app`) with
    `--dart-define=R2_BAKED_ENDPOINT/R2_BAKED_TOKEN` from that repository's secrets, so the app connects on
    first launch without asking for a token.
 3. The versionCode is `pubspec build base + git rev-list --count --first-parent HEAD`, printed by

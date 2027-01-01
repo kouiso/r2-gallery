@@ -75,9 +75,9 @@ knowledge:
       Emulator cannot run on this Mac (kern.hv_support=0); do not claim native verification from Web or widget tests.
   - name: ios-simulator-verify
     contents: |
-      iOS Simulator (e.g. iPhone 17, app.r2gallery.r2Gallery) E2E recipe:
+      iOS Simulator (e.g. iPhone 17, com.r2gallery.app) E2E recipe:
       `flutter build ios --debug --simulator` fails — file-picker-darwin (SPM) needs iOS 14.0 while Runner targets 13.0. Build instead with xcodebuild and an override:
         xcodebuild -workspace flutter/ios/Runner.xcworkspace -scheme Runner -configuration Debug -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 17' IPHONEOS_DEPLOYMENT_TARGET=14.0 build
-      then `xcrun simctl install booted <DerivedData>/Build/Products/Debug-iphonesimulator/Runner.app` and `xcrun simctl launch booted app.r2gallery.r2Gallery`.
+      then `xcrun simctl install booted <DerivedData>/Build/Products/Debug-iphonesimulator/Runner.app` and `xcrun simctl launch booted com.r2gallery.app`.
       Unlock: "接続せずに取り込みだけ使う" → "ロックを解除" → Face ID prompt; enroll via Simulator menu Features > Face ID > Enrolled, then Matching Face (sim window must be frontmost). -34018 SecureStorage banner on launch is a known ad-hoc-sim limitation.
       Flutter text fields don't accept AX set_text — press then type. WebView pages need a <meta charset> or labels render mojibake.

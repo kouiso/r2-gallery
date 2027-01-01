@@ -1,4 +1,4 @@
-appId: app.r2gallery
+appId: com.r2gallery.app
 ---
 # 取り込みタブで PAGE を開き、検出を待つ
 - tapOn: "取り込み(\\s.*)?"

@@ -8,7 +8,7 @@ import 'package:path_provider/path_provider.dart';
 class PrivateStoragePolicy {
   PrivateStoragePolicy({
     TargetPlatform? platform,
-    this.channel = const MethodChannel('app.r2gallery/private-storage'),
+    this.channel = const MethodChannel('com.r2gallery.app/private-storage'),
   }) : _platform = platform ?? defaultTargetPlatform;
   static final shared = PrivateStoragePolicy();
   final TargetPlatform _platform;

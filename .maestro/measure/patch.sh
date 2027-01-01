@@ -7,7 +7,7 @@
 set -euo pipefail
 FLUTTER_DIR=$1
 MODE=$2
-APP_ID=${3:-app.r2gallery.verify}
+APP_ID=${3:-com.r2gallery.app.verify}
 HERE=$(cd "$(dirname "$0")" && pwd)
 
 # 置き換えが当たらんまま進むと、違う物を測るので、当たった事を毎回確かめる

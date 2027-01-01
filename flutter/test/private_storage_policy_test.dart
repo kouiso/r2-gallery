@@ -10,7 +10,7 @@ import 'offline_store_test.dart' show MemKv;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('app.r2gallery/private-storage');
+  const channel = MethodChannel('com.r2gallery.app/private-storage');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));

@@ -1,4 +1,4 @@
-package app.r2gallery.r2_gallery;
+package com.r2gallery.app;
 
 import java.util.Arrays;
 
@@ -59,7 +59,7 @@ public final class PipPolicyProbe {
         is("PLAY 放送は play", PipPolicy.commandFor(PipPolicy.actionName(false)), PipPolicy.nextCommand(false));
         is("知らない放送は無視", PipPolicy.commandFor("android.intent.action.VIEW") == null, true);
         is("null は無視", PipPolicy.commandFor(null) == null, true);
-        is("stop は放送から通さない", PipPolicy.commandFor("app.r2gallery.pip.STOP") == null, true);
+        is("stop は放送から通さない", PipPolicy.commandFor("com.r2gallery.app.pip.STOP") == null, true);
         // 小窓の中で自然に終わった後（snapshot は null、小窓の session だけ残る）でも小窓を閉じられる
         is("現在の session は通す", PipPolicy.acceptsExit("s1", "s1", null), true);
         is("終了後も小窓の session は通す", PipPolicy.acceptsExit("s1", null, "s1"), true);

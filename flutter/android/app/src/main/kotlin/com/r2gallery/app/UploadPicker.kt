@@ -1,4 +1,4 @@
-package app.r2gallery.r2_gallery
+package com.r2gallery.app
 
 import android.content.Context
 import android.content.Intent
@@ -43,7 +43,7 @@ class UploadPicker(private val activity: MainActivity) {
         }
 
     fun register(exec: DartExecutor) {
-        MethodChannel(exec.binaryMessenger, "app.r2gallery/upload_picker")
+        MethodChannel(exec.binaryMessenger, "com.r2gallery.app/upload_picker")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "pick" -> pick(call, result)

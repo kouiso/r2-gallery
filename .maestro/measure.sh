@@ -33,7 +33,7 @@ start_and_wait() {
 
 connect_device
 for version in before after; do
-  use_app "app.r2gallery.$version"
+  use_app "com.r2gallery.app.$version"
   adb uninstall "$ID" >/dev/null 2>&1 || true
   apk=$BEFORE_APK
   [ "$version" = before ] || apk=$AFTER_APK
@@ -51,7 +51,7 @@ done
 
 measure_one() { # $1=版 $2=回
   local version=$1 i=$2 note before after end
-  use_app "app.r2gallery.$version"
+  use_app "com.r2gallery.app.$version"
 
   adb shell am force-stop "$ID"
   note=ok

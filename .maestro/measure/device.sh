@@ -4,9 +4,9 @@
 # 動かすアプリを選ぶ。時間の測定は 2 つの版を別の id で並べて入れる
 use_app() { # $1=アプリ id
   ID=$1
-  ACT=$ID/app.r2gallery.r2_gallery.MainActivity
+  ACT=$ID/com.r2gallery.app.MainActivity
 }
-use_app app.r2gallery.verify
+use_app com.r2gallery.app.verify
 MEASURE_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 # 端末の 127.0.0.1:8787 は、ホストの中継（proxy.mjs、8788）へ向ける

@@ -7,7 +7,7 @@
 set -euo pipefail
 
 ID=com.r2gallery.app
-ACT=$ID/app.r2gallery.r2_gallery.MainActivity
+ACT=$ID/com.r2gallery.app.MainActivity
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 FLOWS=$HERE/check-27
 API=http://127.0.0.1:8787
@@ -534,7 +534,7 @@ stop_service() {
   adb root >/dev/null
   wait_until 60 adb_uid 0 || { fail "adb が root にならない"; return 1; }
   # am stop-service は止めても 0 でない値を返す
-  adb shell am stop-service -n "$ID/app.r2gallery.r2_gallery.TransferService" || true
+  adb shell am stop-service -n "$ID/com.r2gallery.app.TransferService" || true
   say "サービスを止めた。残り $(services) 件"
 }
 unroot() { adb unroot >/dev/null 2>&1 || true; wait_until 60 adb_uid 2000 || true; }

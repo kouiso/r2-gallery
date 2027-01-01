@@ -30,7 +30,7 @@ class _Audio extends Fake implements AudioSession {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('app.r2gallery/playback');
+  const channel = MethodChannel('com.r2gallery.app/playback');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   late _Audio audio;

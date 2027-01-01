@@ -102,7 +102,8 @@ class PlaybackSession extends ChangeNotifier {
   int? nativePlayerId;
   bool foreground = true;
   bool _backgroundPaused = false;
-  bool backgroundAllowed = false;
+  // 動画を聴く用途では背面でも止まらないことが既定。利用者は再生方法から切れる。
+  bool backgroundAllowed = true;
   bool pip = false;
   bool pipPending = false;
   bool pipSupported = false;
@@ -138,7 +139,11 @@ class PlaybackSession extends ChangeNotifier {
 
   bool get live => !closed && !_closing && identical(coordinator.current, this);
   bool get mayPlayHere =>
-      foreground || backgroundAllowed || pip || pipPending || _autoPipWait;
+      foreground ||
+      (backgroundAllowed && backgroundSupported) ||
+      pip ||
+      pipPending ||
+      _autoPipWait;
   bool get pipArmed => _pipArmed;
   bool get hasPlayIntent => _playPending || _resumePending;
   PlaybackPort get _port => coordinator.port;

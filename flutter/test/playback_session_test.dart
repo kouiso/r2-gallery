@@ -141,11 +141,11 @@ void main() {
     expect(session.controller.value.isPlaying, isFalse);
   });
 
-  test('背景再生は明示許可時だけ継続し、手動pauseとpositionを復帰で失わない', () async {
+  test('背景再生は既定で継続し、手動pauseとpositionを復帰で失わない', () async {
     final session = rig.create();
     await session.initialize();
+    expect(session.backgroundAllowed, isTrue);
     await session.play();
-    await session.setBackgroundAllowed(true);
     await session.lifecycle(AppLifecycleState.inactive);
     await session.lifecycle(AppLifecycleState.paused);
     expect(session.controller.value.isPlaying, isTrue);
@@ -160,10 +160,21 @@ void main() {
     expect(rig.maximum, 1);
   });
 
-  test('背景再生を許可しない動画は背面で止まり、復帰時に認証後だけ再開する', () async {
+  test('背景再生に非対応なら既定値でも背面で止める', () async {
+    final session = rig.create();
+    await session.initialize();
+    session.backgroundSupported = false;
+    await session.play();
+    await session.lifecycle(AppLifecycleState.paused);
+    expect(session.backgroundAllowed, isTrue);
+    expect(session.controller.value.isPlaying, isFalse);
+  });
+
+  test('背景再生を切った動画は背面で止まり、復帰時に認証後だけ再開する', () async {
     final session = rig.create();
     await session.initialize();
     await session.play();
+    await session.setBackgroundAllowed(false);
     await session.lifecycle(AppLifecycleState.paused);
     expect(session.controller.value.isPlaying, isFalse);
     await session.play();

@@ -91,10 +91,11 @@ void main() {
         DefaultTextStyle.of(title).style.decoration,
         isNot(TextDecoration.underline),
       );
+      expect(session.backgroundAllowed, isTrue);
       await _capture(tester, 'playback-menu-$scale');
       await tester.tap(find.byType(Switch));
       await tester.pump();
-      expect(session.backgroundAllowed, isTrue);
+      expect(session.backgroundAllowed, isFalse);
       await tester.tap(find.text('小窓で再生'));
       await tester.pumpAndSettle();
       expect(port.pipRequests, 1);
@@ -153,6 +154,41 @@ void main() {
     final second = owner.current!;
     expect(second, isNot(same(first)));
     expect(second.backgroundAllowed, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('署名URLの差し替えで、切ったバックグラウンド再生も新しいセッションへ引き継ぐ', (tester) async {
+    final port = FakePlaybackPort();
+    final owner = PlaybackCoordinator(port);
+    final made = <FakeVideo>[];
+    Widget view(String url) => MaterialApp(
+      home: Scaffold(
+        body: VideoView(
+          url: url,
+          controllerFactory: (_) {
+            final v = FakeVideo();
+            made.add(v);
+            return v;
+          },
+          playbackCoordinator: owner,
+        ),
+      ),
+    );
+    await tester.pumpWidget(view('https://fixture.invalid/a.mp4?e=1'));
+    await tester.pump();
+    await tester.pump();
+    final first = owner.current!;
+    await first.setBackgroundAllowed(false);
+    expect(first.backgroundAllowed, isFalse);
+    await tester.pumpWidget(view('https://fixture.invalid/a.mp4?e=2'));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(made, hasLength(2));
+    final second = owner.current!;
+    expect(second, isNot(same(first)));
+    expect(second.backgroundAllowed, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });

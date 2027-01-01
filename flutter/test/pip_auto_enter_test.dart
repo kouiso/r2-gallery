@@ -177,7 +177,7 @@ void main() {
       await session.close();
     });
 
-    testWidgets('OS に断られたら 2 秒後に従来の動き（一時停止）へ戻り、エラーは出さない', (tester) async {
+    testWidgets('OS に断られても 2 秒後に音声の背景再生へ残り、エラーは出さない', (tester) async {
       final port = FakePlaybackPort();
       final video = FakeVideo();
       final session = _make(port, video);
@@ -186,20 +186,20 @@ void main() {
       await session.lifecycle(AppLifecycleState.inactive);
       expect(video.value.isPlaying, isTrue);
       await tester.pump(const Duration(seconds: 3));
-      expect(video.value.isPlaying, isFalse);
+      expect(video.value.isPlaying, isTrue);
       expect(session.message, isNull);
       expect(session.pip, isFalse);
       await session.close();
     });
 
-    test('入る設定でない時（毎回ロック）は従来どおりすぐ止まる', () async {
+    test('入る設定でない時（毎回ロック）も音声の背景再生は続く', () async {
       final port = FakePlaybackPort();
       final video = FakeVideo();
       final session = _make(port, video, canEnter: () => false);
       await session.initialize();
       await session.play();
       await session.lifecycle(AppLifecycleState.inactive);
-      expect(video.value.isPlaying, isFalse);
+      expect(video.value.isPlaying, isTrue);
       await session.close();
     });
 

@@ -36,7 +36,8 @@ class PlaybackMenu extends StatelessWidget {
                         ? '他のアプリや画面オフでも、この動画を再生します'
                         : 'この環境では利用できません',
                   ),
-                  value: session.backgroundAllowed,
+                  value:
+                      session.backgroundSupported && session.backgroundAllowed,
                   onChanged: session.closed || !session.backgroundSupported
                       ? null
                       : (value) =>

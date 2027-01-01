@@ -190,11 +190,11 @@ describe('review-pr skill の投稿契約', () => {
     expect(audit).toContain('gh api user --jq .login')
   })
 
-  it('公開リポジトリでは別の AI の must 0件・別の名義の Approve・bot 指摘の解決をマージ条件にする', () => {
+  it('公開リポジトリでは別の AI の must 0件・反証役の異議なし・bot 指摘の解決をマージ条件にする', () => {
     const rule = section('### bot のレビューの扱い', '## 文句が出たら')
     expect(rule).toContain('Devin Review は起こさず、待たず、マージの条件にしない')
-    expect(rule).toContain('PR の作者と別の名義が今の head に出した Approve の両方が要る')
-    expect(rule).toContain('COMMENT の「判定: must 0件」だけではマージしない')
+    expect(rule).toContain('反証役の異議が残っていない事が要る')
+    expect(rule).toContain('異議が残った回（unresolved が1以上）は数えない')
     expect(rule).toContain('検査など、ほかの条件は変えない')
     expect(rule).toContain('作った AI とは別のレビュー役')
     expect(rule).toContain('反証役')

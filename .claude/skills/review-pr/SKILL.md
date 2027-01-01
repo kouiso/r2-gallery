@@ -1200,7 +1200,8 @@ Mechanical branch on counts (no AI judgment). 件数は、今回投稿する指�
 
 `Cross-review unavailable:` の回は 4b に入らない。4b に当たる回は 4a の `event: COMMENT` にする。どの event でも、本文にその `Cross-review unavailable:` の行を書き、「判定: must 0件」も「must 0 件」も書かない。
 
-**`event` の決め方はこの表が唯一の正本。** 次の2つだけがこの表を上書きして `COMMENT` に落とす:
+**`event` の決め方はこの表が唯一の正本。** 次の3つだけがこの表を上書きして `COMMENT` に落とす:
+- 上の `Cross-review unavailable:` の回。落とすのは表が 4b を選んだ時だけ。
 - 自分が作った PR など、GitHub の仕様で `REQUEST_CHANGES` / `APPROVE` が使えない時。
 - 上の「UI unseen」の時。落とすのは表が `APPROVE` を選んだ時だけ。表が `REQUEST_CHANGES` を選んだ時は、画面を見ていなくてもそのまま出す（コードで確かめた必須修正を `COMMENT` に弱めない）。
 

@@ -190,10 +190,11 @@ describe('review-pr skill の投稿契約', () => {
     expect(audit).toContain('gh api user --jq .login')
   })
 
-  it('公開リポジトリでは別の AI の must 0件と bot 指摘の解決をマージ条件にする', () => {
+  it('公開リポジトリでは別の AI の must 0件・別の名義の Approve・bot 指摘の解決をマージ条件にする', () => {
     const rule = section('### bot のレビューの扱い', '## 文句が出たら')
     expect(rule).toContain('Devin Review は起こさず、待たず、マージの条件にしない')
-    expect(rule).toContain('マージの前に、今の head への「判定: must 0件」が要る')
+    expect(rule).toContain('PR の作者と別の名義が今の head に出した Approve の両方が要る')
+    expect(rule).toContain('COMMENT の「判定: must 0件」だけではマージしない')
     expect(rule).toContain('検査など、ほかの条件は変えない')
     expect(rule).toContain('作った AI とは別のレビュー役')
     expect(rule).toContain('反証役')
@@ -226,7 +227,7 @@ describe('review-pr skill の投稿契約', () => {
   expect(evidence).toContain('返信の有無だけでは未対応から外さない')
     expect(evidence).toContain('仕様の根拠')
     expect(evidence).toContain('現物が返信どおり仕様であること')
-    expect(evidence).toContain('今の head の「判定: must 0件」と、Devin Review・CodeRabbit の指摘の解決')
+    expect(evidence).toContain('公開リポジトリの運用条件（「bot のレビューの扱い」の条件）')
     expect(evidence).toContain('GitHub が強制しなくてもマージ条件として残る')
   })
 

@@ -300,10 +300,10 @@ class PlaybackBinding {
                 account == app.offlineAccountId &&
                 app.connected &&
                 (app.locked || (lib != null && app.canReadOffline(lib)))));
-    // 署名URLではなく media そのものへ結び付ける。lib/key へ区切り文字が入っても
-    // 別の組と衝突しないよう、長さを前置した形にする。
+    // 署名URLではなく接続先ごとの media へ結び付ける。account/lib/key へ区切り文字が
+    // 入っても別の組と衝突しないよう、長さを前置した形にする。
     final preferenceKey = lib != null && mediaKey != null
-        ? '${lib.length}:$lib$mediaKey'
+        ? '${account?.length ?? 0}:${account ?? ''}${lib.length}:$lib$mediaKey'
         : null;
     late PlaybackSession session;
     session = owner.create(

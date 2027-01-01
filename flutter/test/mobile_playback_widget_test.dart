@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:r2_gallery/src/playback/mobile_playback.dart';
 import 'package:r2_gallery/src/playback/playback_session.dart';
+import 'package:r2_gallery/src/state/app_state.dart';
 import 'package:r2_gallery/src/ui/theme.dart';
 import 'package:r2_gallery/src/ui/video_view.dart';
 
@@ -31,6 +33,15 @@ Future<void> _capture(WidgetTester tester, String name) async {
       image.dispose();
     }
   });
+}
+
+class _AccountApp extends AppState {
+  _AccountApp(this.accountId) : super(bakedEndpoint: '', bakedToken: '');
+  final String accountId;
+  @override
+  String? get offlineAccountId => accountId;
+  @override
+  bool canReadOffline(String lib) => connected && !locked && lib == 'a';
 }
 
 void main() {
@@ -274,6 +285,37 @@ void main() {
     expect(second.backgroundAllowed, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
+  });
+
+  test('接続先が違う同じ動画キーには、切った背景再生を混ぜない', () async {
+    final port = FakePlaybackPort();
+    final owner = PlaybackCoordinator(port);
+    final firstApp = _AccountApp('account-a')..connected = true;
+    final secondApp = _AccountApp('account-b')..connected = true;
+    PlaybackBinding bind(AppState app) => PlaybackBinding.attach(
+      controller: FakeVideo(),
+      app: app,
+      library: 'a',
+      mediaKey: 'folder/one.mp4',
+      coordinator: owner,
+    )!;
+
+    final first = bind(firstApp);
+    await first.session.initialize();
+    await first.session.setBackgroundAllowed(false);
+    await first.close();
+
+    final otherAccount = bind(secondApp);
+    await otherAccount.session.initialize();
+    expect(otherAccount.session.backgroundAllowed, isTrue);
+    await otherAccount.close();
+
+    final sameAccount = bind(firstApp);
+    await sameAccount.session.initialize();
+    expect(sameAccount.session.backgroundAllowed, isFalse);
+    await sameAccount.close();
+    firstApp.dispose();
+    secondApp.dispose();
   });
 
   testWidgets('非対応のOS操作を成功表示せず、基本再生を維持する', (tester) async {

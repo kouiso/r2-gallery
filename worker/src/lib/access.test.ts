@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Env } from "./env";
 import {
+  captureAccessConfig,
   handleCaptureAccessLogin,
   handleCaptureAccessVerify,
   issueCaptureAccessPermit,
@@ -11,7 +12,7 @@ import {
   type AccessJwk,
 } from "./access";
 
-const TEAM = "https://team.example";
+const TEAM = "https://capture-test.example";
 const AUD = "test-access-aud";
 const EMAIL = "owner@example.com";
 
@@ -181,5 +182,14 @@ describe("capture access JWT", () => {
     await expect(validateCaptureAccessPermit(e, other)).rejects.toMatchObject({
       code: "bad_access_token",
     });
+  });
+
+  it("ignores the fixed JWKS outside the disposable capture-test team", async () => {
+    const { jwk } = await makeKey();
+    const e = {
+      ...testEnv(jwk),
+      CAPTURE_ACCESS_TEAM: "https://team.example",
+    } as Env;
+    expect(captureAccessConfig(e).keys).toBeUndefined();
   });
 });

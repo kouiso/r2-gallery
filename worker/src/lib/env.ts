@@ -68,7 +68,7 @@ export interface Env {
   CAPTURE_ACCESS_AUD?: string;
   /** 画面保護を切り替えてよいメールアドレス（カンマ区切り）。 */
   CAPTURE_ACCESS_EMAILS?: string;
-  /** テスト用: Access の証明書を取りに行かず、この JWKS JSON を使う。 */
+  /** 使い捨て検証用: capture-test.example の時だけ、Access の証明書を取りに行かずこの JWKS JSON を使う。 */
   CAPTURE_ACCESS_JWKS?: string;
 }
 

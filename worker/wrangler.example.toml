@@ -54,8 +54,8 @@ URL_TTL_SECONDS = "3600"
 # SIMILAR_TRASH_BATCH = "40"
 # Comma-separated library ids allowed to join objects to REVIEW_DB review rows.
 # REVIEW_LIBS = "a"
-# Cloudflare Access protection for the screenshot-protection switch (#315).
-# Protect <worker-origin>/access/capture-policy with an Access application, then set its AUD here.
+# 画面保護の切替を Cloudflare Access で許可した利用者だけに開く（#315）。
+# <worker-origin>/access/capture-policy を Access application で守り、その AUD をここへ入れる。
 # CAPTURE_ACCESS_TEAM = "your-team.cloudflareaccess.com"
 # CAPTURE_ACCESS_AUD = "access-application-audience-tag"
 # CAPTURE_ACCESS_EMAILS = "owner@example.com"

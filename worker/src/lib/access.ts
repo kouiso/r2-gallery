@@ -62,9 +62,17 @@ function normalizeTeam(raw: string): string {
   return trimmed.startsWith("https://") ? trimmed : `https://${trimmed}`;
 }
 
+const CAPTURE_ACCESS_TEST_TEAM = "https://capture-test.example";
+
 export function captureAccessConfig(env: Env): CaptureAccessConfig {
+  const teamDomain = normalizeTeam(env.CAPTURE_ACCESS_TEAM ?? "");
   let keys: AccessJwk[] | undefined;
-  if (typeof env.CAPTURE_ACCESS_JWKS === "string" && env.CAPTURE_ACCESS_JWKS) {
+  // 固定鍵は使い捨て検証だけに閉じる。本番の team へ誤って残ると Access を通らずに済む逃げ道になる。
+  if (
+    teamDomain === CAPTURE_ACCESS_TEST_TEAM &&
+    typeof env.CAPTURE_ACCESS_JWKS === "string" &&
+    env.CAPTURE_ACCESS_JWKS
+  ) {
     try {
       const parsed = JSON.parse(env.CAPTURE_ACCESS_JWKS) as { keys?: AccessJwk[] } | AccessJwk[];
       keys = Array.isArray(parsed) ? parsed : parsed.keys;
@@ -73,7 +81,7 @@ export function captureAccessConfig(env: Env): CaptureAccessConfig {
     }
   }
   return {
-    teamDomain: normalizeTeam(env.CAPTURE_ACCESS_TEAM ?? ""),
+    teamDomain,
     audience: (env.CAPTURE_ACCESS_AUD ?? "").trim(),
     allowedEmails: new Set(
       (env.CAPTURE_ACCESS_EMAILS ?? "")

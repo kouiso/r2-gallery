@@ -332,6 +332,7 @@ void main() {
       session.pipChanged(false);
       await tester.pump(const Duration(milliseconds: 300));
       expect(video.value.isPlaying, isFalse);
+      expect(session.backgroundAllowed, isTrue);
       await session.close();
     });
   });

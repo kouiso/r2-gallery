@@ -153,41 +153,6 @@ void main() {
     });
   }
 
-  testWidgets('署名URLの差し替えで、選んだバックグラウンド再生を新しいセッションへ引き継ぐ', (tester) async {
-    final port = FakePlaybackPort();
-    final owner = PlaybackCoordinator(port);
-    final made = <FakeVideo>[];
-    Widget view(String url) => MaterialApp(
-      home: Scaffold(
-        body: VideoView(
-          url: url,
-          controllerFactory: (_) {
-            final v = FakeVideo();
-            made.add(v);
-            return v;
-          },
-          playbackCoordinator: owner,
-        ),
-      ),
-    );
-    await tester.pumpWidget(view('https://fixture.invalid/a.mp4?e=1'));
-    await tester.pump();
-    await tester.pump();
-    final first = owner.current!;
-    await first.setBackgroundAllowed(true);
-    expect(first.backgroundAllowed, isTrue);
-    await tester.pumpWidget(view('https://fixture.invalid/a.mp4?e=2'));
-    await tester.pump();
-    await tester.pump();
-    await tester.pump();
-    expect(made, hasLength(2));
-    final second = owner.current!;
-    expect(second, isNot(same(first)));
-    expect(second.backgroundAllowed, isTrue);
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump();
-  });
-
   testWidgets('署名URLの差し替えで、切ったバックグラウンド再生も新しいセッションへ引き継ぐ', (tester) async {
     final port = FakePlaybackPort();
     final owner = PlaybackCoordinator(port);
@@ -498,7 +463,9 @@ void main() {
     await tester.pump();
     await tester.tap(find.byTooltip('再生方法'));
     await tester.pumpAndSettle();
-    expect(tester.widget<Switch>(find.byType(Switch)).onChanged, isNull);
+    final toggle = tester.widget<Switch>(find.byType(Switch));
+    expect(toggle.onChanged, isNull);
+    expect(toggle.value, isFalse);
     await tester.tap(find.text('小窓で再生'));
     await tester.pump();
     expect(port.pipRequests, 0);

@@ -435,7 +435,7 @@ class _OfflineViewerState extends State<OfflineViewer>
           VideoPlayerController.file(temp.file, videoPlayerOptions: MobilePlayback.options());
       _video = c;
       _playback = PlaybackBinding.attach(controller: c, app: widget.app,
-        library: r.lib, coordinator: widget.playbackCoordinator,
+        library: r.lib, mediaKey: r.key, coordinator: widget.playbackCoordinator,
         canAccess: () => _authorized && _store.hasCached(r.lib, r.key));
       _session?.addListener(_onPlaybackChanged);
       await (_session?.initialize() ?? c.initialize());

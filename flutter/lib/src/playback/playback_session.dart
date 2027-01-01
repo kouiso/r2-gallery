@@ -622,7 +622,6 @@ class PlaybackSession extends ChangeNotifier {
 
   void systemUnavailable() {
     message = 'システムの再生操作を利用できないため停止しました';
-    backgroundAllowed = false;
     backgroundSupported = false;
     pipSupported = false;
     unawaited(stop());

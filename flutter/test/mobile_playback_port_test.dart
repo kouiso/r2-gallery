@@ -202,7 +202,8 @@ void main() {
     }
     await session.stop();
     expect(video.value.isPlaying, isFalse);
-    expect(session.backgroundAllowed, isFalse);
+    expect(session.backgroundAllowed, isTrue);
+    expect(session.backgroundSupported, isFalse);
     expect(session.message, contains('停止しました'));
     expect(audio.activations.last, isFalse);
   });

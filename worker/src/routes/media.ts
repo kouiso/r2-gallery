@@ -6,6 +6,7 @@ import type { Env } from "../lib/env";
 import { bucketFor } from "../lib/env";
 import { corsHeaders, timingSafeEqual } from "../lib/http";
 import { sign } from "../lib/sign";
+import { errorLabel } from "../lib/trace";
 
 function parseRange(header: string | null): R2Range | undefined {
   const suffix = header ? /^bytes=-(\d+)$/.exec(header) : null;
@@ -117,7 +118,7 @@ export async function handleMedia(
             await journalBestEffort(env, lib, { thumb: [key], thumbEtags: { [key]: stored.etag } });
           }
         } catch (e) {
-          console.error("thumb_store_failed", lib, e instanceof Error ? e.name : "error");
+          console.error("thumb_store_failed", lib, errorLabel(e));
         }
         return jpegResponse(copy, "t", orig.etag);
       }

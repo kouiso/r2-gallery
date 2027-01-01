@@ -3,6 +3,7 @@ import type { Env } from "./env";
 import { HttpError } from "./http";
 import { libraries } from "./env";
 import { dropTitlesBestEffort } from "./titles";
+import { errorLabel } from "./trace";
 import { trashAlbumsPath } from "./trash-albums";
 
 /**
@@ -112,7 +113,7 @@ async function deleteLeftover(bucket: R2Bucket, key: string): Promise<void> {
       await bucket.delete(key);
       return;
     } catch (e) {
-      console.error("trash_leftover_delete_failed", e instanceof Error ? e.name : "error");
+      console.error("trash_leftover_delete_failed", errorLabel(e));
     }
   }
 }
@@ -180,7 +181,7 @@ export async function dropThumbBestEffort(env: Env, lib: string, key: string): P
   try {
     await deleteThumb(env, lib, key);
   } catch (e) {
-    console.error("thumb_delete_failed", lib, e instanceof Error ? e.name : "error");
+    console.error("thumb_delete_failed", lib, errorLabel(e));
   }
 }
 
@@ -240,7 +241,7 @@ export async function purgeTrash(env: Env, batchSize = PURGE_BATCH): Promise<num
       try {
         await env.META.delete(batch.map((tk) => trashAlbumsPath(lib.id, tk)));
       } catch (e) {
-        console.error("purge_sidecar_delete_failed", lib.id, e instanceof Error ? e.name : "error");
+        console.error("purge_sidecar_delete_failed", lib.id, errorLabel(e));
       }
     }
   }

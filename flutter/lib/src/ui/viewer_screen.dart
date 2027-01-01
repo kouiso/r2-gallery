@@ -10,6 +10,7 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import '../api/models.dart';
 import '../api/review_meta.dart';
 import '../diag/error_details.dart';
+import '../diag/error_label.dart';
 import '../state/app_state.dart';
 import '../state/write_guard.dart';
 import '../grid/day_label.dart';
@@ -375,7 +376,7 @@ class _ViewerScreenState extends State<ViewerScreen>
             }
           },
           onError: (Object e) {
-            debugPrint('meta failed: ${e.runtimeType}');
+            debugPrint('meta failed: ${errorLabel(e)}');
             if (mounted && _metaRequest == request) {
               _review.value = const ReviewLoad.failed();
             }
@@ -427,7 +428,7 @@ class _ViewerScreenState extends State<ViewerScreen>
       // 確認は挟まず即ゴミ箱へ。閉じた先で「元に戻す」を出す（KMP版と同じ）
       Navigator.of(context).pop(key.isEmpty ? null : TrashReceipt(l, key));
     } on ApiError catch (e) {
-      debugPrint('trash failed: ${e.runtimeType}');
+      debugPrint('trash failed: ${errorLabel(e)}');
       if (!mounted) return;
       setState(() => _busy = false);
       await _alert(ErrorDetails.compose('ゴミ箱への移動に失敗しました', e));

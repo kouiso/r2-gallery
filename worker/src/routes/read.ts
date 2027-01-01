@@ -19,6 +19,7 @@ import { loadAlbums, loadIndex, mediaFor, otherAlbum } from "../lib/store";
 import type { GlobalAlbum, GlobalAlbumItem, IndexAlbum } from "../lib/store";
 import { signedUrl } from "../lib/sign";
 import { loadTitlesBestEffort } from "../lib/titles";
+import { errorLabel } from "../lib/trace";
 
 export function handleLibraries(env: Env): Response {
   return json({
@@ -199,7 +200,7 @@ export async function handleAlbum(
           catalogs.set(id, await loadCatalog(env, id, target.bucket, { ctx }));
         } catch (e) {
           // 索引が読めない時は従来どおり 1 件ずつ確かめる
-          console.error("catalog_unavailable", id, e instanceof Error ? e.name : "error");
+          console.error("catalog_unavailable", id, errorLabel(e));
         }
       }),
     );

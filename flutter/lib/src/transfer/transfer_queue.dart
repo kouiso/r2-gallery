@@ -1607,7 +1607,7 @@ class TransferQueue extends ChangeNotifier {
         await api.multipartAbort(t.lib, key, uploadId);
       } on ApiError catch (e) {
         // 片付け損ねたセッションは R2 側の期限で消える
-        debugPrint('multipart not aborted: ${e.runtimeType}');
+        debugPrint('multipart not aborted: ${errorLabel(e)}');
       }
     }
   }

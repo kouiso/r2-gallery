@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import '../api/client.dart';
 import '../api/models.dart';
 import '../diag/error_details.dart';
+import '../diag/error_label.dart';
 import '../state/pairing.dart';
 import '../store/kv.dart';
 import '../store/private_storage.dart';
@@ -492,7 +493,7 @@ class WebTransferQueue extends ChangeNotifier {
         if (e.lib.isEmpty && (now.size == null || now.size != e.size)) continue;
         return e;
       } catch (err) {
-        debugPrint('duplicate check skipped: ${err.runtimeType}');
+        debugPrint('duplicate check skipped: ${errorLabel(err)}');
         return null;
       }
     }
@@ -1254,7 +1255,7 @@ class WebTransferQueue extends ChangeNotifier {
         await transfer.multipartAbort(t.lib, key, id);
       }
     } catch (e) {
-      debugPrint('web multipart not aborted: ${e.runtimeType}');
+      debugPrint('web multipart not aborted: ${errorLabel(e)}');
     }
   }
 
@@ -1273,7 +1274,7 @@ class WebTransferQueue extends ChangeNotifier {
         await api.putThumb(t.lib, key, thumb);
       }
     } catch (e) {
-      debugPrint('web thumb skipped: ${e.runtimeType}');
+      debugPrint('web thumb skipped: ${errorLabel(e)}');
     }
   }
 

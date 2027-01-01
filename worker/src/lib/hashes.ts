@@ -286,12 +286,7 @@ export async function mutateHashes(
       }
     } catch (e) {
       // base にはもう入っている。消えなかった log は次の畳み込みで消す
-      console.error(
-        "hash_log_cleanup_failed",
-        lib,
-        keys.length,
-        e instanceof Error ? e.name : "error",
-      );
+      console.error("hash_log_cleanup_failed", lib, keys.length, errorLabel(e));
     }
     return data;
   }
@@ -377,7 +372,7 @@ export async function dropHashBestEffort(
       delete d.items[key];
     });
   } catch (e) {
-    console.error("hash_drop_failed", lib, e instanceof Error ? e.name : "error");
+    console.error("hash_drop_failed", lib, errorLabel(e));
   }
 }
 
@@ -408,7 +403,7 @@ export async function dropHashesBestEffort(
     });
     return dropped;
   } catch (e) {
-    console.error("hash_drop_failed", lib, keys.length, e instanceof Error ? e.name : "error");
+    console.error("hash_drop_failed", lib, keys.length, errorLabel(e));
     return false;
   }
 }

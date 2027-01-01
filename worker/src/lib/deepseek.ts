@@ -1,5 +1,6 @@
 import type { Env } from "./env";
 import { HttpError } from "./http";
+import { errorLabel } from "./trace";
 
 const DEFAULT_MODEL = "deepseek-flash";
 const DEFAULT_BASE = "https://api.deepseek.com";
@@ -63,7 +64,7 @@ export async function suggestTitle(
       }),
     });
   } catch (e) {
-    console.error("deepseek_network", e instanceof Error ? e.name : "error");
+    console.error("deepseek_network", errorLabel(e));
     throw new HttpError(502, "ai_unreachable");
   }
   if (res.status === 429) throw new HttpError(429, "ai_rate_limited");

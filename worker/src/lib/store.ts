@@ -10,6 +10,7 @@ import {
 } from "./const";
 import type { Env } from "./env";
 import { signedUrl } from "./sign";
+import { StoreError } from "./trace";
 
 export interface IndexItem {
   key: string;
@@ -136,7 +137,7 @@ export async function mutateAlbums(
     });
     if (put) return data;
   }
-  throw new Error("albums_store_contended");
+  throw new StoreError("albums_store_contended");
 }
 
 export async function mediaFor(

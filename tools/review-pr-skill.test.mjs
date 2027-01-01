@@ -186,7 +186,8 @@ describe('review-pr skill の投稿契約', () => {
   it('公開リポジトリでは別の AI の must 0件と bot 指摘の解決をマージ条件にする', () => {
     const rule = section('### bot のレビューの扱い', '## 文句が出たら')
     expect(rule).toContain('Devin Review は起こさず、待たず、マージの条件にしない')
-    expect(rule).toContain('今の head に「判定: must 0件」がある事')
+    expect(rule).toContain('マージの前に、今の head への「判定: must 0件」が要る')
+    expect(rule).toContain('検査など、ほかの条件は変えない')
     expect(rule).toContain('作った AI とは別のレビュー役')
     expect(rule).toContain('反証役')
     expect(rule).toContain('重さを問わず全部')

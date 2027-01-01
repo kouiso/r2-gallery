@@ -69,4 +69,11 @@ class Keys {
   /// '1' の時は Wi‑Fi でだけ転送する。無ければ今まで通りモバイル回線でも動く（#27）
   static const uploadWifiOnly = 'r2g.net.uploadWifiOnly';
   static const downloadWifiOnly = 'r2g.net.downloadWifiOnly';
+
+  /// 画面保護を利用者が OFF にした時だけ '0'。無ければ既定どおり ON。
+  static const captureProtection = 'r2g.capture.protection';
+
+  /// Cloudflare Access の確認で Worker が署名した証しと期限。期限が切れたら保護は ON へ戻す。
+  static const captureAccessToken = 'r2g.capture.accessToken';
+  static const captureAccessExpiresAt = 'r2g.capture.accessExpiresAt';
 }

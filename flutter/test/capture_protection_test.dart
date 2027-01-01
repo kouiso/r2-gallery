@@ -1,0 +1,201 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:r2_gallery/src/api/client.dart';
+import 'package:r2_gallery/src/api/models.dart';
+import 'package:r2_gallery/src/state/app_state.dart';
+import 'package:r2_gallery/src/store/capture_access.dart';
+import 'package:r2_gallery/src/store/device_auth.dart';
+import 'package:r2_gallery/src/store/kv.dart';
+import 'package:r2_gallery/src/store/lock_platform.dart';
+import 'package:r2_gallery/main.dart';
+import 'package:r2_gallery/src/ui/settings_tab.dart';
+import 'package:r2_gallery/src/ui/theme.dart';
+
+class _NoAuth implements DeviceAuth {
+  @override
+  Future<bool> isAvailable() async => false;
+  @override
+  Future<bool> verify(String reason) async => false;
+}
+
+class _Api extends ApiClient {
+  int verifyCalls = 0;
+  Object? verifyError;
+  int expiresAt = DateTime.now().millisecondsSinceEpoch + 600000;
+
+  @override
+  Future<int> verifyCaptureAccess(String jwt) async {
+    verifyCalls++;
+    final err = verifyError;
+    if (err != null) throw err;
+    return expiresAt;
+  }
+}
+
+class _Window implements SecureWindow {
+  final values = <bool>[];
+  @override
+  Future<void> setSecure(bool on) async {
+    values.add(on);
+  }
+}
+
+class _Browser implements ExternalBrowser {
+  final urls = <String>[];
+  bool result = true;
+  @override
+  Future<bool> open(String url) async {
+    urls.add(url);
+    return result;
+  }
+}
+
+AppState _app(_Api api, {_Browser? browser}) => AppState(
+  api: api,
+  bakedEndpoint: '',
+  bakedToken: '',
+  deviceAuth: _NoAuth(),
+  isWeb: false,
+  externalBrowser: browser ?? _Browser(),
+);
+
+Future<void> _pumpSettings(WidgetTester tester, AppState app) async {
+  tester.view.physicalSize = const Size(390, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: buildAppTheme(),
+      home: Scaffold(
+        body: ListenableBuilder(
+          listenable: app,
+          builder: (_, _) => SettingsTab(app: app),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+
+  test('画面保護は既定ONで、許可が無ければOFFへ変えられない', () async {
+    final app = _app(_Api());
+    app.locked = true;
+    expect(app.captureProtectionEnabled, isTrue);
+    expect(app.wantsSecureWindow, isTrue);
+    await app.setCaptureProtectionEnabled(false);
+    expect(app.captureProtectionEnabled, isTrue);
+    expect(app.wantsSecureWindow, isTrue);
+  });
+
+  test('許可済みならOFFへ変えられ、FLAG_SECUREの希望が外れる', () async {
+    final app = _app(_Api());
+    app.locked = true;
+    app.captureAccessAllowed = true;
+    app.captureAccessExpiresAt = DateTime.now().millisecondsSinceEpoch + 600000;
+    await app.setCaptureProtectionEnabled(false);
+    expect(app.captureProtectionEnabled, isFalse);
+    expect(app.wantsSecureWindow, isFalse);
+    expect(await Kv.get(Keys.captureProtection), '0');
+
+    app.captureAccessAllowed = false;
+    expect(app.wantsSecureWindow, isTrue, reason: '許可が失われたら保存済みのOFFでも保護へ戻す');
+  });
+
+  test('Accessリンクの証しはWorkerで確かめてから許可済みにする', () async {
+    final api = _Api();
+    final app = _app(api);
+    app.api.setConnection(const Connection('https://w.example', 'tok'));
+
+    await app.onCaptureAccessLink(
+      Uri.parse('r2g://capture-access#token=aaa.bbb.ccc'),
+    );
+
+    expect(api.verifyCalls, 1);
+    expect(app.captureAccessAllowed, isTrue);
+    expect(await Kv.get(Keys.captureAccessToken), 'aaa.bbb.ccc');
+  });
+
+  test('許可外のAccessリンクではスイッチを出さず理由を残す', () async {
+    final api = _Api()
+      ..verifyError = const ApiError(403, 'denied', code: 'access_denied');
+    final app = _app(api);
+    app.api.setConnection(const Connection('https://w.example', 'tok'));
+
+    await app.onCaptureAccessLink(
+      Uri.parse('r2g://capture-access#token=aaa.bbb.ccc'),
+    );
+
+    expect(app.captureAccessAllowed, isFalse);
+    expect(app.captureAccessError, 'Cloudflare Access で許可されていません');
+    expect(await Kv.get(Keys.captureAccessToken), isNull);
+  });
+
+  test('Accessの確認は接続先の capture-policy を外部ブラウザで開く', () async {
+    final browser = _Browser();
+    final app = _app(_Api(), browser: browser);
+    app.api.setConnection(const Connection('https://w.example', 'tok'));
+
+    expect(await app.openCaptureAccess(), isTrue);
+    expect(browser.urls, ['https://w.example/access/capture-policy']);
+  });
+
+  testWidgets('未許可ではスイッチを出さず管理行だけを出す', (tester) async {
+    final app = _app(_Api());
+    app.connected = true;
+    await _pumpSettings(tester, app);
+
+    expect(
+      find.byKey(const ValueKey('capture-protection-switch')),
+      findsNothing,
+    );
+    expect(find.byKey(const ValueKey('capture-access-manage')), findsOneWidget);
+  });
+
+  test('許可の期限が切れるとOFF設定でも保護ONへ戻る', () {
+    final app = _app(_Api());
+    app.locked = true;
+    app.captureAccessAllowed = true;
+    app.captureProtectionEnabled = false;
+    app.captureAccessExpiresAt = DateTime.now().millisecondsSinceEpoch - 1000;
+    expect(app.captureAccessActive, isFalse);
+    expect(app.captureProtectionEffective, isTrue);
+    expect(app.wantsSecureWindow, isTrue);
+  });
+
+  testWidgets('スイッチOFFがアプリのFLAG_SECURE要求へそのまま効く', (tester) async {
+    final app = _app(_Api());
+    final window = _Window();
+    app.locked = true;
+    app.captureAccessAllowed = true;
+    app.captureAccessExpiresAt = DateTime.now().millisecondsSinceEpoch + 600000;
+    await tester.pumpWidget(
+      R2GalleryApp(app: app, secureWindow: window, listenDeepLinks: false),
+    );
+    await tester.pump();
+    expect(window.values, [true]);
+
+    await app.setCaptureProtectionEnabled(false);
+    await tester.pump();
+    expect(window.values.last, isFalse);
+  });
+
+  testWidgets('許可済みならスイッチを出し、管理行は出さない', (tester) async {
+    final app = _app(_Api());
+    app.connected = true;
+    app.captureAccessAllowed = true;
+    app.captureAccessExpiresAt = DateTime.now().millisecondsSinceEpoch + 600000;
+    await _pumpSettings(tester, app);
+
+    expect(
+      find.byKey(const ValueKey('capture-protection-switch')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('capture-access-manage')), findsNothing);
+    expect(find.text('スクリーンショット保護'), findsOneWidget);
+  });
+}

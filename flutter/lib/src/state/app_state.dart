@@ -13,6 +13,7 @@ import '../grid/photos_chrome.dart';
 import '../grid/media_kind.dart';
 import '../grid/sort_mode.dart';
 import '../offline/offline_store.dart';
+import '../store/capture_access.dart';
 import '../store/device_auth.dart';
 import '../store/exit_log.dart';
 import '../store/kv.dart';
@@ -54,11 +55,13 @@ class AppState extends ChangeNotifier {
     OfflineStore? offline,
     ListingCache? listingCache,
     SecretKv? netSettings,
+    ExternalBrowser? externalBrowser,
     this.netWaitLimit = const Duration(seconds: 3),
   })  : _netSettings = netSettings ?? const KvSecretKv(),
         api = api ?? ApiClient(),
         _offlineRoot = offline ?? OfflineStore(),
         listingCache = listingCache ?? ListingCache.platform(),
+        externalBrowser = externalBrowser ?? PlatformExternalBrowser(),
         transferPlatform = transferPlatform ?? PlatformTransferBridge(),
         deviceAuth = deviceAuth ?? LocalDeviceAuth(),
         _clock = clock ?? PlatformLockClock(),
@@ -77,6 +80,7 @@ class AppState extends ChangeNotifier {
   /// 検証ビルド用に端末ロックを外す印。本番では R2_DISABLE_LOCK を渡さないので常に false。
   final bool disableLock;
   final DeviceAuth deviceAuth;
+  final ExternalBrowser externalBrowser;
   final LockClock _clock;
   final bool _isWeb;
 
@@ -135,6 +139,17 @@ class AppState extends ChangeNotifier {
       !_isWeb && deviceLockProbe != DeviceLockProbe.unavailable;
 
   int relockGraceMs = relockGraceDefaultMs;
+
+  /// 画面キャプチャ保護の利用者設定。既定は ON。許可の無い利用者には切り替えさせない。
+  bool captureProtectionEnabled = true;
+
+  /// Cloudflare Access と Worker の両方を通った確認があるか。無い間は OFF を効かせない。
+  bool captureAccessAllowed = false;
+  int captureAccessExpiresAt = 0;
+  bool captureAccessChecking = false;
+  String? captureAccessError;
+  String? _captureAccessToken;
+  int _captureAccessVerifiedConnection = -1;
 
   /// 認証ダイアログ表示中。ダイアログが出す一時停止/復帰を「バックグラウンドに行った」と数えないための印。
   bool authenticating = false;
@@ -806,6 +821,7 @@ class AppState extends ChangeNotifier {
         !disableLock && await LockSettings.deviceLockEnabled();
     relockGraceMs = await LockSettings.relockGraceMs();
     await ErrorDetails.load();
+    await _loadCaptureSettings();
     await refreshDeviceLockAvailable();
   }
 
@@ -903,6 +919,7 @@ class AppState extends ChangeNotifier {
     final connection = api.conn;
     if (connection == null) return;
     _primeOfflineManifest();
+    refreshCaptureAccessIfNeeded();
     final generation = ++_libraryGeneration;
     bool current() => generation == _libraryGeneration &&
         identical(connection, api.conn) && connected;
@@ -1033,7 +1050,141 @@ class AppState extends ChangeNotifier {
 
   /// 窓を保護するか（Android の FLAG_SECURE）。ロック中だけでなく、ロックが効く間はずっと。
   /// 解除中に裏へ回った瞬間の画面が、最近使ったアプリの一覧に残るのを防ぐため。
-  bool get wantsSecureWindow => locked || (sessionOpen && canLock);
+  bool get wantsSecureWindow =>
+      (locked || (sessionOpen && canLock)) && captureProtectionEffective;
+
+  /// 期限切れの確認は残っていても許可として扱わない。表示も効果も即座に保護 ON へ戻す。
+  bool get captureAccessActive =>
+      captureAccessAllowed &&
+      captureAccessExpiresAt > DateTime.now().millisecondsSinceEpoch;
+
+  /// 許可が無い・期限切れの時は常に保護 ON。OFF は許可済みの利用者の端末だけで効く。
+  bool get captureProtectionEffective =>
+      !captureAccessActive || captureProtectionEnabled;
+
+  Future<void> _loadCaptureSettings() async {
+    final protection = await Kv.get(Keys.captureProtection);
+    captureProtectionEnabled = protection != '0';
+    final permit = await Kv.get(Keys.captureAccessToken);
+    final expiresAt =
+        int.tryParse(await Kv.get(Keys.captureAccessExpiresAt) ?? '') ?? 0;
+    if (permit != null && expiresAt > DateTime.now().millisecondsSinceEpoch) {
+      _captureAccessToken = permit;
+      captureAccessAllowed = true;
+      captureAccessExpiresAt = expiresAt;
+    } else {
+      _captureAccessToken = null;
+      captureAccessAllowed = false;
+      captureAccessExpiresAt = 0;
+    }
+  }
+
+  /// Cloudflare Access の確認入口。Worker 側で Access JWT を確かめた後、用途を絞った証しをアプリのリンクへ返す。
+  String? get captureAccessLoginUrl {
+    final endpoint = api.conn?.endpoint;
+    if (endpoint == null) return null;
+    return '$endpoint/access/capture-policy';
+  }
+
+  /// Access の確認を端末のブラウザで始める。埋め込み WebView だと IdP に断られることがある。
+  Future<bool> openCaptureAccess() async {
+    final url = captureAccessLoginUrl;
+    if (_isWeb || url == null) return false;
+    captureAccessError = null;
+    notifyListeners();
+    final ok = await externalBrowser.open(url);
+    if (!ok) {
+      captureAccessError = 'ブラウザを開けませんでした';
+      notifyListeners();
+    }
+    return ok;
+  }
+
+  bool isCaptureAccessLink(Uri u) =>
+      u.scheme == 'r2g' && u.host == 'capture-access';
+
+  /// Worker のリダイレクトで戻った証しを、設定を出す前にもう一度 Worker で確かめる。
+  Future<void> onCaptureAccessLink(Uri u) async {
+    if (!isCaptureAccessLink(u)) return;
+    final params = Uri.splitQueryString(u.fragment);
+    if (params['error'] != null) {
+      await _clearCaptureAccess();
+      captureAccessError = 'Cloudflare Access で許可されていません';
+      notifyListeners();
+      return;
+    }
+    final permit = params['token'];
+    if (permit == null || permit.isEmpty) return;
+    await _verifyCaptureAccess(permit);
+  }
+
+  Future<bool> _verifyCaptureAccess(String permit) async {
+    if (api.conn == null) return false;
+    captureAccessChecking = true;
+    captureAccessError = null;
+    notifyListeners();
+    try {
+      final expiresAt = await api.verifyCaptureAccess(permit);
+      if (expiresAt <= DateTime.now().millisecondsSinceEpoch) {
+        throw const ApiError(403, 'expired', code: 'bad_access_token');
+      }
+      _captureAccessToken = permit;
+      captureAccessAllowed = true;
+      captureAccessExpiresAt = expiresAt;
+      await Kv.set(Keys.captureAccessToken, permit);
+      await Kv.set(Keys.captureAccessExpiresAt, '$expiresAt');
+      return true;
+    } on ApiError catch (e) {
+      if (e.status == 400 || e.status == 403) {
+        await _clearCaptureAccess();
+        captureAccessError = e.code == 'access_denied'
+            ? 'Cloudflare Access で許可されていません'
+            : 'Cloudflare Access の確認ができませんでした';
+      } else {
+        captureAccessError = 'Cloudflare Access の確認に届きませんでした';
+      }
+      return false;
+    } on Object {
+      captureAccessError = 'Cloudflare Access の確認に届きませんでした';
+      return false;
+    } finally {
+      captureAccessChecking = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _clearCaptureAccess() async {
+    _captureAccessToken = null;
+    captureAccessAllowed = false;
+    captureAccessExpiresAt = 0;
+    await Kv.remove(Keys.captureAccessToken);
+    await Kv.remove(Keys.captureAccessExpiresAt);
+  }
+
+  /// 接続ごとに一度だけ確かめ直す。許可を外された利用者が古い確認のまま OFF にしないため。
+  void refreshCaptureAccessIfNeeded() {
+    final permit = _captureAccessToken;
+    if (permit == null || api.conn == null) return;
+    if (captureAccessExpiresAt <= DateTime.now().millisecondsSinceEpoch) {
+      unawaited(_clearCaptureAccess().then((_) => notifyListeners()));
+      return;
+    }
+    if (_captureAccessVerifiedConnection == connectionGen) return;
+    _captureAccessVerifiedConnection = connectionGen;
+    unawaited(_verifyCaptureAccess(permit));
+  }
+
+  /// 画面保護の ON/OFF。許可が無い時は黙って変えず、保護 ON のままにする。
+  Future<void> setCaptureProtectionEnabled(bool on) async {
+    if (!captureAccessActive) return;
+    captureProtectionEnabled = on;
+    notifyListeners();
+    try {
+      await Kv.set(Keys.captureProtection, on ? '1' : '0');
+    } on Object catch (e) {
+      debugPrint('capture protection setting not saved: $e');
+    }
+  }
 
   /// ロックできたら true。解除手段が無い時は覆わず false を返す（行き止まりを作らない）。
   bool lockNow() {

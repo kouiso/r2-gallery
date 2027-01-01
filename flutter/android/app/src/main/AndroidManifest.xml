@@ -45,6 +45,7 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="r2g" android:host="setup"/>
+                <data android:scheme="r2g" android:host="capture-access"/>
             </intent-filter>
         </activity>
         <service

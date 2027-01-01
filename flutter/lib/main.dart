@@ -74,11 +74,19 @@ class _R2GalleryAppState extends State<R2GalleryApp>
 
   void _listenDeepLinks() {
     final appLinks = AppLinks();
-    // r2g://setup?endpoint=..&token=.. のペアリングリンクを受ける
-    _linkSub = appLinks.uriLinkStream.listen(onPairingLink);
+    // r2g://setup のペアリングと、r2g://capture-access の Access 確認を受ける
+    _linkSub = appLinks.uriLinkStream.listen(_onDeepLink);
     appLinks.getInitialLink().then((u) {
-      if (u != null) onPairingLink(u);
+      if (u != null) _onDeepLink(u);
     });
+  }
+
+  Future<void> _onDeepLink(Uri u) async {
+    if (app.isCaptureAccessLink(u)) {
+      await app.onCaptureAccessLink(u);
+      return;
+    }
+    await onPairingLink(u);
   }
 
   /// ペアリングリンクの受け口。繋がっている時に別の送り先を指すリンクは、踏んだだけで

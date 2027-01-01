@@ -204,6 +204,23 @@ void main() {
     expect(adapter.traces, [isNull, isNull]);
   });
 
+  test('Web 互換確認は同じ origin でも接続先の path ごとに分ける', () async {
+    final adapter = _ScriptedAdapter([200, 200, 200], echoTrace: true);
+    final api = ApiClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      retryDelay: Duration.zero,
+      tracePolicy: ApiTracePolicy(waitForServerEcho: true),
+    )..setConnection(const Connection('https://w.example/current', 'tk'));
+
+    await api.libraries();
+    await api.probeOutcome('https://w.example/legacy', 'tk');
+    await api.libraries();
+
+    expect(adapter.traces[0], isNull);
+    expect(adapter.traces[1], isNull);
+    expect(adapter.traces[2], matches(r'^[A-Za-z0-9_-]{16,80}$'));
+  });
+
   test('接続確認にも Trace ID を付ける', () async {
     final (api, adapter) = _client([200]);
     await api.probe('https://new.example', 'tk');

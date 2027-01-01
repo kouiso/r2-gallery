@@ -117,10 +117,13 @@ class ApiClientTransferApi implements TransferApi {
     try {
       final res = await _dio.post<Object?>(url,
           data: body,
-          options: Options(headers: {
-            'Authorization': 'Bearer ${conn.token}',
-            'x-r2g-trace-id': ?trace,
-          }));
+          options: Options(
+            headers: {
+              'Authorization': 'Bearer ${conn.token}',
+              'x-r2g-trace-id': ?trace,
+            },
+            extra: {'r2gTraceEndpoint': conn.endpoint},
+          ));
       final d = res.data;
       return d is Map<String, Object?> ? d : const {};
     } catch (e) {

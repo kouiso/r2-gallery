@@ -139,10 +139,13 @@ class ApiClient {
     try {
       final res = await _dio.get(
         '${endpoint.replaceAll(RegExp(r'/+$'), '')}/v1/libraries',
-        options: Options(headers: {
-          'Authorization': 'Bearer ${token.trim()}',
-          'x-r2g-trace-id': newTraceId(),
-        }),
+        options: Options(
+          headers: {
+            'Authorization': 'Bearer ${token.trim()}',
+            'x-r2g-trace-id': newTraceId(),
+          },
+          extra: {'r2gTraceEndpoint': endpoint},
+        ),
       );
       return res.statusCode != null && res.statusCode! < 400;
     } catch (_) {
@@ -156,10 +159,13 @@ class ApiClient {
     try {
       final res = await _dio.get(
         '${endpoint.replaceAll(RegExp(r'/+$'), '')}/v1/libraries',
-        options: Options(headers: {
-          'Authorization': 'Bearer ${token.trim()}',
-          'x-r2g-trace-id': newTraceId(),
-        }),
+        options: Options(
+          headers: {
+            'Authorization': 'Bearer ${token.trim()}',
+            'x-r2g-trace-id': newTraceId(),
+          },
+          extra: {'r2gTraceEndpoint': endpoint},
+        ),
       );
       final n = ((res.data is Map ? res.data['libraries'] : null) as List?)
           ?.length;

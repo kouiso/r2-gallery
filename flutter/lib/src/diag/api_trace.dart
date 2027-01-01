@@ -24,18 +24,23 @@ class ApiTracePolicy {
       : _waitForServerEcho = waitForServerEcho ?? kIsWeb;
 
   final bool _waitForServerEcho;
-  final Set<String> _supportedOrigins = {};
+  final Set<String> _supportedEndpoints = {};
 
-  bool canSendTrace(Uri uri) =>
-      !_waitForServerEcho || _supportedOrigins.contains(uri.origin);
+  bool canSendTrace(String endpoint) =>
+      !_waitForServerEcho || _supportedEndpoints.contains(endpoint);
 
   void observeResponse(Response? response) {
     if (response == null) return;
-    if (response.headers.value(ApiTraceInterceptor.header) != null) {
-      _supportedOrigins.add(response.requestOptions.uri.origin);
+    final endpoint = response.requestOptions.extra['r2gTraceEndpoint'];
+    if (endpoint is String &&
+        response.headers.value(ApiTraceInterceptor.header) != null) {
+      _supportedEndpoints.add(endpoint);
     }
   }
 }
+
+String normalizeTraceEndpoint(String endpoint) =>
+    endpoint.replaceAll(RegExp(r'/+$'), '');
 
 /// Worker の API 呼び出しだけに Trace ID を付ける。
 /// 署名 URL の `/m/`・`/t/`・`/v/` は写真の key が path に出るため、ここでは記録しない。
@@ -49,17 +54,18 @@ class ApiTraceInterceptor extends Interceptor {
   bool _isApiPath(String path) =>
       RegExp(r'(^|/)(v1|access)/').hasMatch(path);
 
-  bool _isWorkerApi(RequestOptions options) {
+  String? _targetEndpoint(RequestOptions options) {
+    final explicit = options.extra['r2gTraceEndpoint'];
+    if (explicit is String) return normalizeTraceEndpoint(explicit);
+    final active = _endpoint();
+    return active == null ? null : normalizeTraceEndpoint(active);
+  }
+
+  bool _isWorkerApi(RequestOptions options, String endpoint) {
     // 接続先は reverse proxy の下のパスを含められる。先頭固定だと `/proxy/v1/...` を
     // API と判定できず、実際の送信だけ記録から抜ける
-    if (options.headers[header] is String) {
-      return _isApiPath(options.uri.path);
-    }
-    final endpoint = _endpoint();
-    if (endpoint == null) return false;
-    final base = endpoint.replaceAll(RegExp(r'/+$'), '');
     final url = options.uri.toString();
-    if (url != base && !url.startsWith('$base/')) return false;
+    if (url != endpoint && !url.startsWith('$endpoint/')) return false;
     return _isApiPath(options.uri.path);
   }
 
@@ -81,11 +87,13 @@ class ApiTraceInterceptor extends Interceptor {
 
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
-    if (!_isWorkerApi(options)) {
+    final endpoint = _targetEndpoint(options);
+    if (endpoint == null || !_isWorkerApi(options, endpoint)) {
       handler.next(options);
       return;
     }
-    if (!_policy.canSendTrace(options.uri)) {
+    options.extra['r2gTraceEndpoint'] = endpoint;
+    if (!_policy.canSendTrace(endpoint)) {
       options.headers.remove(header);
       // 新しい Worker は inbound が無くても応答へ ID を返す。その echo を拾えば、
       // 互換確認の最初の1回もアプリと Worker の記録を結べる

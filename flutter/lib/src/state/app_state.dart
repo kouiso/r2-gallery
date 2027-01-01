@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart' as hash;
 import 'package:flutter/foundation.dart';
@@ -1115,7 +1116,14 @@ class AppState extends ChangeNotifier {
     if (_isWeb || url == null) return false;
     captureAccessError = null;
     notifyListeners();
-    final ok = await externalBrowser.open(url);
+    final random = Random.secure();
+    final state = base64UrlEncode(
+      List<int>.generate(32, (_) => random.nextInt(256)),
+    ).replaceAll('=', '');
+    await Kv.set(Keys.captureAccessPendingState, state);
+    final stateHash = hash.sha256.convert(utf8.encode(state)).toString();
+    final joiner = url.contains('?') ? '&' : '?';
+    final ok = await externalBrowser.open('$url${joiner}state_hash=$stateHash');
     if (!ok) {
       captureAccessError = 'ブラウザを開けませんでした';
       notifyListeners();
@@ -1131,9 +1139,12 @@ class AppState extends ChangeNotifier {
     if (!isCaptureAccessLink(u)) return;
     final params = Uri.splitQueryString(u.fragment);
     if (params['error'] != null) {
-      await _clearCaptureAccess();
       captureAccessError = 'Cloudflare Access で許可されていません';
       notifyListeners();
+      // 拒否のリンク自体は署名が無い。偽物で既存の許可を消さず、本物かどうかは Worker の再確認に任せる。
+      await ready;
+      final existing = _captureAccessToken;
+      if (existing != null) await _verifyCaptureAccess(existing);
       return;
     }
     final permit = params['token'];
@@ -1141,16 +1152,22 @@ class AppState extends ChangeNotifier {
     // ブラウザから戻ってアプリが起き直した時は、保存した接続が戻る前に来る。
     // 復元前に捨てると確認できたはずの証しが消える。
     await ready;
-    await _verifyCaptureAccess(permit);
+    await _verifyCaptureAccess(permit, existing: false);
   }
 
-  Future<bool> _verifyCaptureAccess(String permit) async {
+  Future<bool> _verifyCaptureAccess(String permit, {bool existing = true}) async {
     if (api.conn == null) return false;
     captureAccessChecking = true;
     captureAccessError = null;
     notifyListeners();
     try {
-      final expiresAt = await api.verifyCaptureAccess(permit);
+      final stateKey =
+          existing ? Keys.captureAccessState : Keys.captureAccessPendingState;
+      final state = await Kv.get(stateKey);
+      if (state == null || state.isEmpty) {
+        throw const ApiError(403, 'missing_state', code: 'bad_access_state');
+      }
+      final expiresAt = await api.verifyCaptureAccess(permit, state);
       if (expiresAt <= DateTime.now().millisecondsSinceEpoch) {
         throw const ApiError(403, 'expired', code: 'bad_access_token');
       }
@@ -1160,10 +1177,15 @@ class AppState extends ChangeNotifier {
       _scheduleCaptureAccessExpiry();
       await Kv.set(Keys.captureAccessToken, permit);
       await Kv.set(Keys.captureAccessExpiresAt, '$expiresAt');
+      await Kv.set(Keys.captureAccessState, state);
+      await Kv.remove(Keys.captureAccessPendingState);
       return true;
     } on ApiError catch (e) {
       if (e.status == 400 || e.status == 403) {
-        await _clearCaptureAccess();
+        // 届いたばかりの証しは署名が無いリンク越しなので、確かめに落ちただけでは
+        // 先にあった許可まで消さない。保存済みの再確認だけは失敗を取り消しと見なす。
+        // 並走する新しい証しへ既に替わっている時は、古い確認の失敗でそれを消さない。
+        if (existing && _captureAccessToken == permit) await _clearCaptureAccess();
         captureAccessError = e.code == 'access_denied'
             ? 'Cloudflare Access で許可されていません'
             : 'Cloudflare Access の確認ができませんでした';
@@ -1188,6 +1210,8 @@ class AppState extends ChangeNotifier {
     captureAccessExpiresAt = 0;
     await Kv.remove(Keys.captureAccessToken);
     await Kv.remove(Keys.captureAccessExpiresAt);
+    await Kv.remove(Keys.captureAccessState);
+    await Kv.remove(Keys.captureAccessPendingState);
   }
 
   /// 接続ごとに一度だけ確かめ直す。許可を外された利用者が古い確認のまま OFF にしないため。

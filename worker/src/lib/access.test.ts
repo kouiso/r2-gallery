@@ -15,6 +15,7 @@ import {
 const TEAM = "https://capture-test.example";
 const AUD = "test-access-aud";
 const EMAIL = "owner@example.com";
+const STATE = "abcdefghijklmnopqrstuvwxyzabcdef";
 
 const b64urlText = (s: string) =>
   btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -23,6 +24,11 @@ function b64urlBytes(buf: ArrayBuffer): string {
   let s = "";
   for (const b of new Uint8Array(buf)) s += String.fromCharCode(b);
   return b64urlText(s);
+}
+
+async function sha256Text(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 async function makeKey() {
@@ -127,9 +133,12 @@ describe("capture access JWT", () => {
     const { pair, jwk } = await makeKey();
     const jwt = await signJwt(pair.privateKey, claims());
     const res = await handleCaptureAccessLogin(
-      new Request("https://api.example/access/capture-policy", {
-        headers: { "cf-access-jwt-assertion": jwt },
-      }),
+      new Request(
+        `https://api.example/access/capture-policy?state_hash=${await sha256Text(STATE)}`,
+        {
+          headers: { "cf-access-jwt-assertion": jwt },
+        },
+      ),
       testEnv(jwk),
     );
     expect(res.status).toBe(302);
@@ -137,17 +146,23 @@ describe("capture access JWT", () => {
     expect(location.startsWith("r2g://capture-access#token=")).toBe(true);
     const permit = decodeURIComponent(location.slice("r2g://capture-access#token=".length));
     expect(permit).not.toBe(jwt);
+    expect(location).not.toContain(STATE);
+    expect(permit.split(".")).toHaveLength(4);
     const identity = await validateCaptureAccessPermit(testEnv(jwk), permit);
     expect(identity.email).toBe(EMAIL);
+    expect(identity.stateHash).toBe(await sha256Text(STATE));
   });
 
   it("login redirects an authenticated but unlisted user without a token", async () => {
     const { pair, jwk } = await makeKey();
     const jwt = await signJwt(pair.privateKey, claims({ email: "other@example.com" }));
     const res = await handleCaptureAccessLogin(
-      new Request("https://api.example/access/capture-policy", {
-        headers: { "cf-access-jwt-assertion": jwt },
-      }),
+      new Request(
+        `https://api.example/access/capture-policy?state_hash=${await sha256Text(STATE)}`,
+        {
+          headers: { "cf-access-jwt-assertion": jwt },
+        },
+      ),
       testEnv(jwk),
     );
     expect(res.status).toBe(302);
@@ -159,11 +174,11 @@ describe("capture access JWT", () => {
     const jwt = await signJwt(pair.privateKey, claims());
     const e = testEnv(jwk);
     const identity = await validateCaptureAccessJwt(jwt, config(jwk));
-    const permit = await issueCaptureAccessPermit(e, identity);
+    const permit = await issueCaptureAccessPermit(e, identity, await sha256Text(STATE));
     const res = await handleCaptureAccessVerify(
       new Request("https://api.example/v1/access/capture-policy/verify", {
         method: "POST",
-        body: JSON.stringify({ permit }),
+        body: JSON.stringify({ permit, state: STATE }),
       }),
       e,
     );
@@ -176,11 +191,42 @@ describe("capture access JWT", () => {
     const jwt = await signJwt(pair.privateKey, claims());
     const e = testEnv(jwk);
     const identity = await validateCaptureAccessJwt(jwt, config(jwk));
-    const permit = await issueCaptureAccessPermit(e, identity);
-    const [exp, , sig] = permit.split(".");
-    const other = `${exp}.${b64urlText("other@example.com")}.${sig}`;
+    const permit = await issueCaptureAccessPermit(e, identity, await sha256Text(STATE));
+    const [exp, , stateHash, sig] = permit.split(".");
+    const other = `${exp}.${b64urlText("other@example.com")}.${stateHash}.${sig}`;
     await expect(validateCaptureAccessPermit(e, other)).rejects.toMatchObject({
       code: "bad_access_token",
+    });
+  });
+
+  it("verify rejects the issued permit when the app state does not match", async () => {
+    const { pair, jwk } = await makeKey();
+    const jwt = await signJwt(pair.privateKey, claims());
+    const e = testEnv(jwk);
+    const identity = await validateCaptureAccessJwt(jwt, config(jwk));
+    const permit = await issueCaptureAccessPermit(e, identity, await sha256Text(STATE));
+    await expect(
+      handleCaptureAccessVerify(
+        new Request("https://api.example/v1/access/capture-policy/verify", {
+          method: "POST",
+          body: JSON.stringify({ permit, state: `${STATE}x` }),
+        }),
+        e,
+      ),
+    ).rejects.toMatchObject({ code: "bad_access_token" });
+  });
+
+  it("verify treats an emptied allowlist as denial so old permits close", async () => {
+    const { pair, jwk } = await makeKey();
+    const jwt = await signJwt(pair.privateKey, claims());
+    const e = {
+      ...testEnv(jwk),
+      CAPTURE_ACCESS_EMAILS: "",
+    } as Env;
+    const identity = await validateCaptureAccessJwt(jwt, config(jwk));
+    const permit = await issueCaptureAccessPermit(e, identity, await sha256Text(STATE));
+    await expect(validateCaptureAccessPermit(e, permit)).rejects.toMatchObject({
+      code: "access_denied",
     });
   });
 

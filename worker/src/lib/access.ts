@@ -21,6 +21,7 @@ export interface CaptureAccessConfig {
 export interface CaptureAccessIdentity {
   email: string;
   expiresAtMs: number;
+  stateHash?: string;
 }
 
 const text = new TextEncoder();
@@ -161,13 +162,19 @@ export async function validateCaptureAccessJwt(
 }
 
 /** Access JWT そのものではなく、この用途だけに使える証しをアプリへ渡す。 */
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", text.encode(value));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export async function issueCaptureAccessPermit(
   env: Env,
   identity: CaptureAccessIdentity,
+  stateHash: string,
 ): Promise<string> {
   const exp = Math.floor(identity.expiresAtMs / 1000);
-  const sig = await sign(env, "capture-access", identity.email, exp);
-  return `${exp}.${b64urlText(identity.email)}.${sig}`;
+  const sig = await sign(env, "capture-access", `${identity.email}\n${stateHash}`, exp);
+  return `${exp}.${b64urlText(identity.email)}.${stateHash}.${sig}`;
 }
 
 /** アプリが保存した証しを確かめる。署名だけでなく、今の許可一覧にもまだ居ることを見る。 */
@@ -176,19 +183,19 @@ export async function validateCaptureAccessPermit(
   permit: string,
   nowMs = Date.now(),
 ): Promise<CaptureAccessIdentity> {
-  const [expText, emailPart, sig, extra] = permit.split(".");
-  if (!expText || !emailPart || !sig || extra !== undefined)
+  const [expText, emailPart, stateHash, sig, extra] = permit.split(".");
+  if (!expText || !emailPart || !stateHash || !sig || extra !== undefined)
     throw new HttpError(403, "bad_access_token");
   const exp = Number(expText);
   if (!Number.isInteger(exp) || exp * 1000 <= nowMs) throw new HttpError(403, "bad_access_token");
   const email = textFromB64url(emailPart)?.toLowerCase();
   if (!email) throw new HttpError(403, "bad_access_token");
-  const expected = await sign(env, "capture-access", email, exp);
+  const expected = await sign(env, "capture-access", `${email}\n${stateHash}`, exp);
   if (!timingSafeEqual(sig, expected)) throw new HttpError(403, "bad_access_token");
   const config = captureAccessConfig(env);
-  if (config.allowedEmails.size === 0) throw new HttpError(503, "access_not_configured");
+  // 許可一覧を空にした時は設定不備として残さず、既存の証しも切る。権限の取り消しは常に保護ONへ倒す。
   if (!config.allowedEmails.has(email)) throw new HttpError(403, "access_denied");
-  return { email, expiresAtMs: exp * 1000 };
+  return { email, expiresAtMs: exp * 1000, stateHash };
 }
 
 const redirect = (fragment: string): Response =>
@@ -204,9 +211,11 @@ const redirect = (fragment: string): Response =>
 export async function handleCaptureAccessLogin(req: Request, env: Env): Promise<Response> {
   const jwt = req.headers.get("cf-access-jwt-assertion") ?? "";
   if (!jwt) throw new HttpError(403, "access_required");
+  const stateHash = new URL(req.url).searchParams.get("state_hash") ?? "";
+  if (!/^[a-f0-9]{64}$/.test(stateHash)) throw new HttpError(400, "bad_access_state");
   try {
     const identity = await validateCaptureAccessJwt(jwt, captureAccessConfig(env));
-    const permit = await issueCaptureAccessPermit(env, identity);
+    const permit = await issueCaptureAccessPermit(env, identity, stateHash);
     return redirect(`token=${encodeURIComponent(permit)}`);
   } catch (e) {
     if (e instanceof HttpError && e.code === "access_denied")
@@ -219,7 +228,10 @@ export async function handleCaptureAccessLogin(req: Request, env: Env): Promise<
 export async function handleCaptureAccessVerify(req: Request, env: Env): Promise<Response> {
   const body = await readJson(req);
   const permit = typeof body.permit === "string" ? body.permit : "";
+  const state = typeof body.state === "string" ? body.state : "";
   if (!permit) throw new HttpError(400, "bad_access_token");
+  if (!/^[A-Za-z0-9_-]{32,128}$/.test(state)) throw new HttpError(400, "bad_access_state");
   const identity = await validateCaptureAccessPermit(env, permit);
+  if (identity.stateHash !== (await sha256Hex(state))) throw new HttpError(403, "bad_access_token");
   return json({ allowed: true, expiresAt: identity.expiresAtMs });
 }

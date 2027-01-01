@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart' as hash;
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,6 +24,7 @@ class _NoAuth implements DeviceAuth {
 
 class _Api extends ApiClient {
   int verifyCalls = 0;
+  String? lastState;
   Object? verifyError;
   int expiresAt = DateTime.now().millisecondsSinceEpoch + 600000;
 
@@ -28,8 +32,9 @@ class _Api extends ApiClient {
   Future<List<Library>> libraries() async => const [];
 
   @override
-  Future<int> verifyCaptureAccess(String jwt) async {
+  Future<int> verifyCaptureAccess(String jwt, String state) async {
     verifyCalls++;
+    lastState = state;
     final err = verifyError;
     if (err != null) throw err;
     return expiresAt;
@@ -81,6 +86,11 @@ Future<void> _pumpSettings(WidgetTester tester, AppState app) async {
   await tester.pumpAndSettle();
 }
 
+const captureState = 'abcdefghijklmnopqrstuvwxyzabcdef';
+
+Future<void> seedPendingCaptureState() =>
+    Kv.set(Keys.captureAccessPendingState, captureState);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
@@ -122,6 +132,7 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({
       'r2g.endpoint': 'https://w.example',
       'r2g.token': 'tok',
+      'r2g.capture.accessPendingState': captureState,
     });
     final api = _Api();
     final app = _app(api);
@@ -141,6 +152,7 @@ void main() {
     final api = _Api();
     final app = _app(api);
     app.api.setConnection(const Connection('https://w.example', 'tok'));
+    await seedPendingCaptureState();
 
     await app.onCaptureAccessLink(
       Uri.parse('r2g://capture-access#token=aaa.bbb.ccc'),
@@ -156,6 +168,7 @@ void main() {
       ..verifyError = const ApiError(403, 'denied', code: 'access_denied');
     final app = _app(api);
     app.api.setConnection(const Connection('https://w.example', 'tok'));
+    await seedPendingCaptureState();
 
     await app.onCaptureAccessLink(
       Uri.parse('r2g://capture-access#token=aaa.bbb.ccc'),
@@ -166,13 +179,74 @@ void main() {
     expect(await Kv.get(Keys.captureAccessToken), isNull);
   });
 
+  test('署名の無い拒否リンクだけでは既存の許可を消さない', () async {
+    final api = _Api();
+    final app = _app(api);
+    app.api.setConnection(const Connection('https://w.example', 'tok'));
+    await seedPendingCaptureState();
+    await app.onCaptureAccessLink(
+      Uri.parse('r2g://capture-access#token=aaa.bbb.ccc'),
+    );
+    expect(app.captureAccessAllowed, isTrue);
+
+    await app.onCaptureAccessLink(
+      Uri.parse('r2g://capture-access#error=access_denied'),
+    );
+
+    expect(api.verifyCalls, 2);
+    expect(app.captureAccessAllowed, isTrue);
+    expect(await Kv.get(Keys.captureAccessToken), 'aaa.bbb.ccc');
+  });
+
+  test('署名の無い偽の証しリンクだけでは既存の許可を消さない', () async {
+    final api = _Api();
+    final app = _app(api);
+    app.api.setConnection(const Connection('https://w.example', 'tok'));
+    await seedPendingCaptureState();
+    await app.onCaptureAccessLink(
+      Uri.parse('r2g://capture-access#token=aaa.bbb.ccc'),
+    );
+    expect(app.captureAccessAllowed, isTrue);
+
+    api.verifyError = const ApiError(403, 'bad', code: 'bad_access_token');
+    await seedPendingCaptureState();
+    await app.onCaptureAccessLink(
+      Uri.parse('r2g://capture-access#token=evil.evil.evil'),
+    );
+
+    expect(api.verifyCalls, 2);
+    expect(app.captureAccessAllowed, isTrue);
+    expect(await Kv.get(Keys.captureAccessToken), 'aaa.bbb.ccc');
+  });
+
+  test('ブラウザへ出した state が無い証しは許可にしない', () async {
+    final api = _Api();
+    final app = _app(api);
+    app.api.setConnection(const Connection('https://w.example', 'tok'));
+
+    await app.onCaptureAccessLink(
+      Uri.parse('r2g://capture-access#token=aaa.bbb.ccc'),
+    );
+
+    expect(api.verifyCalls, 0);
+    expect(app.captureAccessAllowed, isFalse);
+    expect(await Kv.get(Keys.captureAccessToken), isNull);
+  });
+
   test('Accessの確認は接続先の capture-policy を外部ブラウザで開く', () async {
     final browser = _Browser();
     final app = _app(_Api(), browser: browser);
     app.api.setConnection(const Connection('https://w.example', 'tok'));
 
     expect(await app.openCaptureAccess(), isTrue);
-    expect(browser.urls, ['https://w.example/access/capture-policy']);
+    final opened = Uri.parse(browser.urls.single);
+    expect(opened.origin, 'https://w.example');
+    expect(opened.path, '/access/capture-policy');
+    final storedState = await Kv.get(Keys.captureAccessPendingState);
+    expect(storedState, isNotNull);
+    final rawState = storedState!;
+    expect(opened.queryParameters['state_hash'], hash.sha256.convert(utf8.encode(rawState)).toString());
+    expect(browser.urls.single.contains(rawState), isFalse);
   });
 
   testWidgets('未許可ではスイッチを出さず管理行だけを出す', (tester) async {
@@ -204,6 +278,7 @@ void main() {
     final app = _app(api);
     app.locked = true;
     app.api.setConnection(const Connection('https://w.example', 'tok'));
+    await seedPendingCaptureState();
 
     await app.onCaptureAccessLink(
       Uri.parse('r2g://capture-access#token=aaa.bbb.ccc'),

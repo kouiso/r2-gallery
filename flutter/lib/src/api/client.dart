@@ -177,8 +177,9 @@ class ApiClient {
 
   /// Cloudflare Access の確認で Worker が出した証しを、もう一度 Worker へ確かめさせる。
   /// 返るのは許可の期限（ミリ秒）。許可外や偽の証しは 403 になる。
-  Future<int> verifyCaptureAccess(String permit) => _post(
-      '/v1/access/capture-policy/verify', {'permit': permit},
+  Future<int> verifyCaptureAccess(String permit, String state) => _post(
+      '/v1/access/capture-policy/verify',
+      {'permit': permit, 'state': state},
       (r) => (r.data['expiresAt'] as num).toInt());
 
   Future<FolderPage> folder(String libId,

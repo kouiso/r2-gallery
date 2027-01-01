@@ -76,4 +76,10 @@ class Keys {
   /// Cloudflare Access の確認で Worker が署名した証しと期限。期限が切れたら保護は ON へ戻す。
   static const captureAccessToken = 'r2g.capture.accessToken';
   static const captureAccessExpiresAt = 'r2g.capture.accessExpiresAt';
+
+  /// 保存した証しと結び付いた値。証しを使う間だけ残し、許可を消す時に一緒に消す。
+  static const captureAccessState = 'r2g.capture.accessState';
+
+  /// 開いたばかりのブラウザ確認と、その戻りだけを結び付ける値。確かめ終わるまで保存済みの許可とは分ける。
+  static const captureAccessPendingState = 'r2g.capture.accessPendingState';
 }

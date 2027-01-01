@@ -64,8 +64,17 @@ Canonical skills live in `.agents/skills/<name>/SKILL.md`:
 - `fad-invite` — FAD のテスター追加・削除: `fad-invite`. Run it before adding or removing any tester (one person at a time: env, project, OS, person).
 - `worker-deploy` — deploy `worker/` to the `r2-gallery` Cloudflare Worker without local CF credentials.
 - `review-pr` — review a PR (the verdict is posted to the PR as-is and also returned as one review text block). Mirrored in full (with `assets/`) under `.claude/skills/`, not as a stub.
+- `self-review` — run the review-and-fix loop on your own PR before marking it ready. A copy of our shared procedure; do not edit it here.
+- `pr-self-comment` — leave one-line reasons on hard-to-read diff lines before review. Copied the same way.
 
 Claude Code resolves the generated stubs under `.claude/skills/` which point at the canonical files (skills that ship `assets/`, such as `review-pr`, are mirrored verbatim instead); other agents read `.agents/skills/` directly.
+
+## 共通 skill の読み替え
+
+- レビューの手順: `.agents/skills/review-pr/SKILL.md`
+- 手元の検査: `node .github/ci/run.mjs fast`
+- PR の base: `main`
+- `self-review` と `pr-self-comment` は、社内の共通の手順の写し。ここでは直さない
 
 ## GitHub Project での作業管理
 

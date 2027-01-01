@@ -1047,8 +1047,8 @@ PR そのものへの指摘（本文・タイトル・テンプレ・証跡・is
 
 | Try in order | Catalog source |
 | --- | --- |
-| `[MUST]` | BUG / SECURITY / TYPE-UNSAFE / TYPE-NONULL-ASSERT / TYPE-LOOSE / STYLE-ENUM / STYLE-NO-DESTRUCT / PERF-NAMED / DESIGN-DEEP-NEST / DESIGN-WRONG-CONTROL / DESIGN-WRONG-COLLECTION / DESIGN-DUPLICATION / MAINTAIN-MAGIC-NUM-5 / STYLE-RETURNVAL-MISUSE / CONFLICT-ARTIFACT / EVIDENCE-MISSING（Severity Decision Tree の MUST の f。この一覧に無くても落とさない） |
-| `[SHOULD]` | DESIGN-EXTRACT-FUNCTION / DESIGN-COMMON-EXTRACT-2 / PERF-OPTIONAL / NAMING-IMPROVEMENT |
+| `[MUST]` | BUG / SECURITY / TYPE-UNSAFE / TYPE-NONULL-ASSERT / TYPE-LOOSE / STYLE-ENUM / STYLE-NO-DESTRUCT / PERF-NAMED / DESIGN-DEEP-NEST / DESIGN-WRONG-CONTROL / DESIGN-WRONG-COLLECTION / DESIGN-DUPLICATION / MAINTAIN-MAGIC-NUM-5 / STYLE-RETURNVAL-MISUSE / CONFLICT-ARTIFACT / UNGROUNDED-CHANGE / DEFERRED-FIX / EVIDENCE-MISSING（Severity Decision Tree の MUST の f。この一覧に無くても落とさない） |
+| `[SHOULD]` | TEST-GAP / LEFTOVER / DESIGN-EXTRACT-FUNCTION / DESIGN-COMMON-EXTRACT-2 / PERF-OPTIONAL / NAMING-IMPROVEMENT |
 | `[SUGGEST]` | STYLE-HOIST-ARROW / MAINTAIN-MAGIC-NUM-2 / STATE-MGMT / CLEANUP-LEAK / CATCH-SWALLOW |
 | `[Q]` | intent-unclear |
 | `[IMO]` | alternative-style AND reviewee is education-target (account age < 6 months OR merged-PR count < 10 — `gh api .../users/<login>` + `gh search prs`) |
@@ -1705,6 +1705,16 @@ subagent へ渡す prompt にはこの節を貼る。
    - 入力値のバリデーション不足
    - SQLインジェクション・XSSの脆弱性
    - 認証・認可チェックの漏れ
+
+### 根拠・テスト・証拠・残骸のチェック
+
+重さはこの skill の MUST / SHOULD の決め方に従う。前からある問題は、この PR が悪化させた時だけ数える。
+
+1. **根拠の無い変更（UNGROUNDED-CHANGE）** - 画面・文言・制限・確認・設定・検査など、使う人に見える物か後で手入れが要る物を足す時は、PR と Issue から理由を1つ探す。数えるのは、人の言葉・実際に起きた不具合・規約・測った数字。「念のため」「普通は」は数えない。無ければ、外す行と探した場所を書いて MUST にする。頼まれた変更に欠かせない部品と、守る試験は対象外
+2. **テストの基準（TEST-GAP）** - 変えた振る舞いごとに、同値クラスは代表を1件ずつ、境界は「下限の外・下限・上限・上限の外」の4点を見る。直した行を戻しても落ちないテストは数えない。「テストが無い」で終えず、足す入力を書く
+3. **証拠の新しさ（EVIDENCE-MISSING）** - 画像・動画・ログは、今の head で取った物だけを数える。古い head・別の画面・別の環境の物は、無いのと同じに扱う
+4. **逃がした問題（DEFERRED-FIX）** - この PR の作業中に見つけた、この PR が原因か、この PR の目的に含まれる問題を「別の Issue で」と回していたら、同じ PR で直すよう求める。持ち主か決める人が別にいる物は、追う先の番号があればよい
+5. **廃止した物の残り（LEFTOVER）** - 何かを廃止・置換する PR では、使われない分岐・文言・設定・依存・手順書の記述を `git grep` で数え、残りを全部挙げる
 
 ### 後方互換・リリース順チェック（旧クライアント影響）
 

@@ -85,27 +85,15 @@ export function captureAccessConfig(env: Env): CaptureAccessConfig {
   };
 }
 
-const jwksCache = new Map<string, Promise<AccessJwk[]>>();
-
 async function fetchJwks(teamDomain: string): Promise<AccessJwk[]> {
-  const cached = jwksCache.get(teamDomain);
-  if (cached) return cached;
-  const p = (async () => {
-    const res = await fetch(`${teamDomain}/cdn-cgi/access/certs`, {
-      headers: { accept: "application/json" },
-    });
-    if (!res.ok) throw new HttpError(502, "access_certs_unavailable");
-    const body = (await res.json()) as { keys?: AccessJwk[] };
-    if (!Array.isArray(body.keys)) throw new HttpError(502, "access_certs_unavailable");
-    return body.keys;
-  })();
-  jwksCache.set(teamDomain, p);
-  try {
-    return await p;
-  } catch (e) {
-    jwksCache.delete(teamDomain);
-    throw e;
-  }
+  // 利用頻度は低いので、その度に鍵を取る。Access 側の鍵の入れ替わりで古い鍵を抱えない。
+  const res = await fetch(`${teamDomain}/cdn-cgi/access/certs`, {
+    headers: { accept: "application/json" },
+  });
+  if (!res.ok) throw new HttpError(502, "access_certs_unavailable");
+  const body = (await res.json()) as { keys?: AccessJwk[] };
+  if (!Array.isArray(body.keys)) throw new HttpError(502, "access_certs_unavailable");
+  return body.keys;
 }
 
 /** Cloudflare Access の application JWT を署名・期限・対象・利用者まで確かめる。 */

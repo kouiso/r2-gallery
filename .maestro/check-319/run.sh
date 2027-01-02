@@ -109,8 +109,23 @@ blocked() { # 説明。割込み中は止まり、権利はこのアプリに無
   return 0
 }
 
+call_start() { say "着信を入れる: $(adb emu gsm call 5551234 | tr -d '\r' | tr '\n' ' ')"; sleep 6; }
+call_end() { # 切れて権利が電話から離れるまで待つ
+  say "着信を切る: $(adb emu gsm cancel 5551234 | tr -d '\r' | tr '\n' ' ')"
+  no_call
+}
+no_call() {
+  local e=$((SECONDS + 40))
+  while [ "$(focus_top)" = com.android.server.telecom ]; do
+    [ "$SECONDS" -lt "$e" ] || { ng "着信が切れない"; exit 1; }
+    sleep 2
+  done
+  sleep 3
+}
+
 scenario() { # head|base
   local w=$1
+  no_call
   prep "$w"
   # ホームへ出ると自動で小窓になるので切り、背面の再生を見る
   adb shell appops set "$ID" PICTURE_IN_PICTURE deny
@@ -126,12 +141,23 @@ scenario() { # head|base
   expect "$w" "$w: 画面の再生を押した後"; shot "$w-2-after-press"
   adb shell am force-stop com.android.chrome; sleep 2
 
-  say "== $w 2. 一時的な割込み（着信）→ 通知の再生ボタン =="
+  say "== $w 2. 着信中に再生を2回押す → 切ってから押す =="
+  open_video; record "$w: 着信前"
+  call_start
+  blocked "$w: 着信中"
+  tap '再生'; sleep 5; blocked "$w: 着信中に1回目を押した後"; shot "$w-5-ringing-press1"
+  tap '再生'; sleep 5; blocked "$w: 着信中に2回目を押した後"; shot "$w-6-ringing-press2"
+  call_end
+  record "$w: 着信が終わった後（押す前）"
+  tap '再生'; sleep 5
+  expect "$w" "$w: 着信が終わって画面の再生を押した後"; shot "$w-7-after-call-press"
+
+  say "== $w 3. 一時的な割込み（着信）→ 通知の再生ボタン =="
   open_video; record "$w: 着信前"
   key KEYCODE_HOME; sleep 4
-  adb emu gsm call 5551234 >/dev/null; sleep 6
+  call_start
   blocked "$w: 着信中"
-  adb emu gsm cancel >/dev/null; sleep 8
+  call_end
   record "$w: 着信が終わった後（押す前）"
   adb shell cmd statusbar expand-notifications; sleep 3; shot "$w-3-notification-before"
   tap '(Play|再生)'; sleep 5

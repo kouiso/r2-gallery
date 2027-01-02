@@ -109,6 +109,7 @@ blocked() { # 説明。割込み中は止まり、権利はこのアプリに無
   return 0
 }
 
+media() { adb shell cmd media_session dispatch "$1" >/dev/null; }
 call_start() { say "着信を入れる: $(adb emu gsm call 5551234 | tr -d '\r' | tr '\n' ' ')"; sleep 6; }
 call_end() { # 切れて権利が電話から離れるまで待つ
   say "着信を切る: $(adb emu gsm cancel 5551234 | tr -d '\r' | tr '\n' ' ')"
@@ -163,6 +164,19 @@ scenario() { # head|base
   tap '(Play|再生)'; sleep 5
   expect "$w" "$w: 通知の再生を押した後"; shot "$w-4-notification-after"
   adb shell cmd statusbar collapse; sleep 1
+
+  say "== $w 4. 再生の操作を送り続ける間に着信 =="
+  open_video
+  media pause; sleep 3; want stopped "$w: 操作の pause が届く"
+  media play; sleep 3; want playing "$w: 操作の play が届く"
+  adb shell 'i=0; while [ $i -lt 40 ]; do cmd media_session dispatch play; i=$((i+1)); done; echo "sent=$i"' >"$OUT/$w-storm.txt" 2>&1 &
+  local storm=$!
+  sleep 1
+  say "着信を入れる: $(adb emu gsm call 5551234 | tr -d '\r' | tr '\n' ' ')"
+  wait "$storm"
+  say "$w: 再生の操作の送信 $(tail -1 "$OUT/$w-storm.txt")"
+  sleep 5; blocked "$w: 送り続けた後の着信中"; shot "$w-8-storm"
+  call_end
 }
 
 adb shell am set-debug-app --persistent com.android.chrome

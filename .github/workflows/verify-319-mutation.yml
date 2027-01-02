@@ -51,8 +51,8 @@ jobs:
           open(path, "w", encoding="utf-8").write(text)
           PY
           git diff --stat
-      - name: 足した試験を含む3ファイル
+      - name: 足した試験と直した試験の4ファイル
         working-directory: flutter
         run: |
           flutter pub get
-          flutter test --reporter expanded test/playback_preference_test.dart test/pip_auto_enter_test.dart test/pip_lock_budget_test.dart
+          flutter test --reporter expanded test/playback_preference_test.dart test/pip_auto_enter_test.dart test/pip_lock_budget_test.dart test/mobile_playback_widget_test.dart

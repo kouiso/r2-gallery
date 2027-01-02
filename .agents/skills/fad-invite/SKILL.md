@@ -1,6 +1,6 @@
 ---
 name: fad-invite
-description: Use before adding, removing, or changing any tester in Firebase App Distribution (FAD) for this repo — an invite, a change to `ALLOWED_TESTERS` in `tools/app-distribute.sh`, or kouiso's message asking to invite or remove someone. Forces a one-person-at-a-time check of environment, app, OS, and person against kouiso's own message, an independent reviewer subagent, and a multiple-choice question whenever anything is short of 100% certain.
+description: Use before adding, removing, or changing any tester in Firebase App Distribution (FAD) for this repo — an invite, a change to `ALLOWED_TESTER_SHA256` in `tools/app-distribute.sh`, or kouiso's message asking to invite or remove someone. Forces a one-person-at-a-time check of environment, app, OS, and person against kouiso's own message, an independent reviewer subagent, and a multiple-choice question whenever anything is short of 100% certain.
 ---
 
 # fad-invite — invite testers exactly as kouiso said, one person at a time
@@ -11,13 +11,13 @@ Repo: r2-gallery. Looked at: `tools/app-distribute.sh`, `tools/app-distribute.te
 
 | env | Firebase project | OS | app id | tester |
 | --- | --- | --- | --- | --- |
-| prod | `r2-gallery-c0ca` (no. 380147062326, the prefix of the app id) | Android only | `1:380147062326:android:5a77ec11925136089c2a97` (`com.r2gallery.app`) | `ALLOWED_TESTERS` in `tools/app-distribute.sh`: kouiso@ritmo.co.jp only; groups are refused |
+| prod | `r2-gallery-c0ca` (no. 380147062326, the prefix of the app id) | Android only | `com.r2gallery.app` (the workflow uploads to the app in its `FIREBASE_APP_ID`; the older app `app.r2gallery` is no longer shipped) | the owner only, pinned as a hash (`ALLOWED_TESTER_SHA256` in `tools/app-distribute.sh`; the address itself is not written in this public repo); groups are refused |
 
 `r2-gallery-c0ca` is the production project. Report the env as 本番 / prod, never `single`.
 
 - There is no iOS app in FAD for this repo. Any request for iOS here is a mismatch: ask.
 - Any other address is refused by the script on purpose (an incident on 2026-10-07 sent a build to someone else).
-  Adding a person means kouiso's explicit message and a change to `ALLOWED_TESTERS` with its test, in a PR.
+  Adding a person means kouiso's explicit message and a change to `ALLOWED_TESTER_SHA256` with its test, in a PR.
 
 kouiso states invites precisely. Past failures came from the AI reading them loosely, not from his wording:
 a tester was put on the stg (test) group as well as prod, opened the look-alike STG app, and got stuck
@@ -63,7 +63,7 @@ For each of the four checks, write YES only if his quote for this person states 
 - **OS**: does he say iOS / iPhone or Android for this person? An app name alone does not decide the OS.
 - **Person**: does the address match his text character for character (no two candidates, no address
   mix-up, no family/old address)? Before any write, record this row's pre-write state: whether the
-  address is in `ALLOWED_TESTERS` and whether `appdistribution:testers:list` already has it. Write that
+  address is in `ALLOWED_TESTER_SHA256` and whether `appdistribution:testers:list` already has it. Write that
   record on the row for every row that reaches step 6, and show it in the step-5 question when step 5 runs.
 
 Any NO or `?` → confidence < 100% → go to step 5 for that row. Do not proceed on "probably".
@@ -97,15 +97,19 @@ then redo steps 3–4 for that row.
 
 Apply only the PASS rows, through this repo's route. This repo has two gates and no group route:
 
-1. Allow-list: a PR that edits `ALLOWED_TESTERS` in `tools/app-distribute.sh` together with
+1. Allow-list: a PR that edits `ALLOWED_TESTER_SHA256` in `tools/app-distribute.sh` together with
    `tools/app-distribute.test.mjs` (the test pins the list). Merging is what authorises the address for
-   future distributions.
+   future distributions. The script compares each address with that single hash, so adding a second person
+   also requires changing the comparison and its test: overwriting the value drops the owner, and appending a
+   second hash to it refuses everyone. This list only governs `tools/app-distribute.sh`: the
+   `r2-flutter-build` workflow that ships releases does not read it and sets its own recipient, so a second
+   person receives those releases only after that workflow is changed too.
 2. FAD tester record: these commands affect the whole Firebase project, not one app.
    Confirm that the person's approval covers that scope before running either command after the PR merges:
    - Add: `pnpm dlx firebase-tools appdistribution:testers:add <addr> --project r2-gallery-c0ca`
    - Remove: `pnpm dlx firebase-tools appdistribution:testers:remove <addr> --project r2-gallery-c0ca`
 
-Removing an address from `ALLOWED_TESTERS` only stops future uploads reaching them; deleting their FAD
+Removing an address from `ALLOWED_TESTER_SHA256` only stops future uploads reaching them; deleting their FAD
 tester record (it drops their access across the project) is a separate action that needs its own question.
 
 Then read the state back — `pnpm dlx firebase-tools appdistribution:testers:list --project r2-gallery-c0ca`

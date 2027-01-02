@@ -45,9 +45,14 @@ adb shell content call --method scan_volume --uri content://media --arg external
 adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE \
   -d file:///sdcard/Pictures/maestro-upload.jpg
 
+# 端末は番号などの仮の名前を返すことがあり、名前だけでは別の写真と見分けられないので、中身の照合値も渡す
+upload_size=$(wc -c < "$WORK/maestro-upload.jpg" | tr -d ' ')
+upload_sha256=$(sha256sum "$WORK/maestro-upload.jpg" | cut -d' ' -f1)
+
 set +e
 maestro test --format junit --output "$WORK/maestro-results.xml" \
-  -e WORKER=http://127.0.0.1:8787 -e TOKEN=live-token "$HERE"
+  -e WORKER=http://127.0.0.1:8787 -e TOKEN=live-token \
+  -e UPLOAD_SIZE="$upload_size" -e UPLOAD_SHA256="$upload_sha256" "$HERE"
 status=$?
 set -e
 

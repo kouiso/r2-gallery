@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PR #319: 小窓の × の後と、背景再生のスイッチを切った後の動きを、配布と同じ形の APK で撮る。
+# PR #319: 他のアプリに音を取られた後、本人が再生を押して鳴るかを、直す前と後の APK で撮る。
 # 使い方: run.sh <作業ディレクトリ>（head.apk・base.apk を置いておく）
 set -uo pipefail
 WORK=$1
@@ -70,32 +70,6 @@ open_video() { # どの画面にいても一覧まで戻り、動画を開き直
   done
   ng "一覧に戻れない"; python3 "$HERE/../hierarchy-text.py" <<<"$t"; shot "ng-list-$SECONDS"; return 1
 }
-watch_pip() { # 小窓の出入りを細かく追う
-  local i
-  for i in 1 2 3 4 5 6 7 8; do say "  追跡$i | 小窓: $(pinned || echo なし) | $(session | cut -c1-70) | 鳴っている音声: $(sounding)"; done
-}
-find_menu() { # 操作バーは再生中だけ隠れる。止めて位置を1度だけ測り、後は同じ位置を押す
-  adb shell cmd media_session dispatch pause; sleep 2
-  local p
-  p=$(node '再生方法') || { adb shell input tap 540 900; sleep 1; p=$(node '再生方法'); } || { ng "再生方法のボタンが無い"; tree | python3 "$HERE/../hierarchy-text.py"; shot ng-menu; return 1; }
-  read -r x y _ <<<"$p"; MENU="$x $y"
-  say "再生方法の位置: $MENU"
-  adb shell cmd media_session dispatch play; wait_playing
-}
-switch_state() { node 'バックグラウンド再生(\s.*)?' | awk '{print $3}'; }
-open_menu() { # 期待する checked 画像名
-  local i s=
-  for i in 1 2 3 4; do
-    adb shell input tap $MENU; sleep 1.5
-    s=$(switch_state) && [ -n "$s" ] && break
-    adb shell input tap 540 700; sleep 0.9
-    adb shell input tap $MENU; sleep 1.5
-    s=$(switch_state) && [ -n "$s" ] && break
-  done
-  say "「バックグラウンド再生」スイッチ: checked=$s（期待 $1）"
-  [ "$s" = "$1" ] || ng "スイッチが $1 でない"
-  shot "$2"
-}
 prep() { # APK
   adb uninstall "$ID" >/dev/null 2>&1
   adb install -r "$WORK/$1.apk"
@@ -116,66 +90,59 @@ adb shell svc power stayon true
 # 使わないアプリの裏の処理で端末が遅くなるので止める
 for a in com.google.android.youtube com.google.android.apps.photos com.google.android.gm com.google.android.googlequicksearchbox com.google.android.apps.messaging com.google.android.apps.maps; do adb shell pm disable-user --user 0 $a >/dev/null 2>&1; done
 sleep 45
-say "PR の head: $TARGET / Android $(adb shell getprop ro.build.version.release | tr -d '\r') API $(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+say "PR の head: $TARGET / 直す前: $BASE / Android $(adb shell getprop ro.build.version.release | tr -d '\r') API $(adb shell getprop ro.build.version.sdk | tr -d '\r')"
 cat "$OUT/apk-sha256.txt" | tee -a "$OUT/evidence.log"
 
-say "== 変更前 $BASE の既定値 =="
-prep base; open_video; find_menu; open_menu false 00-base-default
+focus() { adb shell dumpsys audio | tr -d '\r' | awk '/Audio Focus stack entries/{f=1;print;next} f&&/^[[:space:]]*$/{exit} f' | cut -c1-220; }
+focus_top() { focus | grep 'pack:' | tail -1 | sed -n 's/.*pack: \([^ ]*\).*/\1/p'; }
+record() { state "$1"; say "音の権利の一番上: $(focus_top)"; focus | tee -a "$OUT/evidence.log"; }
+expect() { # head|base 説明。直す後は鳴って権利がこのアプリに戻る。直す前は記録だけ
+  record "$2"
+  [ "$1" = head ] || return 0
+  playing || ng "$2: 再生していない"
+  [ "$(focus_top)" = "$ID" ] || ng "$2: 権利の一番上がこのアプリでない"
+}
+blocked() { # 説明。割込み中は止まり、権利はこのアプリに無い
+  record "$1"
+  playing && ng "$1: 止まっていない"
+  [ "$(focus_top)" = "$ID" ] && ng "$1: 権利がこのアプリに残っている"
+  return 0
+}
 
-say "== PR の head の既定値 =="
-prep head; open_video; find_menu; open_menu true 01-head-default
+scenario() { # head|base
+  local w=$1
+  prep "$w"
+  # ホームへ出ると自動で小窓になるので切り、背面の再生を見る
+  adb shell appops set "$ID" PICTURE_IN_PICTURE deny
+  open_video; record "$w: 割込み前"
 
-say "== 1. 小窓の × =="
-adb logcat -c
-tap '小窓で再生(\s.*)?'; sleep 2; shot 02-pip; watch_pip
-if ! pinned >/dev/null; then
-  say "「小窓で再生」の小窓が続かないので、ホームへ出て自動で入る小窓で見る"
-  adb logcat -d -b all | grep -E 'r2gallery|[Pp]ip' | cut -c1-260 | tail -150 > "$OUT/pip-button.log"
-  open_video; key KEYCODE_HOME; sleep 2; shot 02-pip-home; watch_pip
-fi
-pinned >/dev/null && say "小窓になった: $(pinned)" || { ng "小窓にならない"; shot ng-pip; }
-want playing "小窓で再生中"
-read -r l t r b <<<"$(pinned)"
-adb shell input tap $(((l + r) / 2)) $(((t + b) / 2)); sleep 2
-shot 02-pip-menu
-if p=$(node 'com\.android\.systemui:id/dismiss'); then read -r x y _ <<<"$p"; say "× の位置は画面の部品から: $x $y"
-else read -r l t r b <<<"$(pinned)"; x=$((r - 63)); y=$((t + 63)); say "× の位置は小窓の右上から: $x $y"; fi
-adb shell input tap "$x" "$y"; sleep 1
-if pinned >/dev/null; then ng "× の後も小窓が残る"; else say "小窓は閉じた"; fi
-want stopped "× の1秒後"; sleep 6
-want stopped "× の7秒後"; shot 03-after-dismiss
-adb logcat -d -b all | grep -E 'r2gallery|[Pp]ip' | cut -c1-260 | tail -300 > "$OUT/pip.log"
-open_video; open_menu true 04-reopen-after-dismiss
-key KEYCODE_BACK; sleep 1
+  say "== $w 1. 戻らない割込み（Chrome の動画）→ 画面の再生ボタン =="
+  adb shell am start -a android.intent.action.VIEW -d http://127.0.0.1:8899/index.html com.android.chrome >/dev/null; sleep 15
+  blocked "$w: Chrome が再生中"
+  adb shell am start -W -n "$ID/$ID.MainActivity" >/dev/null; sleep 5
+  record "$w: アプリへ戻った直後（押す前）"; shot "$w-1-before-press"
+  playing && ng "$w: 戻っただけで再生した"
+  tap '再生'; sleep 5
+  expect "$w" "$w: 画面の再生を押した後"; shot "$w-2-after-press"
+  adb shell am force-stop com.android.chrome; sleep 2
 
-say "== 2. スイッチを切った後 =="
-open_video; open_menu true 08-before-off
-tap 'バックグラウンド再生(\s.*)?'; sleep 2
-s=$(switch_state); say "スイッチを押した後: checked=$s（期待 false）"; [ "$s" = false ] || ng "切れていない"
-shot 09-switched-off
-key KEYCODE_BACK; sleep 1; wait_playing; want playing "オフ・画面を見ている間"
-key KEYCODE_HOME; sleep 4; want stopped "オフ・ホームの4秒後"; pinned >/dev/null && ng "オフなのに小窓になった"; sleep 6; want stopped "オフ・ホームの10秒後"; shot 10-off-home
-open_video; open_menu false 11-reopen-still-off
-key KEYCODE_BACK; sleep 1; wait_playing
-key KEYCODE_SLEEP; sleep 4; want stopped "オフ・画面オフの4秒後"; sleep 6; want stopped "オフ・画面オフの10秒後"
-say "$(adb shell dumpsys power | tr -d '\r' | grep -m1 mWakefulness=)"
-key KEYCODE_WAKEUP
+  say "== $w 2. 一時的な割込み（着信）→ 通知の再生ボタン =="
+  open_video; record "$w: 着信前"
+  key KEYCODE_HOME; sleep 4
+  adb emu gsm call 5551234 >/dev/null; sleep 6
+  blocked "$w: 着信中"
+  adb emu gsm cancel >/dev/null; sleep 8
+  record "$w: 着信が終わった後（押す前）"
+  adb shell cmd statusbar expand-notifications; sleep 3; shot "$w-3-notification-before"
+  tap '(Play|再生)'; sleep 5
+  expect "$w" "$w: 通知の再生を押した後"; shot "$w-4-notification-after"
+  adb shell cmd statusbar collapse; sleep 1
+}
 
-say "== 5. アプリを終了して開き直した後 =="
-adb shell am force-stop "$ID"; sleep 3
-open_video; open_menu false 12-restart-still-off
-key KEYCODE_BACK; sleep 1; wait_playing
-key KEYCODE_HOME; sleep 6; want stopped "開き直し後のオフ・ホームの6秒後"
-
-say "== 6. オフのままボタンで小窓にして画面を消す =="
-adb shell appops set "$ID" PICTURE_IN_PICTURE allow
-open_video; open_menu false 13-off-before-pip
-tap '小窓で再生(\s.*)?'; sleep 4
-pinned >/dev/null && say "小窓になった: $(pinned)" || { ng "小窓にならない"; shot ng-pip-off; }
-want playing "オフ・小窓で再生中"
-key KEYCODE_SLEEP; sleep 4; want stopped "オフ・小窓・画面オフの4秒後"; sleep 6; want stopped "オフ・小窓・画面オフの10秒後"
-say "$(adb shell dumpsys power | tr -d '\r' | grep -m1 mWakefulness=)"
-key KEYCODE_WAKEUP; adb shell wm dismiss-keyguard; sleep 3; shot 14-off-pip-after-wake
+adb shell am set-debug-app --persistent com.android.chrome
+adb shell 'echo "chrome --disable-fre --no-default-browser-check --no-first-run --autoplay-policy=no-user-gesture-required" > /data/local/tmp/chrome-command-line'
+scenario base
+scenario head
 
 adb logcat -d -s flutter:V AndroidRuntime:E | tail -60 > "$OUT/app.log"
 say "RESULT ng=$NG"

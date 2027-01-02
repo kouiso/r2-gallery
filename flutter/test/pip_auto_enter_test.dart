@@ -29,6 +29,10 @@ PlaybackSession _make(
   isLocked: locked,
 );
 
+/// エンジンと同じく、前の通知の処理を待たずに続けて送る。
+Future<void> _send(PlaybackSession session, List<AppLifecycleState> states) =>
+    Future.wait([for (final state in states) session.lifecycle(state)]);
+
 bool _everArmed(FakePlaybackPort port) => port.arms.any((a) => a.$1);
 
 class _Gated extends FakeVideo {
@@ -260,16 +264,69 @@ void main() {
       session.pipChanged(true);
       await session.lifecycle(AppLifecycleState.inactive);
       expect(video.value.isPlaying, isTrue);
-      await session.lifecycle(AppLifecycleState.hidden);
-      await session.lifecycle(AppLifecycleState.paused);
+      await _send(session, [
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]);
       expect(video.value.isPlaying, isFalse);
       expect(port.focus, isFalse);
       await session.play();
       expect(video.value.isPlaying, isFalse, reason: '画面が消えている間は鳴らさない');
-      await session.lifecycle(AppLifecycleState.hidden);
-      await session.lifecycle(AppLifecycleState.inactive);
+      await _send(session, [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+      ]);
       await session.play();
       expect(video.value.isPlaying, isTrue);
+      await session.close();
+    });
+
+    test('画面が消えて戻るまでの通知が続けて届いても、戻れば再生を続ける', () async {
+      final video = FakeVideo();
+      final session = _make(FakePlaybackPort(), video);
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      await session.enterPip(_rect);
+      session.pipChanged(true);
+      await session.lifecycle(AppLifecycleState.inactive);
+      await _send(session, [
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]);
+      expect(video.value.isPlaying, isFalse);
+      await _send(session, [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]);
+      expect(video.value.isPlaying, isTrue);
+      await _send(session, [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]);
+      expect(video.value.isPlaying, isTrue);
+      await session.close();
+    });
+
+    test('背景再生を切った動画は、裏へ回る通知が続けて届いても止まる', () async {
+      final port = FakePlaybackPort();
+      final video = FakeVideo();
+      final session = _make(port, video);
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      await _send(session, [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]);
+      expect(video.value.isPlaying, isFalse);
+      expect(port.focus, isFalse);
       await session.close();
     });
 
@@ -284,8 +341,10 @@ void main() {
       await session.enterPip(_rect);
       session.pipChanged(true);
       await session.lifecycle(AppLifecycleState.inactive);
-      await session.lifecycle(AppLifecycleState.hidden);
-      await session.lifecycle(AppLifecycleState.paused);
+      await _send(session, [
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]);
       expect(video.value.isPlaying, isTrue);
       await session.close();
     });

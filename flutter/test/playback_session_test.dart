@@ -148,8 +148,11 @@ void main() {
     await session.initialize();
     expect(session.backgroundAllowed, isTrue);
     await session.play();
-    await session.lifecycle(AppLifecycleState.inactive);
-    await session.lifecycle(AppLifecycleState.paused);
+    await Future.wait([
+      session.lifecycle(AppLifecycleState.inactive),
+      session.lifecycle(AppLifecycleState.hidden),
+      session.lifecycle(AppLifecycleState.paused),
+    ]);
     expect(session.controller.value.isPlaying, isTrue);
     await session.seek(const Duration(seconds: 32));
     await session.pause();

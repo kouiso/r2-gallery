@@ -425,6 +425,51 @@ void main() {
       await session.close();
     });
 
+    testWidgets('開始通知が来ないまま resumed まで戻ると、画面の操作ボタンが出る', (tester) async {
+      final port = FakePlaybackPort();
+      final owner = PlaybackCoordinator(port);
+      final video = FakeVideo();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: Scaffold(
+            body: VideoView(
+              url: 'https://fixture.invalid/pending-pip.mp4',
+              controllerFactory: (_) => video,
+              playbackCoordinator: owner,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      final session = owner.current!;
+      await session.setBackgroundAllowed(false);
+      expect(find.byKey(const ValueKey('pip-button')), findsOneWidget);
+      await session.enterPip(_rect);
+      await tester.pump();
+      expect(session.pipPending, isTrue);
+      expect(find.byKey(const ValueKey('pip-button')), findsNothing);
+      await _send(session, [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]);
+      await tester.pump(const Duration(seconds: 4));
+      await _send(session, [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump();
+      expect(session.pipPending, isFalse);
+      expect(find.byKey(const ValueKey('video-gestures')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('video-gestures')));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const ValueKey('pip-button')), findsOneWidget);
+    });
+
     test('画面が消えて戻るまでの通知が続けて届いても、戻れば再生を続ける', () async {
       final video = FakeVideo();
       final session = _make(FakePlaybackPort(), video);

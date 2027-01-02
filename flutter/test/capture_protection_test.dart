@@ -76,13 +76,18 @@ class _Browser implements ExternalBrowser {
   }
 }
 
-AppState _app(_Api api, {_Browser? browser}) => AppState(
+AppState _app(
+  _Api api, {
+  _Browser? browser,
+  bool disableCaptureProtection = false,
+}) => AppState(
   api: api,
   bakedEndpoint: '',
   bakedToken: '',
   deviceAuth: _NoAuth(),
   isWeb: false,
   externalBrowser: browser ?? _Browser(),
+  disableCaptureProtection: disableCaptureProtection,
 );
 
 Future<void> _pumpSettings(WidgetTester tester, AppState app) async {
@@ -187,6 +192,15 @@ void main() {
     expect(app.canLock, isFalse);
     expect(app.captureProtectionEnabled, isTrue);
     expect(app.wantsSecureWindow, isTrue);
+  });
+
+  test('検証用に保護を外す印では、許可がなくても窓を保護しない', () {
+    final app = _app(_Api(), disableCaptureProtection: true);
+    app.connected = true;
+    app.captureProtectionEnabled = true;
+    expect(app.captureAccessActive, isFalse);
+    expect(app.captureProtectionEffective, isFalse);
+    expect(app.wantsSecureWindow, isFalse);
   });
 
   test('許可済みならOFFへ変えられ、FLAG_SECUREの希望が外れる', () async {
@@ -360,6 +374,35 @@ void main() {
     app.captureAccessExpiresAt = DateTime.now().millisecondsSinceEpoch - 1000;
     expect(app.captureAccessActive, isFalse);
     expect(app.captureProtectionEffective, isTrue);
+    expect(app.wantsSecureWindow, isTrue);
+  });
+
+  test('閉じている間に期限が切れたOFFは、次の許可へ持ち越さない', () async {
+    final api = _Api();
+    FlutterSecureStorage.setMockInitialValues({
+      Keys.endpoint: 'https://a.example',
+      Keys.token: 'ta',
+      Keys.captureProtection: '0',
+      Keys.captureAccessToken: 'aaa.bbb.ccc',
+      Keys.captureAccessExpiresAt:
+          '${DateTime.now().millisecondsSinceEpoch - 1000}',
+      Keys.captureAccessState: captureState,
+    });
+    final app = _app(api);
+    addTearDown(app.dispose);
+
+    await app.init();
+    await _settle();
+
+    expect(app.captureProtectionEnabled, isTrue);
+    expect(await Kv.get(Keys.captureAccessToken), isNull);
+    expect(await Kv.get(Keys.captureProtection), isNull);
+
+    await seedPendingCaptureState();
+    await app.onCaptureAccessLink(_permitLink);
+
+    expect(app.captureAccessActive, isTrue);
+    expect(app.captureProtectionEnabled, isTrue);
     expect(app.wantsSecureWindow, isTrue);
   });
 

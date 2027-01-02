@@ -49,6 +49,7 @@ class AppState extends ChangeNotifier {
     this.bakedEndpoint = baked.bakedEndpoint,
     this.bakedToken = baked.bakedToken,
     this.disableLock = baked.disableLockForTesting,
+    this.disableCaptureProtection = baked.disableCaptureProtectionForTesting,
     DeviceAuth? deviceAuth,
     LockClock? clock,
     bool? isWeb,
@@ -80,6 +81,9 @@ class AppState extends ChangeNotifier {
 
   /// 検証ビルド用に端末ロックを外す印。本番では R2_DISABLE_LOCK を渡さないので常に false。
   final bool disableLock;
+
+  /// 検証ビルド用に画面撮影の保護だけを外す印。本番では R2_DISABLE_CAPTURE_PROTECTION を渡さないので常に false。
+  final bool disableCaptureProtection;
   final DeviceAuth deviceAuth;
   final ExternalBrowser externalBrowser;
   final LockClock _clock;
@@ -1074,7 +1078,8 @@ class AppState extends ChangeNotifier {
 
   /// 許可が無い・期限切れの時は常に保護 ON。OFF は許可済みの利用者の端末だけで効く。
   bool get captureProtectionEffective =>
-      !captureAccessActive || captureProtectionEnabled;
+      !disableCaptureProtection &&
+      (!captureAccessActive || captureProtectionEnabled);
 
   Future<void> _loadCaptureSettings() async {
     final intent = _connectionIntent;
@@ -1086,6 +1091,11 @@ class AppState extends ChangeNotifier {
     if (intent != _connectionIntent) return;
     final usable =
         permit != null && expiresAt > DateTime.now().millisecondsSinceEpoch;
+    if (!usable && (permit != null || protection != null)) {
+      // 閉じている間に期限が切れた OFF を、次の許可へ持ち越さないため
+      await _clearCaptureAccess();
+      return;
+    }
     captureProtectionEnabled = protection != '0';
     _captureAccessToken = usable ? permit : null;
     captureAccessExpiresAt = usable ? expiresAt : 0;

@@ -401,7 +401,7 @@ void main() {
       await session.close();
     });
 
-    testWidgets('小窓の開始通知が来ないまま画面が見えたら、待ちを終える', (tester) async {
+    testWidgets('小窓の開始通知が来ないままアプリへ戻ったら、待ちを終えて操作ボタンへ戻す', (tester) async {
       final port = FakePlaybackPort();
       final session = _make(port, FakeVideo());
       await session.initialize();
@@ -417,9 +417,10 @@ void main() {
       await _send(session, [
         AppLifecycleState.hidden,
         AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
       ]);
       await tester.pump(const Duration(seconds: 4));
-      expect(session.pipPending, isFalse);
+      expect(session.pipPending, isFalse, reason: '操作ボタンを隠す待ちを残さない');
       expect(port.exits, 1);
       await session.close();
     });

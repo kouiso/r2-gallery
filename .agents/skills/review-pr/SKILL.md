@@ -410,7 +410,7 @@ gh api graphql -f query='{
 | 「判定: must 0件」か、結論の行の「must 0 件」 | 外す。マージの条件に数えられる判定が済んでいる |
 
 - 作者の動きは、PR の作者の名義で付いたスレッドか PR への書き込みと、PR の本文の更新。新しい commit が来た時は head が変わるので、表の1行目に当たる。
-- 作者とレビュー役が同じ名義の時は、レビュー役が出した物（review とそのインラインの指摘、出し直し、`@<author>` を付けた bot への返信）を作者の動きに数えない。bot の書き込みと、bot による本文の更新も数えない。bot の指摘は作者の動きと分けて、表の2行目で見る。
+- 作者とレビュー役が同じ名義の時は、レビュー役が出した物（review とそのインラインの指摘、出し直し、`@<author>` を付けた bot への返信、`レビュー役の確かめ:` の書き込み）を作者の動きに数えない。bot の書き込みと、bot による本文の更新も数えない。bot の指摘は作者の動きと分けて、表の2行目で見る。
 - 今の判定がある事を分かったうえで、もう一度見るよう頼まれた PR は、この表では外さない。
 - 外した PR と「反証待ち」の PR は、番号と理由を1行ずつ報告する。
 
@@ -1542,13 +1542,14 @@ if none remain, the new Phase 3e table decides (no findings → the Approve bran
 
 If SHA matches → proceed.
 
-Before posting, run the bot-finding refresh whose canonical procedure is in 2d. If a Devin Review or CodeRabbit finding arrived after the last cross-review refresh (a new `reviewThreads` thread, or a review body or conversation comment read as described in 2d), do not post yet: send that finding back through 2d and Phase 3a, re-run Phase 3e with the finding included, then rebuild the affected comments.
+Before posting, run the bot-finding refresh whose canonical procedure is in 2d. If a bot finding arrived after the last cross-review refresh (a new `reviewThreads` thread, or a review body or conversation comment read as described in 2d), do not post yet: send that finding back through 2d and Phase 3a, re-run Phase 3e with the finding included, then rebuild the affected comments.
 
 **Step 1 — Return the review text.** Step build-v のコードブロックをそのまま返事に書く（開示部分も丸番号ごとの指摘もまとめて）。
 
 **Step 2 — Post.**
 - New threads: one `POST /repos/<O>/<R>/pulls/<N>/reviews` with `commit_id`（Step 0 で確かめたレビュー対象 head）, `body`（Step 1 のコードブロックのうち開示部分と付ける行が無い指摘だけ — インラインにした指摘の本文は入れない）, `comments[]` (path / line / side / body。body は Step 1 のコードブロックの該当する丸番号にある `投稿する文面` だけ。題・`どうなる`・`どうする`・確信度は入れない。複数行の指摘と suggestion は `start_line` と `start_side` も付ける。`line`・`side` は終了行、`start_line`・`start_side` は開始行で、Step build-ii で読み直した範囲から作る。`line` だけを送ると、複数行の suggestion が終了行1行だけを置き換える). `comments[]` には新規スレッドだけを載せる。`event` は Phase 3e の表で決めた値をそのまま使う（ここで選び直さん）。`REQUEST_CHANGES` が使えない時は `COMMENT`。pending にしない。
 - Reply to an existing bot thread (from Phase 3b.5): REST `POST /repos/<O>/<R>/pulls/<N>/comments/<COMMENT_ID>/replies` with `@<author>` mention.
+- 確かめの記録（Phase 4c の「仕様確認のみ」「誤検知」「直さない（理由を確認済み）」）: スレッドがある指摘はそのスレッドへの返信に、無い指摘は PR の会話欄に元の書き込みの URL を付けて、`レビュー役の確かめ: <判定>／<根拠>／<見た head>` と書く。
 
 **Step 3 — Report.** `投稿済み: [<TAG>] <1 行 title> — <thread URL>` を1件ずつ。最後に件数と `投稿済み一覧:` の番号付き本文。
 
@@ -1592,18 +1593,19 @@ state at the current head. `isResolved` is a button someone did or did not press
 「修正しました」 is a claim. Neither is evidence. Reporting a thread as blocking because its flag is
 open is the same failure as reporting a PR as done because CI is green.
 
-For every unresolved thread, every resolved bot thread, and every bot finding written only in a review body or a conversation comment (collect those with commands 2 and 3 of 0.5a 「判定の後の bot の指摘」, `<SUBMITTED_AT>` = `1970-01-01T00:00:00Z`), produce one row:
+For every unresolved thread, every resolved bot thread, and every bot finding written only in a review body or a conversation comment (collect those with commands 2 and 3 of 0.5a 「判定の後の bot の指摘」, `<SUBMITTED_AT>` = `1970-01-01T00:00:00Z`), produce one row（指摘が無い bot の書き込みは表に載せない）:
 
 | thread | 作者の返信 | head の現物 | 判定 |
 |---|---|---|---|
-| `<path>:<line>` 1行要約 | あり / なし | 確認したコマンドと結果 | 解消済み(resolve可) / 未対応 / 仕様確認のみ / 誤検知 |
+| `<path>:<line>` 1行要約 | あり / なし | 確認したコマンドと結果 | 解消済み(resolve可) / 未対応 / 仕様確認のみ / 誤検知 / 直さない（理由を確認済み） |
 
 - 返信で「直した」と言っている項目は、`git show <head>:<path>` か実行結果でその変更を目で見る。
   見ていない項目を「対応済み」と書かない。
-- 現物が変わっていない項目は、次の「仕様確認のみ」か「誤検知」の条件を満たさない限り「未対応」。返信の有無だけでは未対応から外さない。
+- 現物が変わっていない項目は、次の「仕様確認のみ」「誤検知」「直さない（理由を確認済み）」のどれかの条件を満たさない限り「未対応」。返信の有無だけでは未対応から外さない。
 - コード変更を伴わない返信は、作者でないレビュー役が、仕様の根拠（Issue・設計・依頼者の決定）と、現物が返信どおり仕様であることを確かめた時だけ「仕様確認のみ」とする。実害が無い・影響が小さいという理由だけでは未対応から外さない。
 - 作者でないレビュー役が、現物で誤りだと確かめた指摘は「誤検知」とし、未対応から外す。
-- bot の指摘も同じ扱いで、resolve 済みでも外さない。現物が変わっていないのに、作者でないレビュー役が確かめた記録（「仕様確認のみ」か「誤検知」と、その根拠）が無ければ「未対応」。作者とレビュー役は login が同じ事があるので、`resolvedBy` でなく記録の文で見分ける。bot が古い head を見て出した指摘は、現在の head で再確認して落とす。
+- 不具合でもセキュリティでもない指摘は、作者が直さない理由を返信していて、作者でないレビュー役がその理由を読んで認めた時だけ「直さない（理由を確認済み）」とし、未対応から外す。
+- bot の指摘も同じ扱いで、resolve 済みでも外さない。現物が変わっていないのに、作者でないレビュー役が確かめた記録（上の3つの判定のどれかと、その根拠）が無ければ「未対応」。作者とレビュー役は login が同じ事があるので、`resolvedBy` でなく記録の文で見分ける（書式は 4a の Step 2）。bot が古い head を見て出した指摘は、現在の head で再確認して落とす。
 - マージ可否は `mergeable` の一語で答えない。GitHub の値とローカルの `git merge-tree` を両方見て、
   食い違ったらその食い違いを報告する。GitHub 側の計算は stale になる。
 

@@ -120,7 +120,8 @@ absent() { # 文言 [秒]
   local end=$((SECONDS + ${2:-60})) out
   while :; do
     if out=$(screen) && ! grep -qF -- "$1" <<<"$out"; then say "画面に「$1」は無い"; return 0; fi
-    [ "$SECONDS" -lt "$end" ] || { say "NG: 画面に「$1」が残る"; printf '%s\n' "$out"; return 1; }
+    # 画面が読めないまま時間切れになった時は、端末の落ちを文言の残りと読み違えないように分けて書く
+    [ "$SECONDS" -lt "$end" ] || { if [ -n "$out" ]; then say "NG: 画面に「$1」が残る"; else say "NG: 画面が読めず「$1」の有無を確かめられない"; fi; printf '%s\n' "$out"; return 1; }
     if gone; then return 1; fi
     sleep 2
   done

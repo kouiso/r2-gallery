@@ -161,6 +161,22 @@ key KEYCODE_SLEEP; sleep 4; want stopped "オフ・画面オフの4秒後"; slee
 say "$(adb shell dumpsys power | tr -d '\r' | grep -m1 mWakefulness=)"
 key KEYCODE_WAKEUP
 
+say "== 5. アプリを終了して開き直した後 =="
+adb shell am force-stop "$ID"; sleep 3
+open_video; open_menu false 12-restart-still-off
+key KEYCODE_BACK; sleep 1; wait_playing
+key KEYCODE_HOME; sleep 6; want stopped "開き直し後のオフ・ホームの6秒後"
+
+say "== 6. オフのままボタンで小窓にして画面を消す =="
+adb shell appops set "$ID" PICTURE_IN_PICTURE allow
+open_video; open_menu false 13-off-before-pip
+tap '小窓で再生(\s.*)?'; sleep 4
+pinned >/dev/null && say "小窓になった: $(pinned)" || { ng "小窓にならない"; shot ng-pip-off; }
+want playing "オフ・小窓で再生中"
+key KEYCODE_SLEEP; sleep 4; want stopped "オフ・小窓・画面オフの4秒後"; sleep 6; want stopped "オフ・小窓・画面オフの10秒後"
+say "$(adb shell dumpsys power | tr -d '\r' | grep -m1 mWakefulness=)"
+key KEYCODE_WAKEUP; adb shell wm dismiss-keyguard; sleep 3; shot 14-off-pip-after-wake
+
 adb logcat -d -s flutter:V AndroidRuntime:E | tail -60 > "$OUT/app.log"
 say "RESULT ng=$NG"
 exit "$NG"

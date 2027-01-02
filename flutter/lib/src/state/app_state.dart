@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart' as hash;
 import 'package:flutter/foundation.dart';
@@ -13,6 +14,7 @@ import '../grid/photos_chrome.dart';
 import '../grid/media_kind.dart';
 import '../grid/sort_mode.dart';
 import '../offline/offline_store.dart';
+import '../store/capture_access.dart';
 import '../store/device_auth.dart';
 import '../store/exit_log.dart';
 import '../store/kv.dart';
@@ -47,6 +49,7 @@ class AppState extends ChangeNotifier {
     this.bakedEndpoint = baked.bakedEndpoint,
     this.bakedToken = baked.bakedToken,
     this.disableLock = baked.disableLockForTesting,
+    this.disableCaptureProtection = baked.disableCaptureProtectionForTesting,
     DeviceAuth? deviceAuth,
     LockClock? clock,
     bool? isWeb,
@@ -54,11 +57,13 @@ class AppState extends ChangeNotifier {
     OfflineStore? offline,
     ListingCache? listingCache,
     SecretKv? netSettings,
+    ExternalBrowser? externalBrowser,
     this.netWaitLimit = const Duration(seconds: 3),
   })  : _netSettings = netSettings ?? const KvSecretKv(),
         api = api ?? ApiClient(),
         _offlineRoot = offline ?? OfflineStore(),
         listingCache = listingCache ?? ListingCache.platform(),
+        externalBrowser = externalBrowser ?? PlatformExternalBrowser(),
         transferPlatform = transferPlatform ?? PlatformTransferBridge(),
         deviceAuth = deviceAuth ?? LocalDeviceAuth(),
         _clock = clock ?? PlatformLockClock(),
@@ -76,7 +81,11 @@ class AppState extends ChangeNotifier {
 
   /// 検証ビルド用に端末ロックを外す印。本番では R2_DISABLE_LOCK を渡さないので常に false。
   final bool disableLock;
+
+  /// 検証ビルド用に画面撮影の保護だけを外す印。本番では R2_DISABLE_CAPTURE_PROTECTION を渡さないので常に false。
+  final bool disableCaptureProtection;
   final DeviceAuth deviceAuth;
+  final ExternalBrowser externalBrowser;
   final LockClock _clock;
   final bool _isWeb;
 
@@ -135,6 +144,24 @@ class AppState extends ChangeNotifier {
       !_isWeb && deviceLockProbe != DeviceLockProbe.unavailable;
 
   int relockGraceMs = relockGraceDefaultMs;
+
+  /// 画面キャプチャ保護の利用者設定。既定は ON。許可の無い利用者には切り替えさせない。
+  bool captureProtectionEnabled = true;
+
+  /// Cloudflare Access と Worker の両方を通った確認があるか。無い間は OFF を効かせない。
+  bool captureAccessAllowed = false;
+  int captureAccessExpiresAt = 0;
+  bool captureAccessChecking = false;
+  String? captureAccessError;
+  String? _captureAccessToken;
+
+  /// 許可を確かめ終えた接続と、確かめている最中の接続。世代の番号は接続の差し替えより
+  /// 後に進む所があるので、番号ではなく接続そのもので見分ける。
+  Connection? _captureAccessVerifiedOn;
+  Connection? _captureAccessRefreshingOn;
+  Object? _captureAccessCheck;
+  Future<void> _captureWrites = Future<void>.value();
+  Timer? _captureAccessExpiryTimer;
 
   /// 認証ダイアログ表示中。ダイアログが出す一時停止/復帰を「バックグラウンドに行った」と数えないための印。
   bool authenticating = false;
@@ -199,6 +226,7 @@ class AppState extends ChangeNotifier {
     ++_libraryGeneration;
     // 切断→別の接続先で繋ぎ直す時も、直前の送り先を見て未送信転送を止められるよう残す
     _lastEndpoint = api.conn?.endpoint ?? _lastEndpoint;
+    _dropCaptureAccess();
     api.setConnection(null);
     connectionGen++;
     _offlineLibrariesKnown = false;
@@ -648,6 +676,9 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _applyConnection(String endpoint, String token) async {
+    // 保存の待ちに入る前に窓の保護を戻すため、差し替えより先に消して知らせる
+    _dropCaptureAccess();
+    notifyListeners();
     _pauseUnsentIfSwitching(endpoint);
     api.setConnection(Connection(endpoint, token));
     _lastEndpoint = endpoint;
@@ -806,6 +837,7 @@ class AppState extends ChangeNotifier {
         !disableLock && await LockSettings.deviceLockEnabled();
     relockGraceMs = await LockSettings.relockGraceMs();
     await ErrorDetails.load();
+    await _loadCaptureSettings();
     await refreshDeviceLockAvailable();
   }
 
@@ -903,6 +935,7 @@ class AppState extends ChangeNotifier {
     final connection = api.conn;
     if (connection == null) return;
     _primeOfflineManifest();
+    refreshCaptureAccessIfNeeded();
     final generation = ++_libraryGeneration;
     bool current() => generation == _libraryGeneration &&
         identical(connection, api.conn) && connected;
@@ -1031,9 +1064,264 @@ class AppState extends ChangeNotifier {
       deviceLockEnabled: deviceLockEnabled,
       deviceAvailable: deviceUnlockOffered);
 
-  /// 窓を保護するか（Android の FLAG_SECURE）。ロック中だけでなく、ロックが効く間はずっと。
-  /// 解除中に裏へ回った瞬間の画面が、最近使ったアプリの一覧に残るのを防ぐため。
-  bool get wantsSecureWindow => locked || (sessionOpen && canLock);
+  /// 窓を保護するか（Android の FLAG_SECURE）。画面撮影の保護はロックを使わない
+  /// 利用者へも既定で効かせる。OFF にできるのは Access で許可された端末だけ。
+  bool get wantsSecureWindow =>
+      (locked || sessionOpen) && captureProtectionEffective;
+
+  /// 期限切れの確認は残っていても許可として扱わない。表示も効果も即座に保護 ON へ戻す。
+  /// 別の接続先で得た許可も、今の接続先で確かめ終わるまでは効かせない。
+  bool get captureAccessActive =>
+      captureAccessAllowed &&
+      identical(_captureAccessVerifiedOn, api.conn) &&
+      captureAccessExpiresAt > DateTime.now().millisecondsSinceEpoch;
+
+  /// 許可が無い・期限切れの時は常に保護 ON。OFF は許可済みの利用者の端末だけで効く。
+  bool get captureProtectionEffective =>
+      !disableCaptureProtection &&
+      (!captureAccessActive || captureProtectionEnabled);
+
+  Future<void> _loadCaptureSettings() async {
+    final intent = _connectionIntent;
+    final protection = await Kv.get(Keys.captureProtection);
+    final permit = await Kv.get(Keys.captureAccessToken);
+    final expiresAt =
+        int.tryParse(await Kv.get(Keys.captureAccessExpiresAt) ?? '') ?? 0;
+    // 読んでいる間に別の接続先へ繋いだなら、前の接続先の証しと OFF を戻さない
+    if (intent != _connectionIntent) return;
+    final usable =
+        permit != null && expiresAt > DateTime.now().millisecondsSinceEpoch;
+    if (!usable && (permit != null || protection != null)) {
+      // 閉じている間に期限が切れた OFF を、次の許可へ持ち越さないため
+      await _clearCaptureAccess();
+      return;
+    }
+    captureProtectionEnabled = protection != '0';
+    _captureAccessToken = usable ? permit : null;
+    captureAccessExpiresAt = usable ? expiresAt : 0;
+    // 前回の起動での許可は、接続した後に Worker が認めるまで効かせない
+    captureAccessAllowed = false;
+  }
+
+  /// 前面に置いたままでも期限の境界で再描画し、OFF のまま残らないようにする。
+  void _scheduleCaptureAccessExpiry() {
+    _captureAccessExpiryTimer?.cancel();
+    _captureAccessExpiryTimer = null;
+    if (!captureAccessAllowed) return;
+    final remaining =
+        captureAccessExpiresAt - DateTime.now().millisecondsSinceEpoch;
+    if (remaining <= 0) return;
+    _captureAccessExpiryTimer = Timer(Duration(milliseconds: remaining), () {
+      _captureAccessExpiryTimer = null;
+      if (_disposed) return;
+      if (captureAccessActive) {
+        _scheduleCaptureAccessExpiry();
+        return;
+      }
+      unawaited(_clearCaptureAccess().then((_) {
+        if (!_disposed) notifyListeners();
+      }));
+    });
+  }
+
+  /// Cloudflare Access の確認入口。Worker 側で Access JWT を確かめた後、用途を絞った証しをアプリのリンクへ返す。
+  String? get captureAccessLoginUrl {
+    final endpoint = api.conn?.endpoint;
+    if (endpoint == null) return null;
+    return '$endpoint/access/capture-policy';
+  }
+
+  /// Access の確認を端末のブラウザで始める。埋め込み WebView だと IdP に断られることがある。
+  Future<bool> openCaptureAccess() async {
+    final url = captureAccessLoginUrl;
+    if (_isWeb || url == null) return false;
+    captureAccessError = null;
+    notifyListeners();
+    final random = Random.secure();
+    final state = base64UrlEncode(
+      List<int>.generate(32, (_) => random.nextInt(256)),
+    ).replaceAll('=', '');
+    await Kv.set(Keys.captureAccessPendingState, state);
+    final stateHash = hash.sha256.convert(utf8.encode(state)).toString();
+    final joiner = url.contains('?') ? '&' : '?';
+    final ok = await externalBrowser.open('$url${joiner}state_hash=$stateHash');
+    if (!ok) {
+      captureAccessError = 'ブラウザを開けませんでした';
+      notifyListeners();
+    }
+    return ok;
+  }
+
+  bool isCaptureAccessLink(Uri u) =>
+      u.scheme == 'r2g' && u.host == 'capture-access';
+
+  /// Worker のリダイレクトで戻った証しを、設定を出す前にもう一度 Worker で確かめる。
+  Future<void> onCaptureAccessLink(Uri u) async {
+    if (!isCaptureAccessLink(u)) return;
+    final params = Uri.splitQueryString(u.fragment);
+    if (params['error'] != null) {
+      captureAccessError = 'Cloudflare Access で許可されていません';
+      notifyListeners();
+      // 拒否のリンク自体は署名が無い。偽物で既存の許可を消さず、本物かどうかは Worker の再確認に任せる。
+      await ready;
+      final existing = _captureAccessToken;
+      if (existing != null) await _verifyCaptureAccess(existing);
+      return;
+    }
+    final permit = params['token'];
+    if (permit == null || permit.isEmpty) return;
+    // ブラウザから戻ってアプリが起き直した時は、保存した接続が戻る前に来る。
+    // 復元前に捨てると確認できたはずの証しが消える。
+    await ready;
+    await _verifyCaptureAccess(permit, existing: false);
+  }
+
+  Future<bool> _verifyCaptureAccess(String permit, {bool existing = true}) async {
+    final connection = api.conn;
+    if (connection == null) return false;
+    // 待つ間に接続先が替わったら前の接続先の答えなので、成功も失敗も捨てる。
+    // 並走する新しい証しへ替わった時も、古い証しの答えでそれを上書きしない。
+    bool current() =>
+        !_disposed &&
+        identical(connection, api.conn) &&
+        (!existing || _captureAccessToken == permit);
+    final check = _captureAccessCheck = Object();
+    captureAccessChecking = true;
+    captureAccessError = null;
+    notifyListeners();
+    try {
+      final stateKey =
+          existing ? Keys.captureAccessState : Keys.captureAccessPendingState;
+      final state = await Kv.get(stateKey);
+      if (!current()) return false;
+      if (state == null || state.isEmpty) {
+        throw const ApiError(403, 'missing_state', code: 'bad_access_state');
+      }
+      final expiresAt = await api.verifyCaptureAccess(permit, state);
+      if (!current()) return false;
+      if (expiresAt <= DateTime.now().millisecondsSinceEpoch) {
+        throw const ApiError(403, 'expired', code: 'bad_access_token');
+      }
+      _captureAccessToken = permit;
+      captureAccessAllowed = true;
+      captureAccessExpiresAt = expiresAt;
+      _captureAccessVerifiedOn = connection;
+      _scheduleCaptureAccessExpiry();
+      await _writeCapture(() async {
+        if (!current()) return;
+        await Kv.set(Keys.captureAccessToken, permit);
+        await Kv.set(Keys.captureAccessExpiresAt, '$expiresAt');
+        await Kv.set(Keys.captureAccessState, state);
+        // 保存済みの証しの確かめ直しは、ブラウザで進行中の確認の state を消さない
+        if (!existing) await Kv.remove(Keys.captureAccessPendingState);
+      });
+      return current();
+    } on Object catch (e) {
+      if (!current()) return false;
+      final refused = e is ApiError && (e.status == 400 || e.status == 403);
+      final denied = e is ApiError &&
+          (e.status == 400 || e.status == 403) &&
+          e.code == 'access_denied';
+      captureAccessError = denied
+          ? 'Cloudflare Access で許可されていません'
+          : refused
+          ? 'Cloudflare Access の確認ができませんでした'
+          : 'Cloudflare Access の確認に届きませんでした';
+      // 届いたばかりの証しは署名が無いリンク越しなので、確かめに落ちただけでは
+      // この接続先で確かめ済みの許可まで消さない。
+      if (existing) {
+        // 失敗の種類によらず保護は ON へ戻す。断られた時だけ証しも消し、
+        // 届かなかった時は次の機会に確かめ直せるよう証しを残す。
+        captureAccessAllowed = false;
+        // 端末から消し終わるのを待たずに窓の保護を戻す
+        notifyListeners();
+        if (refused) await _clearCaptureAccess();
+      }
+      return false;
+    } finally {
+      if (!_disposed && identical(check, _captureAccessCheck)) {
+        captureAccessChecking = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  // 消去の後に前の許可や OFF の書込みが残らないよう、端末への書込みを頼んだ順に並べる。
+  Future<void> _writeCapture(Future<void> Function() body) {
+    final write = _captureWrites.then((_) => body());
+    _captureWrites = write.then<void>((_) {}, onError: (Object _) {});
+    return write;
+  }
+
+  /// 証しと OFF をまとめて消す。次に許可を得た時も保護 ON から始める。
+  Future<void> _clearCaptureAccess({bool withPending = false}) {
+    _captureAccessExpiryTimer?.cancel();
+    _captureAccessExpiryTimer = null;
+    _captureAccessToken = null;
+    _captureAccessVerifiedOn = null;
+    captureAccessAllowed = false;
+    captureAccessExpiresAt = 0;
+    captureProtectionEnabled = true;
+    return _writeCapture(() async {
+      for (final key in [
+        Keys.captureAccessToken,
+        Keys.captureAccessExpiresAt,
+        Keys.captureAccessState,
+        Keys.captureProtection,
+        if (withPending) Keys.captureAccessPendingState,
+      ]) {
+        try {
+          await Kv.remove(key);
+        } on Object {
+          // 残っても次の起動で Worker に確かめるまで効かないので、残りの削除を続ける
+          debugPrint('capture access entry not removed: $key');
+        }
+      }
+    });
+  }
+
+  /// 接続先を差し替える時と切断する時に呼ぶ。前の接続先の許可・OFF・確認の表示を残さない。
+  void _dropCaptureAccess() {
+    _captureAccessCheck = null;
+    captureAccessChecking = false;
+    captureAccessError = null;
+    unawaited(_clearCaptureAccess(withPending: true));
+  }
+
+  /// 接続した時と前面へ戻った時に呼ぶ。確かめ終えた接続では繰り返さず、失敗した時は次の機会に
+  /// もう一度確かめる。許可を外された利用者が古い確認のまま OFF にしないため。
+  void refreshCaptureAccessIfNeeded() {
+    final permit = _captureAccessToken;
+    final connection = api.conn;
+    if (permit == null || connection == null) return;
+    if (captureAccessExpiresAt <= DateTime.now().millisecondsSinceEpoch) {
+      unawaited(_clearCaptureAccess().then((_) {
+        if (!_disposed) notifyListeners();
+      }));
+      return;
+    }
+    if (captureAccessActive) return;
+    if (identical(_captureAccessRefreshingOn, connection)) return;
+    _captureAccessRefreshingOn = connection;
+    unawaited(_verifyCaptureAccess(permit).whenComplete(() {
+      if (identical(_captureAccessRefreshingOn, connection)) {
+        _captureAccessRefreshingOn = null;
+      }
+    }));
+  }
+
+  /// 画面保護の ON/OFF。許可が無い時は黙って変えず、保護 ON のままにする。
+  Future<void> setCaptureProtectionEnabled(bool on) async {
+    if (!captureAccessActive) return;
+    captureProtectionEnabled = on;
+    notifyListeners();
+    try {
+      await _writeCapture(
+          () => Kv.set(Keys.captureProtection, on ? '1' : '0'));
+    } on Object catch (e) {
+      debugPrint('capture protection setting not saved: $e');
+    }
+  }
 
   /// ロックできたら true。解除手段が無い時は覆わず false を返す（行き止まりを作らない）。
   bool lockNow() {
@@ -1190,7 +1478,10 @@ class AppState extends ChangeNotifier {
     _emitResumed();
     // 控えだけで起動して回線の一覧をまだ取れていない時は、戻ったついでに取り直す。
     // 一覧のメタ情報だけなので、起動の先読みと同じくロック中でも取る（#24 決めた事 A-4a）
-    if (connected) _refetchLibrariesIfStale(throttle: true);
+    if (connected) {
+      refreshCaptureAccessIfNeeded();
+      _refetchLibrariesIfStale(throttle: true);
+    }
   }
 
   Future<void> refreshPinState() async {
@@ -1215,6 +1506,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _captureAccessExpiryTimer?.cancel();
     _onlineSub?.cancel();
     _resumed.close();
     _contentChanged.close();

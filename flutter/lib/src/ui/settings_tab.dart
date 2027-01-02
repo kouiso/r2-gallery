@@ -8,6 +8,7 @@ import '../duplicates/duplicates_screen.dart';
 import '../offline/offline_screen.dart';
 import '../state/app_state.dart';
 import '../state/pairing.dart';
+import '../store/capture_access.dart';
 import '../store/lock_policy.dart';
 import '../store/pin.dart';
 import 'connect_edit_screen.dart';
@@ -144,6 +145,16 @@ class _SettingsTabState extends State<SettingsTab> {
     if (ms != null) await app.setRelockGraceMs(ms);
   }
 
+  Future<void> _openCaptureAccess() async {
+    final app = widget.app;
+    final opened = await app.openCaptureAccess();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(opened
+            ? 'ブラウザで Cloudflare Access にサインインしてください'
+            : 'ブラウザを開けませんでした')));
+  }
+
   Widget _disconnectTile(AppState app) {
     return ListTile(
             leading: const Icon(Icons.link_off, color: AppColors.danger),
@@ -239,6 +250,42 @@ class _SettingsTabState extends State<SettingsTab> {
                 ? (on) => app.setDeviceLockEnabled(on)
                 : null,
           ),
+          if (supportsCaptureAccess) ...[
+            if (app.captureAccessActive)
+              SwitchListTile(
+                key: const ValueKey('capture-protection-switch'),
+                secondary: const Icon(Icons.screenshot_outlined,
+                    color: AppColors.accent),
+                title: const Text('スクリーンショット保護'),
+                subtitle: Text('OFFにすると画面キャプチャと最近使ったアプリの一覧への表示を許可します',
+                    style: AppText.caption.copyWith(color: AppColors.textDim)),
+                value: app.captureProtectionEnabled,
+                onChanged: app.setCaptureProtectionEnabled,
+              )
+            else if (app.connected)
+              ListTile(
+                key: const ValueKey('capture-access-manage'),
+                leading: const Icon(Icons.screenshot_outlined,
+                    color: AppColors.accent),
+                title: const Text('スクリーンショット保護の管理'),
+                subtitle: Text(
+                    app.captureAccessError ??
+                        'Cloudflare Access で許可を確認します',
+                    style: AppText.caption.copyWith(
+                        color: app.captureAccessError == null
+                            ? AppColors.textDim
+                            : AppColors.danger)),
+                trailing: app.captureAccessChecking
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.open_in_new,
+                        color: AppColors.textDim),
+                onTap: app.captureAccessChecking ? null : _openCaptureAccess,
+              ),
+          ],
           ListTile(
             leading:
                 const Icon(Icons.timer_outlined, color: AppColors.accent),

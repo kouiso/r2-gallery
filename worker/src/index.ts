@@ -5,6 +5,8 @@
  *
  * - GET /, /health                           -> {ok:true} (no bearer needed)
  * - GET /v1/libraries                         -> configured libraries
+ * - GET /access/capture-policy                -> Cloudflare Access login end: redirects a purpose-limited permit to the app
+ * - POST /v1/access/capture-policy/verify     -> re-validates that permit before showing the screenshot-protection switch
  * - GET /v1/:lib/albums                       -> album list (user albums from META/.system/albums.json + pipeline albums from index-<lib>.json)
  * - GET /v1/:lib/albums/:id?cursor=&limit=    -> items in an album, with signed media URLs
  * - GET /v1/:lib/folders?prefix=&cursor=&sort=&type=&recursive=&fresh=
@@ -65,6 +67,7 @@ import { Hono } from "hono";
 import type { Env } from "./lib/env";
 import { bucketFor } from "./lib/env";
 import { rebuildAllCatalogs } from "./lib/catalog";
+import { handleCaptureAccessLogin, handleCaptureAccessVerify } from "./lib/access";
 import { ALLOWED_METHODS, corsHeaders, HttpError, isAuthorized, json } from "./lib/http";
 import { purgeTrash } from "./lib/objects";
 import { handleDuplicates, handleDuplicateScan, handleObjectsCheck } from "./routes/duplicates";
@@ -141,6 +144,7 @@ app.on(["GET", "HEAD"], "/v/:lib/:key{.+}", (c) =>
 );
 app.all("/", () => json({ ok: true }));
 app.all("/health", () => json({ ok: true }));
+app.get("/access/capture-policy", (c) => handleCaptureAccessLogin(c.req.raw, c.env));
 
 // Everything under /v1 requires the bearer token.
 const requireAuth = async (c: { req: { raw: Request }; env: Env }, next: () => Promise<void>) => {
@@ -162,6 +166,7 @@ const ctxOf = (c: { executionCtx: WaitUntil }): WaitUntil | undefined => {
 };
 
 app.get("/v1/libraries", (c) => handleLibraries(c.env));
+app.post("/v1/access/capture-policy/verify", (c) => handleCaptureAccessVerify(c.req.raw, c.env));
 app.get("/v1/:lib/meta", (c) => handleMeta(c.env, c.req.param("lib"), new URL(c.req.url)));
 app.get("/v1/:lib/trash", (c) =>
   handleTrashListForLib(c.env, c.req.param("lib"), new URL(c.req.url)),

@@ -3,11 +3,14 @@ package com.r2gallery.app
 import android.Manifest
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
+import android.content.ActivityNotFoundException
 import android.content.ContentValues
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.media.AudioManager
 import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -171,6 +174,20 @@ class MainActivity : FlutterFragmentActivity() {
                         result.success(null)
                     }
                     else -> result.notImplemented()
+                }
+            }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.r2gallery.app/access")
+            .setMethodCallHandler { call, result ->
+                val url = call.arguments as? String
+                if (call.method != "openUrl" || url == null || !url.startsWith("https://")) {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    result.success(true)
+                } catch (e: ActivityNotFoundException) {
+                    result.success(false)
                 }
             }
         // 前回までの終了理由を Dart 側の ExitLog へ渡す口（#1 作業1）。

@@ -8,3 +8,9 @@ const bakedToken = String.fromEnvironment('R2_BAKED_TOKEN');
 /// E2E lane では LockGate が開けず、FLAG_SECURE で録画も真っ黒になるため。
 /// 製品ビルドには渡さない前提（渡さなければ既定OFF）。
 const disableLockForTesting = bool.fromEnvironment('R2_DISABLE_LOCK');
+
+/// 検証ビルドだけ画面撮影の保護を外す dart-define。ロックとは別にしないと、
+/// 保護の動きを確かめる製品ビルドまで録画できなくなるため。
+/// 製品ビルドには渡さない前提（渡さなければ既定OFF）。
+const disableCaptureProtectionForTesting =
+    bool.fromEnvironment('R2_DISABLE_CAPTURE_PROTECTION');

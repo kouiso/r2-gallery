@@ -62,6 +62,14 @@ export interface Env {
   REVIEW_DB?: D1Database;
   /** Comma-separated library ids allowed to join objects to REVIEW_DB rows. */
   REVIEW_LIBS?: string;
+  /** 画面保護の許可を確かめる Cloudflare Access のチーム域。 */
+  CAPTURE_ACCESS_TEAM?: string;
+  /** 画面保護の入口を守る Access application の audience。別の画面の証明を通さないため。 */
+  CAPTURE_ACCESS_AUD?: string;
+  /** 画面保護を切り替えてよいメールアドレス（カンマ区切り）。 */
+  CAPTURE_ACCESS_EMAILS?: string;
+  /** 使い捨て検証用: capture-test.example の時だけ、Access の証明書を取りに行かずこの JWKS JSON を使う。 */
+  CAPTURE_ACCESS_JWKS?: string;
 }
 
 export interface LibraryConfig {

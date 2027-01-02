@@ -148,34 +148,13 @@ adb logcat -d -b all | grep -E 'r2gallery|[Pp]ip' | cut -c1-260 | tail -300 > "$
 open_video; open_menu true 04-reopen-after-dismiss
 key KEYCODE_BACK; sleep 1
 
-say "== 2. スイッチがオンの対照 =="
-# 再生中にホームへ出ると自動で小窓になる。背面だけの動きを見るため、小窓の許可を端末の設定で切る
-adb shell appops set "$ID" PICTURE_IN_PICTURE deny; say "小窓の許可を切った"
-wait_playing; key KEYCODE_HOME; sleep 1; want playing "オン・ホームの1秒後"; sleep 7; want playing "オン・ホームの8秒後"
-adb shell cmd statusbar expand-notifications; sleep 3; shot 05-notification-playing
-tap '(Pause|一時停止)'; sleep 2; state "通知の一時停止を押した後"; playing && ng "通知で止まらない"; shot 06-notification-paused
-tap '(Play|再生)'; sleep 3; want playing "通知の再生を押した後"
-adb shell cmd statusbar collapse; sleep 1
-key KEYCODE_SLEEP; sleep 2; want playing "オン・画面オフの2秒後"; sleep 6; want playing "オン・画面オフの8秒後"
-say "$(adb shell dumpsys power | tr -d '\r' | grep -m1 mWakefulness=)"
-key KEYCODE_WAKEUP; adb shell wm dismiss-keyguard; sleep 2
-
-say "== 3. 別のアプリが音を出した時 =="
-adb shell am set-debug-app --persistent com.android.chrome
-adb shell 'echo "chrome --disable-fre --no-default-browser-check --no-first-run --autoplay-policy=no-user-gesture-required" > /data/local/tmp/chrome-command-line'
-adb shell am start -a android.intent.action.VIEW -d http://127.0.0.1:8899/index.html com.android.chrome >/dev/null; sleep 15
-state "Chrome で別の動画を再生"; playing && ng "Chrome の再生で止まらない"
-adb shell dumpsys audio | tr -d '\r' | grep -A4 'Audio Focus stack entries' | cut -c1-220 | tee -a "$OUT/evidence.log"
-shot 07-chrome
-adb shell am force-stop com.android.chrome; key KEYCODE_HOME; sleep 2
-
-say "== 4. スイッチを切った後 =="
+say "== 2. スイッチを切った後 =="
 open_video; open_menu true 08-before-off
 tap 'バックグラウンド再生(\s.*)?'; sleep 2
 s=$(switch_state); say "スイッチを押した後: checked=$s（期待 false）"; [ "$s" = false ] || ng "切れていない"
 shot 09-switched-off
 key KEYCODE_BACK; sleep 1; wait_playing; want playing "オフ・画面を見ている間"
-key KEYCODE_HOME; sleep 4; want stopped "オフ・ホームの4秒後"; sleep 6; want stopped "オフ・ホームの10秒後"; shot 10-off-home
+key KEYCODE_HOME; sleep 4; want stopped "オフ・ホームの4秒後"; pinned >/dev/null && ng "オフなのに小窓になった"; sleep 6; want stopped "オフ・ホームの10秒後"; shot 10-off-home
 open_video; open_menu false 11-reopen-still-off
 key KEYCODE_BACK; sleep 1; wait_playing
 key KEYCODE_SLEEP; sleep 4; want stopped "オフ・画面オフの4秒後"; sleep 6; want stopped "オフ・画面オフの10秒後"

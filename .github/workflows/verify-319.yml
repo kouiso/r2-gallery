@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 env:
-  TARGET: 44dd1bf7c6b55198cc8fff606a766e24bb73a207
-  BASE: 5796db4d4a2d0b9856188605913b853031cc1df8
+  TARGET: 25adf1a90268d30c8d8c0b248e08e9d8de3cf44e
+  BASE: 474e006fe29e6e98981008911855eead5ee382b3
 
 jobs:
   device:

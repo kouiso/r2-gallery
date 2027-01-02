@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        drop: [none, persistence, pipwait, unseen, relock, android-only, carry, reread, keepresume, keeppip, corrupt, refusedark, latepip, norearm, resumecancel, old-lib]
+        drop: [none, persistence, pipwait, unseen, relock, android-only, carry, reread, keepresume, keeppip, corrupt, refusedark, latepip, norearm, resumecancel, endedpip, restoring, reopen, old-lib]
     name: drop-${{ matrix.drop }}
     steps:
       - uses: actions/checkout@v7
@@ -40,7 +40,7 @@ jobs:
               "pipwait": [("_autoPipTimer = Timer(_pipStartWait,", "_autoPipTimer = Timer(const Duration(seconds: 2),")],
               "unseen": [
                   ("(!_unseen && (pip || pipPending || _autoPipWait));", "pip || pipPending || _autoPipWait;"),
-                  ("|| suspendNow || leftPip) {", "|| suspendNow) {"),
+                  ("|| suspendNow || becameUnseen) {", "|| suspendNow) {"),
                   ("(!mayPlayHere && !pip && !pipPending)", "!mayPlayHere"),
               ],
               "relock": [("(!mayPlayHere && !pip && !pipPending)", "!mayPlayHere")],
@@ -57,6 +57,9 @@ jobs:
               "latepip": [("if (_unseen) {\n        _startPipTimeout();", "if (false) {\n        _startPipTimeout();")],
               "norearm": [("        _startPipTimeout();\n        return;", "        return;")],
               "resumecancel": [("if (!pipPending) _pipExitTimer?.cancel();", "_pipExitTimer?.cancel();")],
+              "endedpip": [("if (closePip || !pipPending) _pipExitTimer?.cancel();", "_pipExitTimer?.cancel();")],
+              "restoring": [("|| suspendNow || becameUnseen) {", "|| suspendNow || (becameUnseen && (pip || pipPending))) {")],
+              "reopen": [("      await coordinator.restoreBackgroundPreferences();\n      if (!live) return;", "      if (!live) return;")],
               "old-lib": [],
           }[os.environ["DROP"]]
           if os.environ["DROP"] == "corrupt":
@@ -69,7 +72,7 @@ jobs:
           PY
           if [ "$DROP" = old-lib ]; then
             # レビュー時点の実装に戻し、足した試験が直す前のコードで落ちることを見る。
-            git checkout 21896bf9133365056c57fb4fce0ba88504838374 -- flutter/lib/src/playback
+            git checkout 478578de5592f009511af5cb7ccaba26d30bfae7 -- flutter/lib/src/playback
           fi
           git diff HEAD --stat
       - name: 足した試験と直した試験の5ファイル
@@ -77,3 +80,22 @@ jobs:
         run: |
           flutter pub get
           flutter test --reporter expanded test/playback_preference_test.dart test/pip_auto_enter_test.dart test/pip_lock_budget_test.dart test/mobile_playback_widget_test.dart test/playback_session_test.dart
+
+  full:
+    runs-on: ${{ vars.RUNNER_LINUX || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - id: fver
+        run: echo "v=$(cat flutter/.flutter-version)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ steps.fver.outputs.v }}
+          cache: true
+      - name: analyze・全部の試験・整形
+        working-directory: flutter
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test --reporter expanded
+          dart format --output=none --set-exit-if-changed lib/src/playback test/pip_auto_enter_test.dart test/playback_preference_test.dart

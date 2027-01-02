@@ -1,0 +1,58 @@
+name: verify-319-mutation
+
+# 直しを1つずつ外して、足した試験が落ちるかを見る確認用。PR の枝には入れない。
+on:
+  push:
+    branches: ['verify/319-mutation']
+
+permissions:
+  contents: read
+
+jobs:
+  mutate:
+    runs-on: ${{ vars.RUNNER_LINUX || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        drop: [none, persistence, pipwait, unseen, relock, android-only]
+    name: drop-${{ matrix.drop }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: fver
+        run: echo "v=$(cat flutter/.flutter-version)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ steps.fver.outputs.v }}
+          cache: true
+      - name: 直しを外す
+        env:
+          DROP: ${{ matrix.drop }}
+        run: |
+          python3 - <<'PY'
+          import os
+          path = "flutter/lib/src/playback/playback_session.dart"
+          edits = {
+              "none": [],
+              "persistence": [("_backgroundPreferences[key] = false;", "")],
+              "pipwait": [("_autoPipTimer = Timer(_pipStartWait,", "_autoPipTimer = Timer(const Duration(seconds: 2),")],
+              "unseen": [
+                  ("(!_unseen && (pip || pipPending || _autoPipWait));", "pip || pipPending || _autoPipWait;"),
+                  ("|| leftPip) && !mayPlayHere", ") && !mayPlayHere"),
+                  ("(!mayPlayHere && !pip && !pipPending)", "!mayPlayHere"),
+              ],
+              "relock": [("(!mayPlayHere && !pip && !pipPending)", "!mayPlayHere")],
+              "android-only": [("defaultTargetPlatform == TargetPlatform.android &&", "")],
+          }[os.environ["DROP"]]
+          text = open(path, encoding="utf-8").read()
+          for old, new in edits:
+              assert text.count(old) == 1, old
+              text = text.replace(old, new)
+          open(path, "w", encoding="utf-8").write(text)
+          PY
+          git diff --stat
+      - name: 足した試験を含む3ファイル
+        working-directory: flutter
+        run: |
+          flutter pub get
+          flutter test --reporter expanded test/playback_preference_test.dart test/pip_auto_enter_test.dart test/pip_lock_budget_test.dart

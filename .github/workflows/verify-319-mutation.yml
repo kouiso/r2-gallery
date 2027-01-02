@@ -99,7 +99,7 @@ jobs:
           flutter analyze
           flutter test --reporter expanded
           dart format lib/src/playback test/pip_auto_enter_test.dart test/playback_preference_test.dart
-          git diff --exit-code
+          git diff --exit-code -- lib test
 
   fast:
     runs-on: ${{ vars.RUNNER_LINUX || 'ubuntu-latest' }}

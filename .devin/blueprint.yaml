@@ -66,7 +66,7 @@ knowledge:
       Production distribution must use release artifacts, never a debug APK.
   - name: secrets-and-setup
     contents: |
-      worker ACCESS_TOKEN + endpoint: 1Password「磯貝プライベート共有」→ item "R2 Gallery worker (notes-sync)" (id x2h3pari43tdqllwjd2ndrrxb4).
+      worker ACCESS_TOKEN + endpoint: 1Password の持ち主の共有 vault → item "R2 Gallery worker (notes-sync)" (id x2h3pari43tdqllwjd2ndrrxb4).
       Current Flutter baked configuration uses R2_BAKED_ENDPOINT / R2_BAKED_TOKEN, not legacy VITE_DEFAULT_* variables.
       R2_BAKED_TOKEN is native-only and must never be embedded in a Web artifact; Web uses runtime pairing.
       Never commit tokens, .env, worker/.dev.vars, or worker/wrangler.toml.

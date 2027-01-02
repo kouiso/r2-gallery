@@ -939,7 +939,7 @@ void main() {
       expect(session.pipPending, isFalse);
       // 終了表示の時は操作バーでなくリプレイが出る。
       expect(find.text('再生が終了しました'), findsOneWidget);
-      expect(find.text('リプレイ'), findsOneWidget);
+      expect(find.byIcon(Icons.replay), findsOneWidget);
     });
 
     testWidgets('許可が無い時は理由と「設定を開く」を出し、押すと設定へ行く', (tester) async {

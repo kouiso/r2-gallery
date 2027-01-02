@@ -24,6 +24,8 @@ if (before.indexOf(expected) >= 0) {
 
 // 画面の意味付けでは子のラベルが空白区切りで後ろへ付くことがあるので末尾は残りを許す。
 output.pickedNamePattern = escapeRe(expected) + "(\\s.*)?";
+// 一覧のタイルを開いた時のビューア上端の表示。一覧の項目だと確かめるのに使う
+output.uploadedViewerPattern = ".*件目 · " + escapeRe(expected);
 output.pickedName = NAME;
 output.expectedUploadedName = expected;
 console.log("picked=" + NAME + " expected=" + expected + " pattern=" + output.pickedNamePattern);

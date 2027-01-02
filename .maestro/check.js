@@ -16,14 +16,12 @@ if (CHECK === 'snapshot') {
   output.before = JSON.stringify(root);
   ok = true;
 } else if (CHECK === 'uploaded') {
-  // 実行前の一覧との差分で判定する。seed-photo.jpg のような元からあるキーでは通らない。
-  // 上げた側のキーは URI が返す名で決まる（実名の maestro-upload.jpg か、写真ピッカー系なら
-  // 番号・image:ID・media に MIME 拡張子を足した名）ので、名では絞らず「新しい .jpg が増えた」
-  // までを見る。選んだ1件そのものの同一性は見ていない（Files 経由で何か1つ上がったことの確認）
+  // 確認シートに出た名前から計算した保存先のキーで判定する。増えた .jpg の有無だけでは、
+  // 選んだ物と別の物が上がっても通ってしまう。同名がある時の連番は name-pattern.js が計算済み
+  if (!EXPECTED) throw new Error('uploaded には EXPECTED が要る');
   var before = JSON.parse(BEFORE);
-  var added = root.filter(function (k) { return before.indexOf(k) < 0; });
-  ok = added.some(function (k) { return k.slice(-4) === '.jpg'; });
-  console.log('added=' + JSON.stringify(added));
+  ok = before.indexOf(EXPECTED) < 0 && root.indexOf(EXPECTED) >= 0;
+  console.log('expected=' + EXPECTED);
 } else if (CHECK === 'trashed') {
   ok = root.indexOf('seed-photo.jpg') < 0 &&
     trash.indexOf('seed-photo.jpg') >= 0;

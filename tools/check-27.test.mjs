@@ -47,7 +47,8 @@ describe.skipIf(process.platform === "win32")("check-27.sh", () => {
     const workflow = readFileSync(path.join(root, ".github/workflows/check-27.yml"), "utf8");
     const uses = [...workflow.matchAll(/uses:\s*(\S+)/g)].map((m) => m[1]);
     const thirdParty = uses.filter((u) => !u.startsWith("actions/"));
-    expect(thirdParty).toHaveLength(3);
+    // 検収の job が2つ（#27 と #28）で、それぞれ3つ
+    expect(thirdParty).toHaveLength(6);
     for (const u of thirdParty) expect(u).toMatch(/@[0-9a-f]{40}$/);
   });
 });

@@ -3,9 +3,12 @@ name: check-27
 # Wi‑Fi 接続時のみ・省データ（#27）の検収を Android エミュレータで流す。verify/27 で始まる枝へ push した時だけ動く。
 # 接続先は CI の中の手元の Worker だけで、トークンも素材もこの確認用の固定値・合成データ。
 # 成果物は行ごとの合否・時刻と通信量の記録・要求の記録だけ（署名や画像は含めない）。
+# verify/28 で始まる枝では終了・回線断・再起動の検収（#28）を、いまの版と配布版の両方で流す。
+# こちらは合成データだけが映る画面の録画も成果物に含める。
+# 配布版の行は直しが無い分だけ落ちて PR の検査が赤になるので、verify/28-dist で始まる枝でだけ流す。
 on:
   push:
-    branches: ['verify/27**']
+    branches: ['verify/27**', 'verify/28**']
 
 permissions:
   contents: read
@@ -16,6 +19,7 @@ concurrency:
 
 jobs:
   emulator:
+    if: startsWith(github.ref_name, 'verify/27')
     runs-on: ubuntu-latest
     timeout-minutes: 90
     # 行は互いに独立なので、分けて別々のエミュレータで流す。1台を長く使うと途中で落ちた回があった
@@ -104,9 +108,9 @@ jobs:
           api-level: 34
           arch: x86_64
           profile: pixel_6
-          # 37.3.10 は内蔵ブラウザがページを開いた所で本体が落ちた回が続いた（動画復号や Vulkan を切っても同じ）。
-          # それより前の安定版（36.1 系）に固定する
-          emulator-build: 13823996
+          # 版の固定は本体の停止を防がない。2027-01-02 11:57 の集計で 36.1.9 は24件中11件、37.3.10（この版）は33件中4件で止まった
+          # 回ごとに版が変わらないように固定だけしている
+          emulator-build: 16970787
           script: bash .maestro/check-27.sh app.apk probe.apk "$WORK"
 
       - name: Summarize
@@ -128,3 +132,127 @@ jobs:
             ${{ env.WORK }}/results.tsv
             ${{ env.WORK }}/evidence.log
             ${{ env.WORK }}/net-all.log
+
+  termination:
+    if: startsWith(github.ref_name, 'verify/28')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # 配布版には無い直しがあるので、その行が落ちても差の記録として残し、ワークフローは止めない
+    continue-on-error: ${{ matrix.target == 'dist' }}
+    strategy:
+      fail-fast: false
+      # エミュレータが途中で本体ごと落ちる事があるので、1行を1台で流して他の行へ波及させない
+      matrix:
+        target: ${{ fromJSON(startsWith(github.ref_name, 'verify/28-dist') && '["dist"]' || '["head"]') }}
+        row: [r1_screen_off, r2_swipe_fetch, r3_swipe_upload, r4_airplane, r5_force_stop, r6_reboot, r7_hls, r8_paused, r9_process_death, r10_lost_file, r11_lost_hls]
+    env:
+      WORK: ${{ github.workspace }}/.check-work
+      # fad-dist-state の .source-sha（2026-12-09 に配布した版）
+      DIST_SHA: be34aa2b100f75bb8460198ee1ab01a6627bafda
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Start the local worker and seed media
+        run: |
+          pnpm install --frozen-lockfile
+          sudo apt-get update -q
+          sudo apt-get install -y -q ffmpeg jq
+          bash .maestro/prepare.sh . "$WORK"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Flutter の版をリポジトリの正本から読む
+        id: fver
+        run: echo "v=$(cat flutter/.flutter-version)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: "${{ steps.fver.outputs.v }}"
+          channel: stable
+
+      # 配布版は識別子を変える前の版なので、検収の側を前の識別子へ合わせる。アプリは書き換えない
+      - name: Point the checks at the distributed build's application ID
+        if: matrix.target == 'dist'
+        run: bash .maestro/use-dist-id.sh .maestro
+
+      - name: Build the release APK for the local worker
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          SRC=.
+          if [ "$TARGET" = dist ]; then
+            SRC=$RUNNER_TEMP/dist
+            git worktree add --detach "$SRC" "$DIST_SHA"
+          fi
+          # 端末は 10.0.2.2 へ自分の回線で繋ぐ（機内モードを効かせるため）。http なので平文を許す。配らない
+          MANIFEST=$SRC/flutter/android/app/src/main/AndroidManifest.xml
+          sed -i 's#<application#<application android:usesCleartextTraffic="true"#' "$MANIFEST"
+          grep -q 'usesCleartextTraffic="true"' "$MANIFEST"
+          (cd "$SRC/flutter" && flutter pub get && flutter build apk --release \
+            --dart-define=R2_BAKED_ENDPOINT=http://10.0.2.2:8790 \
+            --dart-define=R2_BAKED_TOKEN=live-token)
+          cp "$SRC/flutter/build/app/outputs/flutter-apk/app-release.apk" app.apk
+          echo "source $(git -C "$SRC" rev-parse HEAD)"
+          sha256sum app.apk
+
+      - name: Install Maestro
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the checks on emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_6
+          # 版の固定は本体の停止を防がない。2027-01-02 11:57 の集計で 36.1.9 は24件中11件、37.3.10（この版）は33件中4件で止まった
+          emulator-build: 16970787
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -feature -HardwareDecoder
+          script: ROWS="${{ matrix.row }}" bash .maestro/check-28.sh app.apk "$WORK"
+
+      - name: Show why the emulator stopped
+        if: always()
+        run: sudo dmesg | grep -iE 'segfault|out of memory|oom-kill|qemu|general protection' | tail -20 || true
+
+      - name: Summarize
+        if: always()
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          {
+            echo "## check-28 $TARGET ${{ matrix.row }}（${GITHUB_SHA}）"
+            echo '```'
+            cat "$WORK/results.tsv" "$WORK/evidence.log" 2>/dev/null || echo "エミュレータまで進んでいません"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: check-28-${{ matrix.target }}-${{ matrix.row }}
+          if-no-files-found: ignore
+          path: |
+            ${{ env.WORK }}/results.tsv
+            ${{ env.WORK }}/facts.tsv
+            ${{ env.WORK }}/evidence.log
+            ${{ env.WORK }}/net-all.log
+            ${{ env.WORK }}/video

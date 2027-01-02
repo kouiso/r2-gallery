@@ -325,6 +325,19 @@ class FakeServer {
   }
 }
 
+/// 区間を取りに行く直前に割り込む取得元。
+class HookFetcher extends WebFetcher {
+  void Function(String url)? beforeBytes;
+
+  @override
+  Future<Uint8List> fetchBytes(String url, Map<String, String> headers,
+      {String? origin, CancelToken? cancelToken}) {
+    beforeBytes?.call(url);
+    return super.fetchBytes(url, headers,
+        origin: origin, cancelToken: cancelToken);
+  }
+}
+
 /// 回線が切れた取得元。[dead] の間は、頭の 1000 バイトだけ渡して接続が落ちる。
 class DroppingFetcher extends WebFetcher {
   bool dead = true;
@@ -1094,6 +1107,63 @@ void main() {
           'keyAttempt': keyAttempt,
           'fetched': fetched,
         };
+
+    test('HLS の取得中に一時ファイルが消えたら、欠けた物を完了にせず、やり直しで全部を上げる', () async {
+      s.text['v.m3u8'] = '#EXTM3U\n#EXTINF:4,\nh0.ts\n#EXTINF:4,\nh1.ts\n#EXTINF:4,\nh2.ts\n#EXT-X-ENDLIST\n';
+      for (var i = 0; i < 3; i++) {
+        s.media['h$i.ts'] = _bytes(5000, 10 + i);
+      }
+      final fetcher = HookFetcher();
+      final q = WebTransferQueue(
+        api: api,
+        fetcher: fetcher,
+        retryDelay: Duration.zero,
+        ledger: ledger,
+        persistentStageDir: () async => stage,
+        history: WebHistoryStore(
+            read: () async => historyJson, write: (v) async => historyJson = v),
+      );
+      opened.add(q);
+      fetcher.beforeBytes = (url) {
+        if (!url.endsWith('h1.ts')) return;
+        fetcher.beforeBytes = null;
+        stage.listSync().whereType<File>().single.deleteSync();
+      };
+      final t = q.enqueue(
+          'lib', [DetectedItem('${s.base}/m/v.m3u8', DetectedKind.hls)]).single;
+      await settle(q);
+      expect(t.status, WebTaskStatus.error);
+      expect(t.error, contains('一時ファイル'));
+      expect(s.objects, isEmpty);
+
+      q.retry(t.id);
+      await settle(q);
+      expect(t.status, WebTaskStatus.done, reason: t.error);
+      expect(s.objects[t.key], [
+        ..._bytes(5000, 10),
+        ..._bytes(5000, 11),
+        ..._bytes(5000, 12),
+      ]);
+    });
+
+    test('送る前の一時ファイルが消えていたら、やり直しは取り直して上げる', () async {
+      final data = _bytes(4000);
+      s.media['gone.mp4'] = data;
+      await stage.create(recursive: true);
+      final file = File('${stage.path}/wold_1.mp4')..writeAsBytesSync(data);
+      ledger.value = jsonEncode([
+        row(url: '${s.base}/m/gone.mp4', status: 'error', error: '前の失敗'),
+      ]);
+      final q = open();
+      await q.restore();
+      final t = q.tasks.single;
+      file.deleteSync();
+
+      q.retry(t.id);
+      await settle(q);
+      expect(t.status, WebTaskStatus.done, reason: t.error);
+      expect(s.objects[t.key], data);
+    });
 
     test('取得の途中で消されても、次の起動で続きから取って1つだけ上げる', () async {
       final data = _bytes(400 * 1024);
@@ -2219,6 +2289,63 @@ void main() {
         expect(s.multipartCreates, 1);
         expect(s.multipartAborts, 0);
         expect(s.objects['downloads/clip.mp4'], r.data);
+      }
+
+      test('消えた一時ファイルの取り直しも、ダウンロードの Wi‑Fi 限定を守る', () async {
+        s.media['gone.mp4'] = _bytes(4000);
+        await stage.create(recursive: true);
+        final file = File('${stage.path}/wold_1.mp4')
+          ..writeAsBytesSync(_bytes(4000));
+        ledger.value = jsonEncode([
+          row(url: '${s.base}/m/gone.mp4', status: 'error', error: '前の失敗'),
+        ]);
+        final q = openResumable();
+        q.setPolicy(_downOnly);
+        q.setNetwork(_mobile);
+        await q.restore();
+        final t = q.tasks.single;
+        file.deleteSync();
+        q.retry(t.id);
+        await settle(q);
+        expect(t.status, WebTaskStatus.queued, reason: t.error);
+        expect(q.waitOf(t.id), NetWait.wifi);
+        expect(s.mediaRequests, isEmpty);
+
+        q.setNetwork(_wifi);
+        await settle(q);
+        expect(t.status, WebTaskStatus.done, reason: t.error);
+        expect(s.objects[t.key], _bytes(4000));
+      });
+
+      for (final (name, stop, want) in [
+        ('一時停止', (WebTransferQueue q, String id) => q.pause(id), WebTaskStatus.paused),
+        ('取り消し', (WebTransferQueue q, String id) => q.cancel(id), WebTaskStatus.cancelled),
+      ]) {
+        test('消えた一時ファイルを確かめる間の$nameは、回線待ちに戻さない', () async {
+          s.media['gone.mp4'] = _bytes(4000);
+          await stage.create(recursive: true);
+          final file = File('${stage.path}/wold_1.mp4')
+            ..writeAsBytesSync(_bytes(4000));
+          ledger.value = jsonEncode([
+            row(url: '${s.base}/m/gone.mp4', status: 'error', error: '前の失敗'),
+          ]);
+          final q = openResumable();
+          q.setPolicy(_downOnly);
+          q.setNetwork(_mobile);
+          await q.restore();
+          final t = q.tasks.single;
+          file.deleteSync();
+          q.retry(t.id);
+          // retry は確かめの途中で戻るので、ここで止めると確かめの間の操作になる
+          stop(q, t.id);
+          await settle(q);
+          expect(t.status, want, reason: t.error);
+
+          q.setNetwork(_wifi);
+          await settle(q);
+          expect(t.status, want);
+          expect(s.mediaRequests, isEmpty);
+        });
       }
 
       test('取り込みの取得はダウンロード、送信はアップロードの設定で待つ', () async {

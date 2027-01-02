@@ -40,7 +40,7 @@ class TransferService : Service() {
         } catch (e: IllegalStateException) {
             // dataSync の時間枠を使い切った後はここで拒まれる。受けないとアプリごと落ちる。
             // 親の型で受けるのは、ForegroundServiceStartNotAllowedException が無い版の分岐を作らないため
-            Log.w("TransferService", "foreground start refused", e)
+            Log.w("TransferService", "foreground start refused: ${e.javaClass.simpleName}")
             giveUp { stopSelf(startId) }
             return START_NOT_STICKY
         }

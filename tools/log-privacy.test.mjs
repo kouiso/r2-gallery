@@ -2,11 +2,11 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-function sourceFiles(dir) {
+function sourceFiles(dir, exts = ['.ts', '.dart']) {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
-    if (statSync(path).isDirectory()) return sourceFiles(path);
-    return ['.ts', '.dart'].includes(extname(path)) && !path.endsWith('.test.ts') ? [path] : [];
+    if (statSync(path).isDirectory()) return sourceFiles(path, exts);
+    return exts.includes(extname(path)) && !path.endsWith('.test.ts') ? [path] : [];
   });
 }
 
@@ -30,6 +30,11 @@ function closeAt(source, open) {
       while (i < source.length && source[i] !== '\n') i++;
       continue;
     }
+    if (ch === '/' && source[i + 1] === '*') {
+      const end = source.indexOf('*/', i + 2);
+      i = end < 0 ? source.length : end + 1;
+      continue;
+    }
     if (ch === "'" || ch === '"' || ch === '`') stack.push(ch);
     else if (pairs[ch]) stack.push(pairs[ch]);
     else if (ch === top) {
@@ -42,12 +47,18 @@ function closeAt(source, open) {
 
 const WORKER_LOG = /\bconsole\b(?:\.\w+\b)?/g;
 const DART_LOG =
-  /\b(?:debugPrint|debugPrintSynchronously|debugPrintStack|print|stdout\.\w+|stderr\.\w+|developer\.log|FlutterError\.(?:reportError|presentError|dumpErrorToConsole))\b|(?<![\w.])log(?=\s*\()/g;
+  /\b(?:debugPrint|debugPrintSynchronously|debugPrintStack|print|stdout\.\w+|stderr\.\w+|stdout|stderr|developer\.log|FlutterError\.(?:reportError|presentError|dumpErrorToConsole))\b|(?<![\w.])log(?=\s*\()/g;
+
+// 行の頭が `/* */` で閉じた注釈なら、その後ろの呼び出しは動くので検査から外さない
+function isCommented(head) {
+  const code = head.replace(/^(?:\s*\/\*.*?\*\/)+/, '');
+  return /^\s*(?:\/\/|\*(?!\/)|\/\*|import\b)/.test(code);
+}
 
 // 呼び出しの形でない所（`catch(console.error)` のように関数ごと渡す形）も、中身を確かめられないので返す
 function logCalls(source, marker) {
   return [...source.matchAll(marker)]
-    .filter((m) => !/^\s*(?:\/\/|\*|\/\*|import\b)/.test(source.slice(source.lastIndexOf('\n', m.index) + 1)))
+    .filter((m) => !isCommented(source.slice(source.lastIndexOf('\n', m.index) + 1, m.index)))
     .map((m) => {
       const after = m.index + m[0].length;
       const open = after + /^\s*/.exec(source.slice(after))[0].length;
@@ -70,8 +81,17 @@ const SAFE_DART_VALUE =
 
 // `code` は例外の型で中身が変わる。ApiError の code は key を含みうるので、自前の channel が決めた物だけを通す
 function isPlatformCode(value, before) {
-  const caught = [...before.matchAll(/\b(?:on\s+([\w.]+)\s+)?catch\s*\(\s*(\w+)/g)].at(-1);
-  return caught?.[1] === 'PlatformException' && value === `${caught[2]}.code`;
+  const caught = [...before.matchAll(/\b(?:on\s+([\w.]+)\s+)?catch\s*\(\s*(\w+)[^)]*\)\s*\{/g)].at(-1);
+  if (caught?.[1] !== 'PlatformException' || value !== `${caught[2]}.code`) return false;
+  // 閉じた catch の外では、同じ名前の変数が別の例外を指しうる
+  return closeAt(before, caught.index + caught[0].length - 1) === before.length;
+}
+
+// 記録へ渡す前に変数へ入れた値も見る。名前だけで通すと、例外の文字列を入れた変数が素通りする
+function looseAssigns(source, name, safe) {
+  return [...source.matchAll(new RegExp(`(?<![\\w.])${name}\\s*=(?![=>])\\s*([^;]*);`, 'g'))]
+    .filter((m) => !safe.test(m[1].replace(/\s+/g, ' ')))
+    .map((m) => m[0]);
 }
 
 function unsafeDartValues({ call, args, before }) {
@@ -153,13 +173,29 @@ function unsafeFields({ call, args }, safeName, safeField) {
 
 const PERF_MARK = /\bPerfLog\.mark\b/g;
 const SAFE_MARK_FIELD =
-  /^'\w+': \??(?:[\w.]+\.length(?: - before)?|\w+\.elapsedMilliseconds|DateTime\.now\(\)\.millisecondsSinceEpoch - started|options\.(?:method|uri\.path)|trace|status|kind|code|awayMs|locked|remaining|pages|before)$/;
+  /^'\w+': \??(?:[\w.]+\.length(?: - before)?|\w+\.elapsedMilliseconds|DateTime\.now\(\)\.millisecondsSinceEpoch - started|options\.method|safeTracePath\(options\.uri\.path\)|trace|status|kind|code|awayMs|locked|remaining|pages|before)$/;
 const unsafeMark = (call) => unsafeFields(call, /^(?:'[\w.]+'|ev)$/, SAFE_MARK_FIELD);
+
+// `_mark` は受け取った値をそのまま記録へ流すので、渡す側の値も見る
+const looseMarkArgs = (source) =>
+  logCalls(source, /(?<!void )(?<![\w.])_mark\b/g).flatMap(({ args }) =>
+    splitArgs(args ?? '').filter(
+      (v) =>
+        (/^kind:/.test(v) && !/^kind: dioErrorKind\(\w+\)$/.test(v)) ||
+        (/^code:/.test(v) &&
+          !/^code: body is Map && body\['error'\] is String \? safeTraceErrorCode\(body\['error'\] as String\) : null$/.test(v)),
+    ),
+  );
 
 const TRACE_LOG = /(?<!function )\btraceLog\b/g;
 const SAFE_TRACE_FIELD =
   /^(?:trace|status|error|ok: (?:true|false)|method: c\.req\.method|path: tracePath\(new URL\(c\.req\.url\)\.pathname\)|ms: Date\.now\(\) - started|\.\.\.\(error \? \{ error \} : \{\}\)|error: e instanceof HttpError \? traceErrorCode\(e\.code\) : "internal")$/;
 const unsafeTrace = (call) => unsafeFields(call, /^"[\w.]+"$/, SAFE_TRACE_FIELD);
+const SAFE_TRACE_ERROR =
+  /^(?:undefined|traceErrorCode\([\w.]+\)|e instanceof HttpError \? traceErrorCode\(e\.code\) : "internal")$/;
+// 別名で読み込むと、記録の呼び出しを名前で探せない
+const renamedLogs = (source) =>
+  [...source.matchAll(/\b(?:traceLog|HttpError|StoreError)\s+as\s+\w+/g)].map((m) => m[0]);
 const withoutImports = (source) => source.replace(/^import\b[^;]*;/gm, '');
 
 // dart:developer は別名を付けると `log` の名前で探せなくなるので、読み込む所で落とす
@@ -170,11 +206,45 @@ const inDart = (source) => [
   ...developerImports(source),
   ...logCalls(source, DART_LOG).flatMap(unsafeDartValues),
   ...logCalls(source, PERF_MARK).flatMap(unsafeMark),
+  ...(source.includes('PerfLog.mark(')
+    ? [
+        // 同じ名前でも、記録へ省略形（`?kind`）で渡さない変数は関係しない
+        ...(/'code': \?code\b/.test(source) ? looseAssigns(source, 'code', /^safeTraceErrorCode\(.*\)$/) : []),
+        ...(/'kind': \?kind\b/.test(source) ? looseAssigns(source, 'kind', /^dioErrorKind\(\w+\)$/) : []),
+        ...looseMarkArgs(source),
+      ]
+    : []),
 ];
 const inWorker = (source) => [
   ...logCalls(source, WORKER_LOG).flatMap(unsafeWorkerValues),
   ...logCalls(withoutImports(source), TRACE_LOG).flatMap(unsafeTrace),
+  ...(/\btraceLog\(/.test(source) ? looseAssigns(source, 'error', SAFE_TRACE_ERROR) : []),
+  ...renamedLogs(source),
+  ...looseErrorBodies(source),
 ];
+
+// 応答の error は index.ts がそのまま traceErrorCode へ渡す。固定の文字か HttpError の code だけにする
+const looseErrorBodies = (source) =>
+  logCalls(source, /(?<!function )\bjson\b(?=\s*\()/g).flatMap(({ args }) => {
+    const body = splitArgs(args ?? '')[0] ?? '';
+    if (!/^\{.*\}$/.test(body)) return [];
+    return splitArgs(body.slice(1, -1)).filter(
+      (v) => /^error\b/.test(v) && !/^error: (?:"[a-z0-9_]+(?::[^"]*)?"|e\.code)$/.test(v),
+    );
+  });
+
+// Android の記録は第3引数の例外が message と stack を全部出す。文と例外の種類だけを通す
+const KOTLIN_LOG = /\bLog\.(?:v|d|i|w|e|wtf)\b|\bprintln\b|\bprintStackTrace\b/g;
+const SAFE_KOTLIN_VALUE = /^(?:\w+|"(?:[^"$\\]|\$\{\w+\.javaClass\.simpleName\})*")$/;
+const inKotlin = (source) =>
+  logCalls(source, KOTLIN_LOG).flatMap(({ call, args }) => {
+    if (args === null || !call.startsWith('Log.')) return [call];
+    const [tag, text, ...more] = splitArgs(args);
+    const bad = [...more];
+    if (!SAFE_KOTLIN_VALUE.test(tag ?? '')) bad.push(tag ?? call);
+    if (!text?.startsWith('"') || !SAFE_KOTLIN_VALUE.test(text)) bad.push(text ?? call);
+    return bad;
+  });
 
 // traceErrorCode は英小文字と数字だけの値をそのまま残す。素の key が code になると素通りするので、
 // code の先頭を必ず固定の文字にする
@@ -237,6 +307,13 @@ describe('記録の privacy', () => {
     "PerfLog.mark('a $e')",
     "debugPrint('a: ${e.code}')",
     "try {} on ApiError catch (e) { debugPrint('a: ${e.code}'); }",
+    "try {} on PlatformException catch (e) {} void f(ApiError e) { debugPrint('a: ${e.code}'); }",
+    "/* 注釈 */ debugPrint('a: $e')",
+    "debugPrint('a' /* ) */, e)",
+    "stderr..writeln(e)",
+    "final code = e.toString(); PerfLog.mark('a', {'code': ?code});",
+    "PerfLog.mark('a', {}); _mark('a', o, kind: e.toString());",
+    "PerfLog.mark('a', {'path': options.uri.path})",
   ])('アプリ: %s は落ちる', (bad) => {
     expect(inDart(bad)).not.toEqual([]);
   });
@@ -262,6 +339,12 @@ describe('記録の privacy', () => {
     'traceLog("http", { trace, error: e.message })',
     'traceLog("http", { ...e })',
     'traceLog("http", fields)',
+    'const error = String(e); traceLog("http", { trace, error });',
+    'import { traceLog as t } from "./lib/trace";',
+    '/* 注釈 */ console.error(e)',
+    'console.error("a" /* ) */, e)',
+    'return json({ error: key }, 404);',
+    'return json({ error: `bad ${key}` }, 404);',
   ])('Worker: %s は落ちる', (bad) => {
     expect(inWorker(bad)).not.toEqual([]);
   });
@@ -276,6 +359,24 @@ describe('記録の privacy', () => {
     expect(inWorker('console.error("a", lib, errorLabel(e));')).toEqual([]);
     expect(inWorker('console.error(\n  "a",\n  errorLabel(d),\n);')).toEqual([]);
     expect(inWorker('traceLog("http", { trace, ok: true, ms: Date.now() - started });')).toEqual([]);
+  });
+
+  it.each([
+    'Log.w("a", "b", e)',
+    'Log.w("a", "b: $e")',
+    'Log.w("a", "b: ${e.message}")',
+    'Log.e("a", e.toString())',
+    'println(e)',
+    'e.printStackTrace()',
+  ])('Android: %s は落ちる', (bad) => {
+    expect(inKotlin(bad)).not.toEqual([]);
+  });
+
+  it('Android の記録に、例外の種類のほかを出さない', () => {
+    expect(inKotlin('Log.w("a", "b: ${e.javaClass.simpleName}")')).toEqual([]);
+    const files = sourceFiles('flutter/android/app/src/main/kotlin', ['.kt']);
+    expect(files.length).toBeGreaterThan(0);
+    expect(files.flatMap((file) => inKotlin(readFileSync(file, 'utf8')))).toEqual([]);
   });
 
   it.each([

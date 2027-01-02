@@ -18,3 +18,8 @@ String safeTraceErrorCode(String raw) {
   if (fixed.hasMatch(prefix)) return prefix;
   return 'dynamic_error';
 }
+
+/// 診断ログへ残せる Worker の path。アルバムの id は索引から読む自由な文字列で名前も入りうるので、
+/// Worker の `tracePath` と同じ `:id` に置き換える。
+String safeTracePath(String path) => path.replaceFirstMapped(
+    RegExp(r'(/v1/[^/]+/albums/)[^/]+(?=/|$)'), (m) => '${m[1]}:id');

@@ -87,7 +87,7 @@ class ApiTraceInterceptor extends Interceptor {
     PerfLog.mark(ev, {
       'trace': trace,
       'method': options.method,
-      'path': options.uri.path,
+      'path': safeTracePath(options.uri.path),
       'ms': DateTime.now().millisecondsSinceEpoch - started,
       'status': ?status,
       'kind': ?kind,

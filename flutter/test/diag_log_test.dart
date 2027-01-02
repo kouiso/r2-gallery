@@ -35,4 +35,12 @@ void main() {
     );
     expect(safeTraceErrorCode('bad value/private-photo.jpg'), 'dynamic_error');
   });
+
+  test('path はアルバムの id だけを伏せる', () {
+    expect(safeTracePath('/v1/a/albums/%E5%AE%B6%E6%97%8F'), '/v1/a/albums/:id');
+    expect(safeTracePath('/v1/a/albums/trip-2026/items/remove'), '/v1/a/albums/:id/items/remove');
+    expect(safeTracePath('/proxy/v1/a/albums/trip/order'), '/proxy/v1/a/albums/:id/order');
+    expect(safeTracePath('/v1/a/albums'), '/v1/a/albums');
+    expect(safeTracePath('/v1/a/folders'), '/v1/a/folders');
+  });
 }

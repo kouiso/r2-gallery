@@ -1,5 +1,14 @@
 appId: com.r2gallery.app
 ---
+# 起動し直した直後は「画面ロックがありません」の案内がダイアログの上に被さるので、出ていれば閉じる
+- extendedWaitUntil:
+    visible: "(ロックなしで続ける|接続先を変更しますか？)"
+    timeout: 60000
+- runFlow:
+    when:
+      visible: "ロックなしで続ける"
+    commands:
+      - tapOn: "ロックなしで続ける"
 - extendedWaitUntil:
     visible: "接続先を変更しますか？"
-    timeout: 60000
+    timeout: 30000

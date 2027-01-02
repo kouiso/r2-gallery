@@ -3,15 +3,17 @@
 流し方は `.github/workflows/check-27.yml`（`verify/27` で始まる枝へ push）。行の中身は `.maestro/check-27.sh`。
 実機と SIM の回線では確かめていない。
 
-## 今の版の流し直し（結果は未記録）
+## 今の版の流し直し（`main` を取り込む前）
 
 この下の「環境」から「計画と違う流し方」までは、アプリ id を `com.r2gallery.app` へ変える前の版（head `04036b2`）の証拠。
-今の版では 2027-01-02 に次の2回を起動した。結果はまだ写していない。
+今の版では 2027-01-02 に次の3回を流した。13行と追加の2行は、どれも1回以上 PASS した。
+1回の run で全行が通った回は無い。
 
-| run | head | 流す行 |
-|---|---|---|
-| [53232561145](https://github.com/kouiso/r2-gallery/actions/runs/53232561145) | `474e006`（起動した時の `main`） | 下の表と同じ13行 |
-| [53232683734](https://github.com/kouiso/r2-gallery/actions/runs/53232683734) | `a38befc` | 同じ13行と、追加の2行 |
+| run | head | 流す行 | 結果 |
+|---|---|---|---|
+| [53232561145](https://github.com/kouiso/r2-gallery/actions/runs/53232561145) | `474e006`（起動した時の `main`） | 下の表と同じ13行 | `row_dlswitch` と `row_4` が FAIL。どちらもエミュレータが落ちた。後ろの行は流せていない |
+| [53232683734](https://github.com/kouiso/r2-gallery/actions/runs/53232683734) | `a38befc` | 同じ13行と、追加の2行 | 12行が PASS。`row_4` と `row_6` はエミュレータが落ちて FAIL、`row_kill` は流せていない |
+| [53236697462](https://github.com/kouiso/r2-gallery/actions/runs/53236697462) | `e7a4e54` | `row_4`・`row_6`・`row_kill` を1台に1行 | 3行とも PASS。`check-27.sh` は `a38befc` と同じで、workflow の行の分け方と、落ちた理由を取る段だけが違う |
 
 追加の2行は次のとおり。
 

@@ -188,6 +188,24 @@ void main() {
     expect(video.value.isPlaying, isTrue);
   });
 
+  for (final after in [0, 1, 2]) {
+    test('割込みの停止を待つ間（$after ms後）に再生を押しても、権利が無ければ鳴らない', () async {
+      await session.play();
+      video.pauseDelay = const Duration(milliseconds: 5);
+      audio.grant = false;
+      final interrupted = session.interrupt(begin: true);
+      await Future<void>.delayed(Duration(milliseconds: after));
+      final pressed = await native('command', {
+        'session': session.id,
+        'action': 'play',
+      });
+      await interrupted;
+      expect(pressed, isFalse);
+      expect(video.value.isPlaying, isFalse);
+      expect(video.plays, 1);
+    });
+  }
+
   test('割込み後に断られたら何度押しても止まったままで、取れるようになったら鳴る', () async {
     await session.play();
     await session.interrupt(begin: true);

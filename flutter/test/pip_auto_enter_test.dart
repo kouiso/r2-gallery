@@ -800,7 +800,11 @@ void main() {
       session.pipChanged(true);
       video.value = video.value.copyWith(isPlaying: false, isCompleted: true);
       await Future<void>.delayed(const Duration(milliseconds: 10));
-      expect(port.bound, isNull, reason: '終了で clear 済み（native の snapshot は null）');
+      expect(
+        port.bound,
+        isNull,
+        reason: '終了で clear 済み（native の snapshot は null）',
+      );
       expect(port.pipSession, session.id);
       session.authorizationChanged(connectionChanged: false, locked: true);
       await Future<void>.delayed(const Duration(milliseconds: 10));

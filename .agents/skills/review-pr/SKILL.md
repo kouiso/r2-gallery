@@ -31,7 +31,7 @@ argument-hint: "<PR番号またはURL>"
 
 ### bot のレビューの扱い
 
-- **bot のレビューの扱い**: Devin Review は起こさず、待たず、マージの条件にしない。マージの前に、今の head への「判定: must 0件」が、作った AI とは別のレビュー役から出ていて、反証役の異議が残っていない事が要る。判定は COMMENT でもよい。Approve は付けられる時に付け、無くても止めない。検査など、ほかの条件は変えない。手順 2d の相互確認が反証役の確かめに当たる。`Cross-review unavailable:` の回と、異議が残った回（unresolved が1以上）は数えない。数える回の 4a の COMMENT で MUST が 0 件の時は、本文に「判定: must 0件」の1行を書く。4b の COMMENT は、結論の行の「must 0 件」がこれに当たる。MUST が1件以上の時は、どの回でも本文に「判定: must N件」の1行を書く。すでに付いている Devin Review と CodeRabbit の指摘は、重さを問わず全部に、直した commit か直さない理由を返信し、解決してからマージする。
+- **bot のレビューの扱い**: Devin Review は起こさず、待たず、マージの条件にしない。マージの前に、今の head への「判定: must 0件」が、作った AI とは別のレビュー役から出ていて、反証役の異議が残っていない事が要る。判定は COMMENT でもよい。Approve は付けられる時に付け、無くても止めない。検査など、ほかの条件は変えない。手順 2d の相互確認が反証役の確かめに当たる。`Cross-review unavailable:` の回と、異議が残った回（unresolved が1以上）は数えない。数える回の 4a の COMMENT で MUST が 0 件の時は、本文に「判定: must 0件」の1行を書く。4b の COMMENT は、結論の行の「must 0 件」がこれに当たる。MUST が1件以上の時は、どの回でも本文に「判定: must N件」の1行を書く。すでに付いている Devin Review と CodeRabbit の指摘は、重さを問わず全部に、直した commit か直さない理由を返信し、解決してからマージする。ただし、今の head で成り立つ不具合とセキュリティの指摘は、直すまでマージしない。理由の返信だけで閉じてよいのは、作者でないレビュー役が、誤検知か仕様どおりだと現物で確かめた時だけ。
 - レビュー担当は bot の指摘を入力として読み、判断は自分で書く。
 
 ## 文句が出たら、その場でこのファイルを直す（/bad を待たへん）
@@ -164,7 +164,7 @@ Origin: 2026-08-10 kouiso 「情報を再帰的に取ってきてからレビュ
 
   <rule id="6" priority="P1">
     <trigger>IF responding to Devin/CodeRabbit/bot review icons</trigger>
-    <action>THEN apply priority protocol: 🚩 (P0 Bug) → fix → commit → push → reply → resolve. 🟡 (P1 Warning) → fix OR reply with 3-argument reasoning → resolve. 📝 (P2 Info) → review → fix if quality improves. Never ignore. Never leave unresolved without explanation.</action>
+    <action>THEN apply priority protocol: 🚩 (P0 Bug) → fix → commit → push → reply → resolve. 🟡 (P1 Warning) → fix OR reply with 3-argument reasoning → resolve（不具合とセキュリティの指摘は「bot のレビューの扱い」が先）. 📝 (P2 Info) → review → fix if quality improves. Never ignore. Never leave unresolved without explanation.</action>
     <reason>BECAUSE unresolved bot comments signal incomplete review cycles. Gate: IF unresolved comments remain → DO NOT report done.</reason>
   </rule>
 
@@ -404,12 +404,13 @@ gh api graphql -f query='{
 | 一番新しい review の印 | 扱い |
 | --- | --- |
 | 無い（review が無い・古い head への判定だけ・Approve だけで判定の行が無い） | 見る |
+| 判定の後に bot の指摘が付いた（下の「判定の後の bot の指摘」のコマンドで探す） | 判定済みの対象から外さず、もう一度見る |
 | `Cross-review unavailable:` か「反証役: 未実施」のように、反証が未実施と書いてある（「判定: must 0件」が並んでいても、この行に当てる） | 外さない。2d を回せるようになっていれば、もう一度見る。まだ回せなくても、「判定: must N件」（N は1以上）が並んでいて、その review より後に作者の動きがあれば見る。どちらでもない時は同じ head に review を重ねず、「反証待ち」と報告する |
 | 「判定: must N件」（N は1以上）か `レビュアー異議あり:` | その review より後に作者の動きがあれば見る。無ければ外し、「作者待ち」と報告する |
 | 「判定: must 0件」か、結論の行の「must 0 件」 | 外す。マージの条件に数えられる判定が済んでいる |
 
 - 作者の動きは、PR の作者の名義で付いたスレッドか PR への書き込みと、PR の本文の更新。新しい commit が来た時は head が変わるので、表の1行目に当たる。
-- 作者とレビュー役が同じ名義の時は、レビュー役が出した物（review とそのインラインの指摘、出し直し、`@<author>` を付けた bot への返信）を作者の動きに数えない。bot の書き込みと、bot による本文の更新も数えない。
+- 作者とレビュー役が同じ名義の時は、レビュー役が出した物（review とそのインラインの指摘、出し直し、`@<author>` を付けた bot への返信）を作者の動きに数えない。bot の書き込みと、bot による本文の更新も数えない。bot の指摘は作者の動きと分けて、表の2行目で見る。
 - 今の判定がある事を分かったうえで、もう一度見るよう頼まれた PR は、この表では外さない。
 - 外した PR と「反証待ち」の PR は、番号と理由を1行ずつ報告する。
 
@@ -418,6 +419,10 @@ gh api graphql -f query='{
 gh api --paginate repos/<OWNER>/<REPO>/pulls/<PR_NUMBER>/comments --jq '.[] | [.user.login, .created_at, .pull_request_review_id, .in_reply_to_id, .body] | @json'
 gh api --paginate repos/<OWNER>/<REPO>/issues/<PR_NUMBER>/comments --jq '.[] | [.user.login, .created_at, .body] | @json'
 gh api graphql -f query='{ repository(owner:"<OWNER>", name:"<REPO>") { pullRequest(number: <PR_NUMBER>) { author { login } lastEditedAt editor { login } } } }'
+# 判定の後の bot の指摘（対象を選ぶために使う）。<SUBMITTED_AT> と <REVIEWER_LOGIN> は、上の review の submitted_at と、reviews の API が返す user.login
+# 1本目は行に付いた新しい指摘、2本目は本文のある review。本文を読み、指摘が無い物は数えない
+gh api --paginate repos/<OWNER>/<REPO>/pulls/<PR_NUMBER>/comments --jq '.[] | select(.user.type == "Bot" and .user.login != "<REVIEWER_LOGIN>" and .in_reply_to_id == null and .created_at > "<SUBMITTED_AT>") | [.user.login, .created_at, .path, .body] | @json'
+gh api --paginate repos/<OWNER>/<REPO>/pulls/<PR_NUMBER>/reviews --jq '.[] | select(.user.type == "Bot" and .user.login != "<REVIEWER_LOGIN>" and .body != "" and .submitted_at > "<SUBMITTED_AT>") | [.user.login, .submitted_at, .body] | @json'
 ```
 
 **Exception**: a related-PR pair (Phase 0.5b) may include a Draft side. Report to kouiso for judgment instead of auto-adding.

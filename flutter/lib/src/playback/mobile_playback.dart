@@ -21,8 +21,13 @@ class KvBackgroundOffStore implements BackgroundOffStore {
   Future<Set<String>> read() async {
     final raw = await Kv.get(Keys.backgroundOff);
     if (raw == null) return const {};
-    final decoded = jsonDecode(raw);
-    return decoded is List ? decoded.whereType<String>().toSet() : const {};
+    // 壊れた控えは読み直しても直らないので、空として次の切り替えで書き直す。
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is List ? decoded.whereType<String>().toSet() : const {};
+    } on FormatException {
+      return const {};
+    }
   }
 
   @override

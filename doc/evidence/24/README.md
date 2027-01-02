@@ -6,7 +6,7 @@
 この下の数値は、アプリ id を `com.r2gallery.app` へ変える前の版（`27633c3`）の物。
 変えた後は測る台本が動かないので直した。2027-01-02 に直した台本の通りだけを確かめる回を起動した
 （[53232680366](https://github.com/kouiso/r2-gallery/actions/runs/53232680366)、head `a38befc`、`verify/24-smoke`）。
-今の版の数値はまだ無い。
+id を `com.r2gallery.app` に変えた後の版の数値はまだ無い。
 
 ## 条件
 

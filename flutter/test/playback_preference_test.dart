@@ -89,6 +89,16 @@ void main() {
     expect(store.saved, {'old', 'new', 'next'});
   });
 
+  test('壊れた控えは、次の切り替えで書き直せる', () async {
+    FlutterSecureStorage.setMockInitialValues({
+      'r2g.playback.backgroundOff': '{not json',
+    });
+    await _set(await _launch(), 'one.mp4', false);
+
+    final next = await _launch();
+    expect(_open(next, 'one.mp4').session.backgroundAllowed, isFalse);
+  });
+
   test('控えが壊れていても、起動は続いて既定に戻る', () async {
     FlutterSecureStorage.setMockInitialValues({
       'r2g.playback.backgroundOff': '{not json',

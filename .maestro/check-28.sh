@@ -385,7 +385,12 @@ r11_lost_hls() {
   rec_start r11
   cat "$WORK"/pages/h2/h{0..29}.ts > "$WORK/media/h2.ts"
   # 失敗が出ない版は、欠けたまま完了にしている。届いた大きさを残す
-  wait_until 300 ui_has '失敗' || say "失敗は出ない。R2 の h2.ts は $(size_of h2.ts) bytes（元は $(stat -c %s "$WORK/media/h2.ts") bytes）"
+  if ! wait_until 300 ui_has '失敗'; then
+    say "失敗は出ない。R2 の h2.ts は $(size_of h2.ts) bytes（元は $(stat -c %s "$WORK/media/h2.ts") bytes）"
+    # この版は次の操作で落ちて録画を取り出せないので、直す前の画面の証跡はここで残す
+    rec_stop r11-no-fail
+    adb exec-out screencap -p > "$WORK/video/r11-no-fail.png"
+  fi
   failed_then_retry h2.ts
   done_one h2.ts "$WORK/media/h2.ts"
   rec_stop r11

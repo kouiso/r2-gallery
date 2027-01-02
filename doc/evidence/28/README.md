@@ -1,6 +1,6 @@
 # #28 終了・回線断・再起動に耐える取り込みの検収（Android エミュレータ）
 
-流し方は `.github/workflows/check-27.yml` の `termination`（`verify/28` で始まる枝へ push）。行の中身は `.maestro/check-28.sh`。
+流し方は `.github/workflows/check-27.yml` の `termination`。いまの版は `verify/28` で始まる枝へ、配布版は `verify/28-dist` で始まる枝へ push する。行の中身は `.maestro/check-28.sh`。
 Android の実機では確かめていない。
 
 ## 環境

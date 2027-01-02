@@ -5,6 +5,7 @@ name: check-27
 # 成果物は行ごとの合否・時刻と通信量の記録・要求の記録だけ（署名や画像は含めない）。
 # verify/28 で始まる枝では終了・回線断・再起動の検収（#28）を、いまの版と配布版の両方で流す。
 # こちらは合成データだけが映る画面の録画も成果物に含める。
+# 配布版の行は直しが無い分だけ落ちて PR の検査が赤になるので、verify/28-dist で始まる枝でだけ流す。
 on:
   push:
     branches: ['verify/27**', 'verify/28**']
@@ -142,7 +143,7 @@ jobs:
       fail-fast: false
       # エミュレータが途中で本体ごと落ちる事があるので、1行を1台で流して他の行へ波及させない
       matrix:
-        target: [head, dist]
+        target: ${{ fromJSON(startsWith(github.ref_name, 'verify/28-dist') && '["dist"]' || '["head"]') }}
         row: [r1_screen_off, r2_swipe_fetch, r3_swipe_upload, r4_airplane, r5_force_stop, r6_reboot, r7_hls, r8_paused, r9_process_death, r10_lost_file, r11_lost_hls]
     env:
       WORK: ${{ github.workspace }}/.check-work

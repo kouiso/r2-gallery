@@ -31,7 +31,7 @@ argument-hint: "<PR番号またはURL>"
 
 ### bot のレビューの扱い
 
-- **bot のレビューの扱い**: Devin Review は起こさず、待たず、マージの条件にしない。マージの前に、今の head への「判定: must 0件」が、作った AI とは別のレビュー役から出ていて、反証役の異議が残っていない事が要る。判定は COMMENT でもよい。Approve は付けられる時に付け、無くても止めない。検査など、ほかの条件は変えない。手順 2d の相互確認が反証役の確かめに当たる。`Cross-review unavailable:` の回と、異議が残った回（unresolved が1以上）は数えない。数える回の 4a の COMMENT で MUST が 0 件の時は、本文に「判定: must 0件」の1行を書く。4b の COMMENT は、結論の行の「must 0 件」がこれに当たる。MUST が1件以上の時は、どの回でも本文に「判定: must N件」の1行を書く。すでに付いている Devin Review と CodeRabbit の指摘は、重さを問わず全部に、直した commit か直さない理由を返信し、解決してからマージする。
+- **bot のレビューの扱い**: Devin Review は起こさず、待たず、マージの条件にしない。マージの前に、今の head への「判定: must 0件」が、作った AI とは別のレビュー役から出ていて、反証役の異議が残っていない事が要る。判定は COMMENT でもよい。Approve は付けられる時に付け、無くても止めない。検査など、ほかの条件は変えない。手順 2d の相互確認が反証役の確かめに当たる。`Cross-review unavailable:` の回と、異議が残った回（unresolved が1以上）は数えない。数える回の 4a の COMMENT で MUST が 0 件の時は、本文に「判定: must 0件」の1行を書く。4b の COMMENT は、結論の行の「must 0 件」がこれに当たる。MUST が1件以上の時は、どの回でも本文に「判定: must N件」の1行を書く。すでに付いている Devin Review と CodeRabbit の指摘は、重さを問わず全部に、直した commit か直さない理由を返信し、解決してからマージする。ただし、今の head で成り立つ不具合とセキュリティの指摘は、直すまでマージしない。理由の返信だけで閉じてよいのは、作者でないレビュー役が、誤検知か仕様どおりだと現物で確かめた時だけ。
 - レビュー担当は bot の指摘を入力として読み、判断は自分で書く。
 
 ## 文句が出たら、その場でこのファイルを直す（/bad を待たへん）
@@ -164,7 +164,7 @@ Origin: 2026-08-10 kouiso 「情報を再帰的に取ってきてからレビュ
 
   <rule id="6" priority="P1">
     <trigger>IF responding to Devin/CodeRabbit/bot review icons</trigger>
-    <action>THEN apply priority protocol: 🚩 (P0 Bug) → fix → commit → push → reply → resolve. 🟡 (P1 Warning) → fix OR reply with 3-argument reasoning → resolve. 📝 (P2 Info) → review → fix if quality improves. Never ignore. Never leave unresolved without explanation.</action>
+    <action>THEN apply priority protocol: 🚩 (P0 Bug) → fix → commit → push → reply → resolve. 🟡 (P1 Warning) → fix OR reply with 3-argument reasoning → resolve（不具合とセキュリティの指摘は「bot のレビューの扱い」が先）. 📝 (P2 Info) → review → fix if quality improves. Never ignore. Never leave unresolved without explanation.</action>
     <reason>BECAUSE unresolved bot comments signal incomplete review cycles. Gate: IF unresolved comments remain → DO NOT report done.</reason>
   </rule>
 
@@ -404,12 +404,13 @@ gh api graphql -f query='{
 | 一番新しい review の印 | 扱い |
 | --- | --- |
 | 無い（review が無い・古い head への判定だけ・Approve だけで判定の行が無い） | 見る |
+| 判定の後に bot の指摘が付いた（下の「判定の後の bot の指摘」のコマンドで探す） | 判定済みの対象から外さず、もう一度見る |
 | `Cross-review unavailable:` か「反証役: 未実施」のように、反証が未実施と書いてある（「判定: must 0件」が並んでいても、この行に当てる） | 外さない。2d を回せるようになっていれば、もう一度見る。まだ回せなくても、「判定: must N件」（N は1以上）が並んでいて、その review より後に作者の動きがあれば見る。どちらでもない時は同じ head に review を重ねず、「反証待ち」と報告する |
 | 「判定: must N件」（N は1以上）か `レビュアー異議あり:` | その review より後に作者の動きがあれば見る。無ければ外し、「作者待ち」と報告する |
 | 「判定: must 0件」か、結論の行の「must 0 件」 | 外す。マージの条件に数えられる判定が済んでいる |
 
 - 作者の動きは、PR の作者の名義で付いたスレッドか PR への書き込みと、PR の本文の更新。新しい commit が来た時は head が変わるので、表の1行目に当たる。
-- 作者とレビュー役が同じ名義の時は、レビュー役が出した物（review とそのインラインの指摘、出し直し、`@<author>` を付けた bot への返信）を作者の動きに数えない。bot の書き込みと、bot による本文の更新も数えない。
+- 作者とレビュー役が同じ名義の時は、レビュー役が出した物（review とそのインラインの指摘、出し直し、`@<author>` を付けた bot への返信、`レビュー役の確かめ:` の書き込み）を作者の動きに数えない。bot の書き込みと、bot による本文の更新も数えない。bot の指摘は作者の動きと分けて、表の2行目で見る。
 - 今の判定がある事を分かったうえで、もう一度見るよう頼まれた PR は、この表では外さない。
 - 外した PR と「反証待ち」の PR は、番号と理由を1行ずつ報告する。
 
@@ -418,6 +419,12 @@ gh api graphql -f query='{
 gh api --paginate repos/<OWNER>/<REPO>/pulls/<PR_NUMBER>/comments --jq '.[] | [.user.login, .created_at, .pull_request_review_id, .in_reply_to_id, .body] | @json'
 gh api --paginate repos/<OWNER>/<REPO>/issues/<PR_NUMBER>/comments --jq '.[] | [.user.login, .created_at, .body] | @json'
 gh api graphql -f query='{ repository(owner:"<OWNER>", name:"<REPO>") { pullRequest(number: <PR_NUMBER>) { author { login } lastEditedAt editor { login } } } }'
+# 判定の後の bot の指摘（対象を選ぶために使う）。<SUBMITTED_AT> と <REVIEWER_LOGIN> は、上の review の submitted_at と、reviews の API が返す user.login
+# 1本目は行に付いた新しい指摘、2本目は本文のある review、3本目は PR の会話欄の書き込み。本文を読み、指摘が無い物は数えない
+# bot は会話欄の同じ書き込みを後から書き換えるので、3本目は updated_at で比べる
+gh api --paginate repos/<OWNER>/<REPO>/pulls/<PR_NUMBER>/comments --jq '.[] | select(.user.type == "Bot" and .user.login != "<REVIEWER_LOGIN>" and .in_reply_to_id == null and .created_at > "<SUBMITTED_AT>") | [.user.login, .created_at, .path, .body] | @json'
+gh api --paginate repos/<OWNER>/<REPO>/pulls/<PR_NUMBER>/reviews --jq '.[] | select(.user.type == "Bot" and .user.login != "<REVIEWER_LOGIN>" and .body != "" and .submitted_at > "<SUBMITTED_AT>") | [.user.login, .submitted_at, .body] | @json'
+gh api --paginate repos/<OWNER>/<REPO>/issues/<PR_NUMBER>/comments --jq '.[] | select(.user.type == "Bot" and .user.login != "<REVIEWER_LOGIN>" and .updated_at > "<SUBMITTED_AT>") | [.user.login, .updated_at, .body] | @json'
 ```
 
 **Exception**: a related-PR pair (Phase 0.5b) may include a Draft side. Report to kouiso for judgment instead of auto-adding.
@@ -973,7 +980,8 @@ Gate requirements:
 
 - Devin Review と CodeRabbit の指摘は、Phase 2 の候補と同じ扱いで読み、この 2d の相互確認にかける。Devin Review は入力であって、2d を走らせる engine でも、2d の代わりでもない。
 - bot の指摘の取り直しはこの節の手順だけを正本にする。2d の手順 3 の前・Phase 3e の判定の直前・投稿の直前に、`gh api graphql` の query（mutation は使わない）で `reviewThreads` を取り直す。
-- 数える対象は、head を問わず isResolved=false の全スレッドで、isOutdated のものは別に数を書く。W は 2d の異議の数なので、bot のスレッド自体は W に入れない。bot の指摘への 2d の異議が R3 を通って残った時だけ、その異議を W に数える。
+- bot がレビュー本文か会話欄だけに書いた指摘は `reviewThreads` に出ない。2d の手順 3 の前・Phase 3e の判定の直前・投稿の直前に、0.5a の「判定の後の bot の指摘」の2本目と3本目のコマンドも流す。この時の `<SUBMITTED_AT>` は `1970-01-01T00:00:00Z`、`<REVIEWER_LOGIN>` は投稿に使う login にする。指摘があれば、2d にかけてから 3a に入れる。前に読んだ後で書き換わった書き込みは、読み直す。
+- 数える対象は、head を問わず isResolved=false の全スレッドと、resolve 済みでも Phase 4c の決め方で「未対応」になる bot のスレッドで、isOutdated のものは別に数を書く。W は 2d の異議の数なので、bot のスレッド自体は W に入れない。bot の指摘への 2d の異議が R3 を通って残った時だけ、その異議を W に数える。
 - 2d の開始後に届いた bot の指摘があれば、それを 2d の相互確認にかけてから 3a に戻してトリアージし直す。取り直したスレッドは、Phase 3b.5 の重複判定でも Phase 1 の取得結果に加えて照合する（同じ指摘を別スレッドの下書きにしない）。
 - 2d を回せない時（Fallback の「両方使えない」）も、`reviewThreads` の取り直しと Phase 3e 用の未解決数の取得はする。2d の出力行は `Cross-review @<sha>` か `Cross-review unavailable:` のままで、`Cross-review skipped` の行は作らない。
 
@@ -1534,13 +1542,14 @@ if none remain, the new Phase 3e table decides (no findings → the Approve bran
 
 If SHA matches → proceed.
 
-Before posting, run the bot-finding refresh whose canonical procedure is in 2d. If a Devin Review or CodeRabbit finding arrived after the last cross-review refresh (a new `reviewThreads` thread), do not post yet: send that finding back through 2d and Phase 3a, re-run Phase 3e with the finding included, then rebuild the affected comments.
+Before posting, run the bot-finding refresh whose canonical procedure is in 2d. If a bot finding arrived after the last cross-review refresh (a new `reviewThreads` thread, or a review body or conversation comment read as described in 2d), do not post yet: send that finding back through 2d and Phase 3a, re-run Phase 3e with the finding included, then rebuild the affected comments.
 
 **Step 1 — Return the review text.** Step build-v のコードブロックをそのまま返事に書く（開示部分も丸番号ごとの指摘もまとめて）。
 
 **Step 2 — Post.**
 - New threads: one `POST /repos/<O>/<R>/pulls/<N>/reviews` with `commit_id`（Step 0 で確かめたレビュー対象 head）, `body`（Step 1 のコードブロックのうち開示部分と付ける行が無い指摘だけ — インラインにした指摘の本文は入れない）, `comments[]` (path / line / side / body。body は Step 1 のコードブロックの該当する丸番号にある `投稿する文面` だけ。題・`どうなる`・`どうする`・確信度は入れない。複数行の指摘と suggestion は `start_line` と `start_side` も付ける。`line`・`side` は終了行、`start_line`・`start_side` は開始行で、Step build-ii で読み直した範囲から作る。`line` だけを送ると、複数行の suggestion が終了行1行だけを置き換える). `comments[]` には新規スレッドだけを載せる。`event` は Phase 3e の表で決めた値をそのまま使う（ここで選び直さん）。`REQUEST_CHANGES` が使えない時は `COMMENT`。pending にしない。
 - Reply to an existing bot thread (from Phase 3b.5): REST `POST /repos/<O>/<R>/pulls/<N>/comments/<COMMENT_ID>/replies` with `@<author>` mention.
+- 確かめの記録（Phase 4c の「仕様確認のみ」「誤検知」「直さない（理由を確認済み）」）: スレッドがある指摘はそのスレッドへの返信に、無い指摘は PR の会話欄に元の書き込みの URL を付けて、`レビュー役の確かめ: <判定>／<根拠>／<見た head>` と書く。
 
 **Step 3 — Report.** `投稿済み: [<TAG>] <1 行 title> — <thread URL>` を1件ずつ。最後に件数と `投稿済み一覧:` の番号付き本文。
 
@@ -1584,17 +1593,19 @@ state at the current head. `isResolved` is a button someone did or did not press
 「修正しました」 is a claim. Neither is evidence. Reporting a thread as blocking because its flag is
 open is the same failure as reporting a PR as done because CI is green.
 
-For every unresolved thread, produce one row:
+For every unresolved thread, every resolved bot thread, and every bot finding written only in a review body or a conversation comment (collect those with commands 2 and 3 of 0.5a 「判定の後の bot の指摘」, `<SUBMITTED_AT>` = `1970-01-01T00:00:00Z`), produce one row（指摘が無い bot の書き込みは表に載せない）:
 
 | thread | 作者の返信 | head の現物 | 判定 |
 |---|---|---|---|
-| `<path>:<line>` 1行要約 | あり / なし | 確認したコマンドと結果 | 解消済み(resolve可) / 未対応 / 仕様確認のみ |
+| `<path>:<line>` 1行要約 | あり / なし | 確認したコマンドと結果 | 解消済み(resolve可) / 未対応 / 仕様確認のみ / 誤検知 / 直さない（理由を確認済み） |
 
 - 返信で「直した」と言っている項目は、`git show <head>:<path>` か実行結果でその変更を目で見る。
   見ていない項目を「対応済み」と書かない。
-- 現物が変わっていない項目は、次の「仕様確認のみ」の条件を満たさない限り「未対応」。返信の有無だけでは未対応から外さない。
-- コード変更を伴わない返信は、仕様の根拠（Issue・設計・依頼者の決定）と、現物が返信どおり仕様であることを確かめた時だけ「仕様確認のみ」とする。実害が無い・影響が小さいという理由だけでは未対応から外さない。
-- bot の指摘も同じ扱い。bot が古い head を見て出した指摘は、現在の head で再確認して落とす。
+- 現物が変わっていない項目は、次の「仕様確認のみ」「誤検知」「直さない（理由を確認済み）」のどれかの条件を満たさない限り「未対応」。返信の有無だけでは未対応から外さない。
+- コード変更を伴わない返信は、作者でないレビュー役が、仕様の根拠（Issue・設計・依頼者の決定）と、現物が返信どおり仕様であることを確かめた時だけ「仕様確認のみ」とする。実害が無い・影響が小さいという理由だけでは未対応から外さない。
+- 作者でないレビュー役が、現物で誤りだと確かめた指摘は「誤検知」とし、未対応から外す。
+- 不具合でもセキュリティでもない指摘は、作者が直さない理由を返信していて、作者でないレビュー役がその理由を読んで認めた時だけ「直さない（理由を確認済み）」とし、未対応から外す。
+- bot の指摘も同じ扱いで、resolve 済みでも外さない。現物が変わっていないのに、作者でないレビュー役が確かめた記録（上の3つの判定のどれかと、その根拠）が無ければ「未対応」。作者とレビュー役は login が同じ事があるので、`resolvedBy` でなく記録の文で見分ける（書式は 4a の Step 2）。bot が古い head を見て出した指摘は、現在の head で再確認して落とす。
 - マージ可否は `mergeable` の一語で答えない。GitHub の値とローカルの `git merge-tree` を両方見て、
   食い違ったらその食い違いを報告する。GitHub 側の計算は stale になる。
 
@@ -1689,7 +1700,7 @@ When CodeRabbit (or any review bot) has posted unresolved inline comments overla
 
 If the bot thread has no reply from the PR author yet:
 
-> CodeRabbit のコメントも人間のレビュワーと同じように、スレッドで返信いただけると助かります。対応するなら「修正しました」、対応しないなら理由を一言添えてもらえれば OK です。
+> CodeRabbit のコメントも人間のレビュワーと同じように、スレッドで返信いただけると助かります。不具合とセキュリティの指摘は直して「修正しました」と返信してください。誤検知か仕様どおりだと思う時は、理由を返信してください。レビュー役が現物で確かめます。ほかの指摘は、直すか、直さない理由を返信してください。
 
 ### 4. Summarize the bot's point
 

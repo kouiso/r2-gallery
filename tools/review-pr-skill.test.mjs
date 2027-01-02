@@ -221,6 +221,44 @@ describe('review-pr skill の投稿契約', () => {
     expect(prePost).not.toContain('re-run the same `reviewThreads` query used in 2d')
   })
 
+  it('bot の指摘は理由の返信と resolve だけでは消えず、本文と会話欄の分も拾う', () => {
+    const text = readFileSync('.agents/skills/review-pr/SKILL.md', 'utf8')
+    const has = (phrase) => expect(text, phrase).toContain(phrase)
+    has('ただし、今の head で成り立つ不具合とセキュリティの指摘は、直すまでマージしない')
+    // 判定の後と投稿の直前に、行の指摘・レビュー本文・会話欄の3つを読む
+    has('| 判定の後に bot の指摘が付いた')
+    has('issues/<PR_NUMBER>/comments --jq \'.[] | select(.user.type == "Bot" and .user.login != "<REVIEWER_LOGIN>" and .updated_at > "<SUBMITTED_AT>")')
+    has('2本目と3本目のコマンドも流す')
+    has('`1970-01-01T00:00:00Z`')
+    has('or a review body or conversation comment read as described in 2d')
+    // 作者が自分で resolve した指摘と、誤検知の行き先
+    has('resolve 済みでも Phase 4c の決め方で「未対応」になる bot のスレッド')
+    has('every resolved bot thread, and every bot finding written only in a review body or a conversation comment')
+    has('resolve 済みでも外さない')
+    has('`resolvedBy` でなく記録の文で見分ける')
+    has('指摘は「誤検知」とし、未対応から外す')
+    has('/ 仕様確認のみ / 誤検知 / 直さない（理由を確認済み） |')
+    has('不具合とセキュリティの指摘は直して「修正しました」と返信してください')
+    has('（不具合とセキュリティの指摘は「bot のレビューの扱い」が先）')
+    has('bot の指摘は作者の動きと分けて、表の2行目で見る')
+    has('# 判定の後の bot の指摘（対象を選ぶために使う）')
+    has('3本目は PR の会話欄の書き込み')
+    has('3本目は updated_at で比べる')
+    has('.in_reply_to_id == null and .created_at > "<SUBMITTED_AT>")')
+    has('.body != "" and .submitted_at > "<SUBMITTED_AT>")')
+    has('次の「仕様確認のみ」「誤検知」「直さない（理由を確認済み）」のどれかの条件を満たさない限り「未対応」')
+    has('作者でないレビュー役が、仕様の根拠（Issue・設計・依頼者の決定）と、現物が返信どおり仕様であることを確かめた時だけ')
+    // 不具合でない指摘の出口と、確かめの記録の置き場と書式
+    has('作者でないレビュー役がその理由を読んで認めた時だけ「直さない（理由を確認済み）」とし、未対応から外す')
+    has('確かめた記録（上の3つの判定のどれかと、その根拠）')
+    has('無い指摘は PR の会話欄に元の書き込みの URL を付けて、`レビュー役の確かめ: <判定>／<根拠>／<見た head>` と書く')
+    has('`レビュー役の確かめ:` の書き込み）を作者の動きに数えない')
+    has('指摘が無い bot の書き込みは表に載せない')
+    has('If a bot finding arrived after the last cross-review refresh')
+    // 写しからだけ消えても落ちる
+    expect(readFileSync('.claude/skills/review-pr/SKILL.md', 'utf8')).toBe(text)
+  })
+
   it('4c は実害が無いという返信だけでは未対応から外さない', () => {
     const evidence = section('### Phase 4c', '止める仕組みを探す3手')
     expect(evidence).toContain('実害が無い・影響が小さいという理由だけでは未対応から外さない')

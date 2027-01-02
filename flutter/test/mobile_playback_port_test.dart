@@ -184,7 +184,7 @@ void main() {
       await native('command', {'session': session.id, 'action': 'play'}),
       isTrue,
     );
-    expect(audio.activations, [true]);
+    expect(audio.activations, [false, true]);
     expect(video.value.isPlaying, isTrue);
   });
 

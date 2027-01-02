@@ -108,8 +108,8 @@ jobs:
           api-level: 34
           arch: x86_64
           profile: pixel_6
-          # 37.3.10 は内蔵ブラウザがページを開いた所で本体が落ちた回が続いた（動画復号や Vulkan を切っても同じ）。
-          # それより前の安定版（36.1 系）に固定する
+          # 版の固定は本体の停止を防がない。2027-01-02 11:57 の集計で 36.1.9（この版）は24件中11件、37.3.10 は33件中4件で止まった
+          # 回ごとに版が変わらないように固定だけしている
           emulator-build: 13823996
           script: bash .maestro/check-27.sh app.apk probe.apk "$WORK"
 
@@ -136,7 +136,8 @@ jobs:
   termination:
     if: startsWith(github.ref_name, 'verify/28')
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # 一番長い行（再起動）が27分ほどで、本体が止まると2回までやり直す
+    timeout-minutes: 120
     # 配布版には無い直しがあるので、その行が落ちても差の記録として残し、ワークフローは止めない
     continue-on-error: ${{ matrix.target == 'dist' }}
     strategy:
@@ -147,6 +148,8 @@ jobs:
         row: [r1_screen_off, r2_swipe_fetch, r3_swipe_upload, r4_airplane, r5_force_stop, r6_reboot, r7_hls, r8_paused, r9_process_death, r10_lost_file, r11_lost_hls]
     env:
       WORK: ${{ github.workspace }}/.check-work
+      EMULATOR_EXIT: ${{ github.workspace }}/.check-work/emulator.exit
+      EMULATOR_OPTIONS: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -feature -HardwareDecoder
       # fad-dist-state の .source-sha（2026-12-09 に配布した版）
       DIST_SHA: be34aa2b100f75bb8460198ee1ab01a6627bafda
     steps:
@@ -224,10 +227,11 @@ jobs:
           api-level: 34
           arch: x86_64
           profile: pixel_6
-          # 37.3.10 は内蔵ブラウザがページを開いた前後で本体が落ちる回が続く（ホスト側の動画復号を切っても落ちる）。
-          # #27 の job と同じ安定版（36.1 系）に固定する
+          # 版の固定は本体の停止を防がない。2027-01-02 11:57 の集計で 36.1.9（この版）は24件中11件、37.3.10 は33件中4件で止まった
+          # 止まった行は check-28.sh が新しい端末でやり直す
           emulator-build: 13823996
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -feature -HardwareDecoder
+          # action は起動の行の末尾に & を付けるだけで終了の番号を捨てるので、起動の行の中で書き残す
+          emulator-options: ${{ env.EMULATOR_OPTIONS }} && echo 0 > ${{ env.EMULATOR_EXIT }} || echo $? > ${{ env.EMULATOR_EXIT }}
           script: ROWS="${{ matrix.row }}" bash .maestro/check-28.sh app.apk "$WORK"
 
       - name: Show why the emulator stopped
@@ -254,6 +258,8 @@ jobs:
           path: |
             ${{ env.WORK }}/results.tsv
             ${{ env.WORK }}/facts.tsv
+            ${{ env.WORK }}/emulator.tsv
+            ${{ env.WORK }}/emulator.log
             ${{ env.WORK }}/evidence.log
             ${{ env.WORK }}/net-all.log
             ${{ env.WORK }}/video

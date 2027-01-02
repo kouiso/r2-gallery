@@ -605,6 +605,7 @@ row_saver_os() {
   say "PASS 省データの対照"
 }
 
+on_row_fail() { :; } # 行が落ちた直後に呼ぶ。check-28.sh が、本体の停止かをここで見る
 run_row() {
   local name=$1 st
   say "=== $name"
@@ -617,6 +618,7 @@ run_row() {
   (set -euo pipefail; "$name")
   st=$?
   set -e
+  [ "$st" -eq 0 ] || on_row_fail
   local anr
   if device_alive; then
     anr=$(adb logcat -d | grep -c "ANR in $ID" || true)

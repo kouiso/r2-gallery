@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 復帰・失敗時の動きを確かめる（#24）。位置の保持、期限切れの署名 URL、圏外、
-# ライブラリの切り替え、再ロック。先に手元の Worker（URL_TTL_SECONDS=60）と中継が動いている事。
+# ライブラリの切り替え、再ロック。先に手元の Worker（URL_TTL_SECONDS=180）と中継が動いている事。
 # 使い方: check-24.sh <plain の APK> <版の名前> <作業ディレクトリ> <strict|record>
 # strict は期待と違えば終了コード 1。record は変更前の版の記録用で、落とさない。
 set -euo pipefail
@@ -64,11 +64,35 @@ open_photos() {
   see 'seed-.*' 60
 }
 
+# 短い復帰で署名の期限まで何秒残っていたかと、復帰の後に出た要求の種類・件数・時刻。
+# 期限は worker/src/lib/sign.ts と同じ式で、この回の最初の一覧の要求の時刻から出す（URL と署名は出さない）
+short_resume_record() {
+  local ttl
+  ttl=$(sed -n 's/^URL_TTL_SECONDS = "\([0-9]*\)".*/\1/p' "$(dirname "$0")/wrangler.maestro.toml")
+  awk -F'\t' -v start="$RUN_START" -v since="$SINCE" -v ttl="$ttl" '
+    $1 >= start && $3 ~ /^\/v1\/[^\/]+\/folders$/ && !first { first = $1 }
+    $1 >= since && !($5 in seen) {
+      seen[$5] = 1
+      if ($3 == "/v1/libraries") k = "libs"
+      else if ($3 ~ /^\/v1\/[^\/]+\/folders$/) k = "folders"
+      else if ($3 ~ /^\/(t|m|v)\//) k = "media"
+      else k = "other"
+      n[k]++
+      if (k == "libs" || k == "folders") at = at sprintf(" %s+%.1fs", k, ($1 - since) / 1000)
+    }
+    END {
+      left = first ? int((int(first / 1000 / ttl) + 2) * ttl - since / 1000) : "?"
+      printf "ttl=%s left=%ss libs=%d folders=%d media=%d other=%d%s", ttl, left, n["libs"], n["folders"], n["media"], n["other"], at
+    }
+  ' "$WORK/proxy.tsv"
+}
+
 connect_device
 adb uninstall "$ID" >/dev/null 2>&1 || true
 adb install -r "$APK" >/dev/null
 : >"$OUT"
 SINCE=0
+RUN_START=$(now_ms)
 
 launch
 open_photos || { echo "::error::写真の一覧が出ません: $(screen texts)"; exit 1; }
@@ -87,10 +111,11 @@ judge_position short-resume-position "$top" "$now"
 # 一覧とライブラリを取り直していない事を、中継を通った要求の数で見る
 req=$(requests)
 judge short-resume-no-full-reload "$req" grep -q 'libs=0 folders=0' <<<"$req"
+result short-resume-record INFO "$(short_resume_record)"
 
-# 署名 URL の期限（この確認では 60〜120 秒）を越えた復帰
+# 署名 URL の期限（この確認では 180〜360 秒）を越えた復帰
 home
-sleep 130
+sleep 370
 launch
 sleep 10
 now=$(screen names)

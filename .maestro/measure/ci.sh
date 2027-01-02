@@ -14,8 +14,8 @@ mkdir -p "$WORK"
 
 # 期限切れの確認だけ署名 URL の寿命を縮める（本番の 1 時間を待たないため）
 if [ "$MODE" = behavior ]; then
-  sed -i 's/^URL_TTL_SECONDS = .*/URL_TTL_SECONDS = "60"/' "$ROOT/.maestro/wrangler.maestro.toml"
-  grep -q '^URL_TTL_SECONDS = "60"$' "$ROOT/.maestro/wrangler.maestro.toml"
+  sed -i 's/^URL_TTL_SECONDS = .*/URL_TTL_SECONDS = "180"/' "$ROOT/.maestro/wrangler.maestro.toml"
+  grep -q '^URL_TTL_SECONDS = "180"$' "$ROOT/.maestro/wrangler.maestro.toml"
 fi
 # 手元の Worker は裏で動き続けるので、終わりに止めないとエミュレータの段が終わらない。
 # prepare.sh を別のプロセスグループで流し、グループごと止める

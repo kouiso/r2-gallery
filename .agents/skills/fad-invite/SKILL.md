@@ -101,7 +101,9 @@ Apply only the PASS rows, through this repo's route. This repo has two gates and
    `tools/app-distribute.test.mjs` (the test pins the list). Merging is what authorises the address for
    future distributions. The script compares each address with that single hash, so adding a second person
    also requires changing the comparison and its test: overwriting the value drops the owner, and appending a
-   second hash to it refuses everyone.
+   second hash to it refuses everyone. This list only governs `tools/app-distribute.sh`: the
+   `r2-flutter-build` workflow that ships releases does not read it and sets its own recipient, so a second
+   person receives those releases only after that workflow is changed too.
 2. FAD tester record: these commands affect the whole Firebase project, not one app.
    Confirm that the person's approval covers that scope before running either command after the PR merges:
    - Add: `pnpm dlx firebase-tools appdistribution:testers:add <addr> --project r2-gallery-c0ca`

@@ -528,33 +528,47 @@ class PlaybackSession extends ChangeNotifier {
       if (!accepted) {
         pipPending = false;
         final permitted = await _pipPermitted();
-        pipSettingsNeeded = !permitted;
-        message = permitted
-            ? '小窓再生はこの端末または設定では利用できません'
-            : '端末の設定で、このアプリの小窓表示が許可されていません';
-        if (!mayPlayHere) await pause();
+        // 画面が消えている間は pause すると再開の印が消え、戻れば続きを再生するので文言も出さない。
+        if (!_hiddenAndSilenced) {
+          pipSettingsNeeded = !permitted;
+          message = permitted
+              ? '小窓再生はこの端末または設定では利用できません'
+              : '端末の設定で、このアプリの小窓表示が許可されていません';
+          if (!mayPlayHere) await pause();
+        }
       }
       // 開始通知が来ない場合は待機状態を残さず、背景再生の方針へ戻す。
       _pipExitTimer?.cancel();
-      if (accepted) {
-        _pipExitTimer = Timer(_pipStartWait, () {
-          if (!live || !pipPending) return;
-          pipPending = false;
-          message = '小窓を開始できませんでした';
-          unawaited(_port.exitPip(this));
-          if (!mayPlayHere) unawaited(pause());
-          _notify();
-        });
-      }
+      if (accepted) _startPipTimeout();
       _notify();
       return accepted;
     } catch (_) {
       pipPending = false;
-      message = '小窓を開始できませんでした';
-      if (!mayPlayHere) await pause();
+      if (!_hiddenAndSilenced) {
+        message = '小窓を開始できませんでした';
+        if (!mayPlayHere) await pause();
+      }
       if (live) _notify();
       return false;
     }
+  }
+
+  bool get _hiddenAndSilenced => _unseen && !mayPlayHere;
+
+  void _startPipTimeout() {
+    _pipExitTimer = Timer(_pipStartWait, () {
+      if (!live || !pipPending) return;
+      // 見えていない間に閉じると native がアプリの画面ごと終えるので、見えるまで数え直す。
+      if (_unseen) {
+        _startPipTimeout();
+        return;
+      }
+      pipPending = false;
+      message = '小窓を開始できませんでした';
+      unawaited(_port.exitPip(this));
+      if (!mayPlayHere) unawaited(pause());
+      _notify();
+    });
   }
 
   Future<bool> _pipPermitted() async {

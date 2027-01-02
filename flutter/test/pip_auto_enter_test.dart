@@ -347,6 +347,83 @@ void main() {
       await session.close();
     });
 
+    test('画面が消えている間に小窓を断られても、戻れば続きから再生する', () async {
+      final port = _SlowPip()..refuse = true;
+      final video = FakeVideo();
+      final session = _make(port, video);
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      final entered = session.enterPip(_rect);
+      await Future<void>.delayed(Duration.zero);
+      await _send(session, [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]);
+      port.answer.complete();
+      expect(await entered, isFalse);
+      expect(video.value.isPlaying, isFalse);
+      await _send(session, [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]);
+      expect(video.value.isPlaying, isTrue);
+      expect(session.message, isNull);
+      await session.close();
+    });
+
+    testWidgets('小窓の開始通知が画面の消えた間に遅れても、小窓は閉じない', (tester) async {
+      final port = FakePlaybackPort();
+      final video = FakeVideo();
+      final session = _make(port, video);
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      await session.enterPip(_rect);
+      await _send(session, [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]);
+      await tester.pump(const Duration(seconds: 4));
+      expect(port.exits, 0);
+      expect(session.pipPending, isTrue);
+      session.pipChanged(true);
+      await _send(session, [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+      ]);
+      await session.play();
+      expect(video.value.isPlaying, isTrue);
+      expect(port.exits, 0);
+      await session.close();
+    });
+
+    testWidgets('小窓の開始通知が来ないまま画面が見えたら、待ちを終える', (tester) async {
+      final port = FakePlaybackPort();
+      final session = _make(port, FakeVideo());
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      await session.enterPip(_rect);
+      await _send(session, [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]);
+      await tester.pump(const Duration(seconds: 4));
+      await _send(session, [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+      ]);
+      await tester.pump(const Duration(seconds: 4));
+      expect(session.pipPending, isFalse);
+      expect(port.exits, 1);
+      await session.close();
+    });
+
     test('画面が消えて戻るまでの通知が続けて届いても、戻れば再生を続ける', () async {
       final video = FakeVideo();
       final session = _make(FakePlaybackPort(), video);

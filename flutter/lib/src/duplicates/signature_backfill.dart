@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../api/client.dart';
 import '../api/models.dart';
+import '../diag/error_label.dart';
 import 'signature_source.dart';
 
 /// 照合の進み具合。[done] は署名か失敗の印を作り終えた件数（送るのに失敗した物は数え直す）
@@ -241,7 +242,7 @@ class SignatureBackfill {
         _deferred.add(t.key);
       case SignatureOutcomeKind.error:
         _errors.add(t.key);
-        debugPrint('signature failed: ${t.key}: ${out.error}');
+        debugPrint('signature failed: ${errorLabel(out.error)}');
     }
     _notify();
   }
@@ -300,7 +301,7 @@ class SignatureBackfill {
 
   /// 送れなかった分は作っていない扱いに戻し、次の周回で作り直す（Worker には届いていないので）
   void _unsent(List<SignatureUpload> batch, Object e) {
-    debugPrint('signature post failed (${batch.length}): $e');
+    debugPrint('signature post failed (${batch.length}): ${errorLabel(e)}');
     for (final u in batch) {
       _done.remove(u.key);
       _failed.remove(u.key);

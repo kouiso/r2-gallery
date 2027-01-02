@@ -33,10 +33,10 @@ class PlatformPlayerSystem implements PlayerSystem {
       final v = await _ch.invokeMethod<T>(method, arg);
       return v;
     } on PlatformException catch (e) {
-      debugPrint('player $method failed: $e');
+      debugPrint('player $method failed: ${e.runtimeType}');
       return null;
     } on MissingPluginException catch (e) {
-      debugPrint('player $method missing: $e');
+      debugPrint('player $method missing: ${e.runtimeType}');
       return null;
     }
   }

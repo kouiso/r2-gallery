@@ -106,7 +106,7 @@ abstract class _RawListingCache implements ListingCache {
       if (raw == null) return null;
       return CachedListing.fromJson(jsonDecode(raw));
     } on Object catch (e) {
-      debugPrint('listing cache read failed: $e');
+      debugPrint('listing cache read failed: ${e.runtimeType}');
       return null;
     }
   }
@@ -116,7 +116,7 @@ abstract class _RawListingCache implements ListingCache {
     try {
       await writeRaw(scope.id, jsonEncode(listing.toJson()));
     } on Object catch (e) {
-      debugPrint('listing cache write failed: $e');
+      debugPrint('listing cache write failed: ${e.runtimeType}');
     }
   }
 
@@ -125,7 +125,7 @@ abstract class _RawListingCache implements ListingCache {
     try {
       await clearRaw();
     } on Object catch (e) {
-      debugPrint('listing cache clear failed: $e');
+      debugPrint('listing cache clear failed: ${e.runtimeType}');
     }
   }
 }

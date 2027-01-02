@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../api/models.dart';
 import '../diag/error_details.dart';
+import '../diag/error_label.dart';
 import '../state/app_state.dart';
 import '../state/write_guard.dart';
 import '../ui/write_guard_notice.dart';
@@ -182,7 +183,7 @@ class MediaController extends ChangeNotifier implements SelectionSurface {
               ? '$queued件をオフライン保存に追加しました'
               : 'オフライン保存済みです')));
     } on Exception catch (e) {
-      debugPrint('offline save failed: $e');
+      debugPrint('offline save failed: ${errorLabel(e)}');
       messenger.showSnackBar(
         SnackBar(content: Text(ErrorDetails.compose('オフライン保存に追加できませんでした', e))),
       );

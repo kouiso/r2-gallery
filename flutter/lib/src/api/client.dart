@@ -6,6 +6,9 @@ import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 
+import '../diag/api_trace.dart';
+import '../diag/error_label.dart';
+import '../diag/trace.dart';
 import 'models.dart';
 import 'review_meta.dart';
 
@@ -35,28 +38,22 @@ class TooLargeError implements Exception {
   String toString() => 'response exceeds $limit bytes';
 }
 
-bool _isDisconnect(Object? e) =>
-    e is SocketException || e is HttpException || e is TimeoutException;
-
-/// [ApiError.kind] に入れる失敗の種類。Dio は送受信の途中の切断も、証明書の誤りや壊れた応答も
-/// unknown にまとめるので、切断だけは通信断の種類に寄せて呼び手が待てるようにする。
-String dioErrorKind(DioException e) =>
-    e.type == DioExceptionType.unknown && _isDisconnect(e.error)
-        ? DioExceptionType.connectionError.name
-        : e.type.name;
-
 /// worker API クライアント。KMP版 ApiClient.kt と同等のエンドポイント群。
 class ApiClient {
   /// [dio] と [retryDelay] はテストで通信を差し替え・待ち時間を縮めるための口。
-  ApiClient({Dio? dio, this.retryDelay = const Duration(milliseconds: 300)})
-      : _dio = dio ??
+  ApiClient({Dio? dio, this.retryDelay = const Duration(milliseconds: 300), ApiTracePolicy? tracePolicy})
+      : tracePolicy = tracePolicy ?? ApiTracePolicy(),
+        _dio = dio ??
             Dio(BaseOptions(
               connectTimeout: const Duration(seconds: 15),
               // 大きい動画をワーカー越しにPUTする経路があるので受け側は長めに取る
               receiveTimeout: const Duration(minutes: 5),
               sendTimeout: const Duration(minutes: 5),
-            ));
+            )) {
+    _dio.interceptors.add(ApiTraceInterceptor(() => conn?.endpoint, this.tracePolicy));
+  }
 
+  final ApiTracePolicy tracePolicy;
   Connection? conn;
 
   final Dio _dio;
@@ -88,7 +85,7 @@ class ApiClient {
     }
     // 応答を流しで読む途中の切断は Dio に包まれずに来る。種類が無いと呼び手が通信断と見分けられない
     throw ApiError(0, e.toString(),
-        kind: _isDisconnect(e) ? DioExceptionType.connectionError.name : null);
+        kind: isDisconnectError(e) ? DioExceptionType.connectionError.name : null);
   }
 
   String _lib(String id) => '/v1/${Uri.encodeComponent(id)}';
@@ -112,22 +109,34 @@ class ApiClient {
   // 使い切っていて再送できず、POST は二重実行になり得るので、ここには載せない
   Future<T> _get<T>(String path, T Function(Response r) read,
       {Map<String, dynamic>? query}) async {
+    // 再試行は同じ操作の続きなので、Worker 側で一連の試行として辿れるよう ID は変えない
+    var trace = newTraceId();
     for (var attempt = 0;; attempt++) {
       try {
         final res = await _dio.get('${conn!.endpoint}$path',
-            options: _auth(), queryParameters: query);
+            options: _auth({'x-r2g-trace-id': trace}), queryParameters: query);
+        final effective = res.requestOptions.extra['r2gTrace'];
+        if (effective is String) trace = effective;
         return read(res);
       } catch (e) {
+        if (e is DioException) {
+          final effective = e.response?.requestOptions.extra['r2gTrace'];
+          // web の互換確認では最初の送信へ ID を載せられない。Worker が返した ID を
+          // 次の再試行へ使い、失敗とやり直しを同じ記録へ寄せる
+          if (effective is String) trace = effective;
+        }
         if (attempt >= _maxRetries || !_isTransient(e)) throw _toApiError(e);
         await Future<void>.delayed(retryDelay);
       }
     }
   }
 
-  Future<T> _post<T>(String path, Object? body, T Function(Response r) read) async {
+  Future<T> _post<T>(String path, Object? body, T Function(Response r) read,
+      {String? trace}) async {
     try {
       final res = await _dio.post('${conn!.endpoint}$path',
-          data: body, options: _auth());
+          data: body,
+          options: _auth({'x-r2g-trace-id': ?trace}));
       return read(res);
     } catch (e) {
       throw _toApiError(e);
@@ -139,7 +148,13 @@ class ApiClient {
     try {
       final res = await _dio.get(
         '${endpoint.replaceAll(RegExp(r'/+$'), '')}/v1/libraries',
-        options: Options(headers: {'Authorization': 'Bearer ${token.trim()}'}),
+        options: Options(
+          headers: {
+            'Authorization': 'Bearer ${token.trim()}',
+            'x-r2g-trace-id': newTraceId(),
+          },
+          extra: {'r2gTraceEndpoint': endpoint},
+        ),
       );
       return res.statusCode != null && res.statusCode! < 400;
     } catch (_) {
@@ -153,7 +168,13 @@ class ApiClient {
     try {
       final res = await _dio.get(
         '${endpoint.replaceAll(RegExp(r'/+$'), '')}/v1/libraries',
-        options: Options(headers: {'Authorization': 'Bearer ${token.trim()}'}),
+        options: Options(
+          headers: {
+            'Authorization': 'Bearer ${token.trim()}',
+            'x-r2g-trace-id': newTraceId(),
+          },
+          extra: {'r2gTraceEndpoint': endpoint},
+        ),
       );
       final n = ((res.data is Map ? res.data['libraries'] : null) as List?)
           ?.length;
@@ -581,26 +602,47 @@ class ApiClient {
   /// サムネを PUT する。画像は JPEG、動画は WEBP で作るので、表記は中身から決める。
   Future<void> putThumb(String libId, String key, Uint8List bytes) async {
     final type = thumbContentType(bytes);
+    // 形式を変えて出し直す再試行も同じ操作なので、Worker 側では同じ ID で辿る
+    var trace = newTraceId();
+    void adopt(String? effective) {
+      if (effective != null) trace = effective;
+    }
+
     try {
-      await _putThumb(libId, key, bytes, type);
+      await _putThumb(libId, key, bytes, type,
+          trace: trace, onEffectiveTrace: adopt);
     } on ApiError catch (e) {
       // webp しか受けん前の worker がまだ動いとる間は、これまでどおり webp の札で送る。
       // 今の worker は札より中身で形式を記録するので、どちらに当たっても保存は正しくなる
       if (e.status != 415 || type != 'image/jpeg') rethrow;
-      await _putThumb(libId, key, bytes, 'image/webp');
+      await _putThumb(libId, key, bytes, 'image/webp',
+          trace: trace, onEffectiveTrace: adopt);
     }
   }
 
   Future<void> _putThumb(
-      String libId, String key, Uint8List bytes, String contentType) async {
+      String libId, String key, Uint8List bytes, String contentType,
+      {String? trace, void Function(String?)? onEffectiveTrace}) async {
+    void adopt(RequestOptions options) {
+      final effective = options.extra['r2gTrace'];
+      onEffectiveTrace?.call(effective is String ? effective : null);
+    }
+
     try {
-      await _dio.put(
+      final res = await _dio.put(
         '${conn!.endpoint}${_lib(libId)}/thumb?key=${Uri.encodeQueryComponent(key)}',
         data: Stream.fromIterable([bytes]),
-        options: _auth(
-            {'Content-Type': contentType, 'Content-Length': bytes.length}),
+        options: _auth({
+          'Content-Type': contentType,
+          'Content-Length': bytes.length,
+          'x-r2g-trace-id': ?trace,
+        }),
       );
+      adopt(res.requestOptions);
     } catch (e) {
+      // web の互換確認では最初の送信へ ID を載せられない。形式を変えて出し直す
+      // 再試行では、Worker が返した ID を同じ操作の ID として使う
+      if (e is DioException && e.response != null) adopt(e.response!.requestOptions);
       throw _toApiError(e);
     }
   }
@@ -678,24 +720,33 @@ class ApiClient {
 
   // ---- multipart (大きいファイル用) ----
 
-  Future<String> _multipartCreate(String libId, String key, String contentType) {
+  Future<({String uploadId, String? trace})> _multipartCreate(
+      String libId, String key, String contentType,
+      {String? trace}) {
     return _post('${_lib(libId)}/objects/multipart',
-        {'key': key, 'contentType': contentType},
-        (r) => (r.data['uploadId'] as String?) ?? '');
+        {'key': key, 'contentType': contentType}, (r) {
+      final effective = r.requestOptions.extra['r2gTrace'];
+      return (
+        uploadId: (r.data['uploadId'] as String?) ?? '',
+        trace: effective is String ? effective : null,
+      );
+    }, trace: trace);
   }
 
   Future<void> _multipartComplete(String libId, String key, String uploadId,
-      List<Map<String, dynamic>> parts, {int? expectedSize}) {
+      List<Map<String, dynamic>> parts, {int? expectedSize, String? trace}) {
     return _post('${_lib(libId)}/objects/multipart/complete',
         {'key': key, 'uploadId': uploadId, 'parts': parts}, (r) {
       if (expectedSize != null) _verifyStoredObject(r.data, key, expectedSize);
-    });
+    }, trace: trace);
   }
 
   /// 続きから送る呼び手向けの完了。保存された大きさが [size] と違えば [unverifiedUpload]。
   Future<void> completeMultipartVerified(String libId, String key,
-          String uploadId, List<Map<String, dynamic>> parts, int size) =>
-      _multipartComplete(libId, key, uploadId, parts, expectedSize: size);
+          String uploadId, List<Map<String, dynamic>> parts, int size,
+          {String? trace}) =>
+      _multipartComplete(libId, key, uploadId, parts,
+          expectedSize: size, trace: trace);
 
   /// 大きいファイルは multipart で分割アップ（R2 の最小パート 5MB に合わせる）。
   Future<void> putLargeObject(
@@ -765,7 +816,13 @@ class ApiClient {
     bool verifyStorage = false,
   }) async {
     const partSize = 8 * 1024 * 1024;
-    final uploadId = await _multipartCreate(libId, key, contentType);
+    var operationTrace = newTraceId();
+    final created =
+        await _multipartCreate(libId, key, contentType, trace: operationTrace);
+    final uploadId = created.uploadId;
+    // web の互換確認では create へ ID を載せられない。Worker が返した ID を
+    // part・complete・abort へ使い、1回のアップロードを同じ記録に寄せる
+    operationTrace = created.trace ?? operationTrace;
     final parts = <Map<String, dynamic>>[];
     var sent = 0;
     try {
@@ -782,6 +839,7 @@ class ApiClient {
             options: _auth({
               'Content-Type': 'application/octet-stream',
               'Content-Length': chunk.length,
+              'x-r2g-trace-id': operationTrace,
             }),
             cancelToken: cancelToken,
           );
@@ -796,14 +854,15 @@ class ApiClient {
         onProgress?.call(sent, total);
       }
       await _multipartComplete(libId, key, uploadId, parts,
-          expectedSize: verifyStorage ? total : null);
+          expectedSize: verifyStorage ? total : null, trace: operationTrace);
     } catch (_) {
       try {
         await _post('${_lib(libId)}/objects/multipart/abort',
-            {'key': key, 'uploadId': uploadId}, (r) => r.data);
+            {'key': key, 'uploadId': uploadId}, (r) => r.data,
+            trace: operationTrace);
       } catch (abortError) {
         // 呼び出し側に返すのは元の失敗。abort の失敗は残骸が残ったことだけ記録する
-        debugPrint('multipart abort failed for $key: $abortError');
+        debugPrint('multipart abort failed: ${errorLabel(abortError)}');
       }
       rethrow;
     }

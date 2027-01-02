@@ -1,6 +1,7 @@
 import { IMAGE_EXT, MEDIA_EXT, SYSTEM_PREFIX, TRASH_PREFIX, VIDEO_EXT } from "./const";
 import type { Env } from "./env";
 import { libraries } from "./env";
+import { errorLabel, StoreError } from "./trace";
 
 /**
  * ライブラリの中身の索引。
@@ -147,7 +148,7 @@ export async function journalBestEffort(
       await env.META.put(key, body, { httpMetadata: { contentType: "application/json" } });
       return;
     } catch (e) {
-      if (attempt === 2) console.error("catalog_journal_failed", lib, e);
+      if (attempt === 2) console.error("catalog_journal_failed", lib, errorLabel(e));
     }
   }
   // WHY: 追記が書けないと在る物が一覧から欠ける。応答の後に間をあけてやり直し、
@@ -329,7 +330,7 @@ export async function rebuildAllCatalogs(env: Env): Promise<void> {
     try {
       await rebuildCatalog(env, lib.id, bucket);
     } catch (e) {
-      console.error("catalog_rebuild_failed", lib.id, e);
+      console.error("catalog_rebuild_failed", lib.id, errorLabel(e));
     }
   }
 }
@@ -632,7 +633,7 @@ export async function loadCatalog(
   const maxAge = maxAgeMs(env);
   const startBackground = () => {
     const work = rebuildInBackground(env, lib, bucket).catch((e) =>
-      console.error("catalog_rebuild_failed", lib, e),
+      console.error("catalog_rebuild_failed", lib, errorLabel(e)),
     );
     if (opts.ctx) opts.ctx.waitUntil(work);
   };
@@ -646,7 +647,7 @@ export async function loadCatalog(
       if (!got || got === "backlog" || Date.now() - got.state.startedAt > maxAge) background();
       return got && got !== "backlog" ? toCatalog(got.state) : null;
     } catch (e) {
-      console.error("catalog_unavailable", lib, e);
+      console.error("catalog_unavailable", lib, errorLabel(e));
       return null;
     }
   }
@@ -660,7 +661,7 @@ export async function loadCatalog(
     // この時だけ作り直しは始める（走査の重い読み出しは始まらず、重ならない）
     startBackground();
     const snap = await fetchSnapshot(env, lib, mem.get(lib));
-    if (!snap) throw new Error("catalog_unavailable");
+    if (!snap) throw new StoreError("catalog_unavailable");
     mem.set(lib, snap);
     return toCatalog(snap, false);
   }
@@ -671,13 +672,13 @@ export async function loadCatalog(
     } catch (e) {
       // 作り直しが落ちても、残っている索引と追記で答えて一覧を止めない。
       // 揃いは裏のやり直しと日次の cron で取り戻す
-      console.error("catalog_rebuild_failed", lib, e);
+      console.error("catalog_rebuild_failed", lib, errorLabel(e));
       background();
     }
     composed = (await compose(env, lib, true)) as Composed | null;
   } else if (age > maxAge || composed.journal > JOURNAL_COMPACT_AT) {
     background();
   }
-  if (!composed) throw new Error("catalog_unavailable");
+  if (!composed) throw new StoreError("catalog_unavailable");
   return toCatalog(composed.state);
 }

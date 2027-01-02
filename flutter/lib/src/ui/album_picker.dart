@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../api/client.dart';
 import '../api/models.dart';
 import '../diag/error_details.dart';
+import '../diag/error_label.dart';
 import '../state/app_state.dart';
 import '../state/write_guard.dart';
 import 'write_guard_notice.dart';
@@ -75,7 +76,7 @@ Future<List<Album>> writableAlbums(ApiClient api, String lib) async {
     return all.where((a) => a.id != otherAlbumId && !a.readOnly).toList();
   } on Exception catch (e) {
     // 一覧が取れなくても新規作成はできるので、空の一覧で続ける（KMP 版と同じ）
-    debugPrint('albums load failed: $e');
+    debugPrint('albums load failed: ${errorLabel(e)}');
     return const [];
   }
 }
@@ -150,7 +151,7 @@ class _AlbumPickerDialogState extends State<AlbumPickerDialog> {
     final done = widget.onPick(albumId, newTitle).then<String?>((_) => null,
         onError: (Object e) {
       if (e is! Exception) throw e;
-      debugPrint('album add failed: $e');
+      debugPrint('album add failed: ${errorLabel(e)}');
       return ErrorDetails.compose(failure, e);
     });
     Navigator.of(context).pop(AlbumPickOutcome(done));

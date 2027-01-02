@@ -41,7 +41,7 @@ class FileTransferLedger implements TransferLedger {
     try {
       dir = await _d();
     } on Exception catch (e) {
-      debugPrint('transfer ledger dir unavailable: $e');
+      debugPrint('transfer ledger dir unavailable: ${e.runtimeType}');
       return rows;
     }
     await for (final f in dir.list()) {
@@ -52,7 +52,7 @@ class FileTransferLedger implements TransferLedger {
         try {
           await f.delete();
         } on Exception catch (e) {
-          debugPrint('transfer ledger tmp not removed: $e');
+          debugPrint('transfer ledger tmp not removed: ${e.runtimeType}');
         }
         continue;
       }
@@ -66,11 +66,11 @@ class FileTransferLedger implements TransferLedger {
         }
       } on Exception catch (e) {
         // 壊れた行のファイルは戻せないので消して飛ばす
-        debugPrint('transfer ledger row unreadable: $e');
+        debugPrint('transfer ledger row unreadable: ${e.runtimeType}');
         try {
           await f.delete();
         } on Exception catch (e2) {
-          debugPrint('transfer ledger broken row not removed: $e2');
+          debugPrint('transfer ledger broken row not removed: ${e2.runtimeType}');
         }
       }
     }

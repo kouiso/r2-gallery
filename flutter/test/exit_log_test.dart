@@ -83,6 +83,10 @@ void main() {
         final j = jsonDecode(line.substring('r2g.exit '.length));
         expect(j.containsKey('trace'), isFalse);
         expect(j['reasonName'], 'CRASH');
+        expect(j['v'], 1);
+        expect(j['src'], 'app');
+        expect(j['ev'], 'exit');
+        expect(j['at'], j['timestamp']);
       }
     } finally {
       debugPrint = prevPrint;

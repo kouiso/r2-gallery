@@ -20,6 +20,7 @@ import {
 import { HttpError, json, readJson } from "../lib/http";
 import { moveObject } from "../lib/objects";
 import { loadIndex, mediaFor, mutateAlbums } from "../lib/store";
+import { errorLabel } from "../lib/trace";
 
 type Ctx = Pick<ExecutionContext, "waitUntil"> | undefined;
 
@@ -58,7 +59,7 @@ export async function handleDuplicateScan(env: Env, lib: string, ctx: Ctx): Prom
         return dropped;
       });
     } catch (e) {
-      console.error("hash_prune_failed", lib, e);
+      console.error("hash_prune_failed", lib, errorLabel(e));
     }
   }
   return json({ pending: r.pending, hashed: r.hashed, skipped: r.skipped });

@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import '../api/client.dart';
 import '../api/models.dart';
 import '../diag/error_details.dart';
+import '../diag/error_label.dart';
 import '../offline/offline_store.dart';
 import '../state/pairing.dart';
 import '../store/kv.dart';
@@ -497,7 +498,7 @@ class TransferQueue extends ChangeNotifier {
       }
     } catch (e) {
       // 書けなかった行を落とすと退避済みでも再起動で消える。転送とは別に書き直す
-      debugPrint('transfer ledger not saved: $e');
+      debugPrint('transfer ledger not saved: ${e.runtimeType}');
       _scheduleLedgerRetry(t);
     }
   }
@@ -519,7 +520,7 @@ class TransferQueue extends ChangeNotifier {
       await _secrets.set(connsKey, jsonEncode(_conns));
       _connsDirty = false;
     } catch (e) {
-      debugPrint('transfer conns not saved: $e');
+      debugPrint('transfer conns not saved: ${e.runtimeType}');
     }
   }
 
@@ -529,7 +530,7 @@ class TransferQueue extends ChangeNotifier {
     try {
       await _restoreLedger();
     } on Exception catch (e) {
-      debugPrint('transfer ledger not restored: $e');
+      debugPrint('transfer ledger not restored: ${e.runtimeType}');
     }
     _restored.complete();
     _changed();
@@ -543,7 +544,7 @@ class TransferQueue extends ChangeNotifier {
     try {
       raw = await _legacyLedger.read();
     } catch (e) {
-      debugPrint('transfer legacy ledger unreadable: $e');
+      debugPrint('transfer legacy ledger unreadable: ${e.runtimeType}');
       return;
     }
     if (raw == null || raw == '[]') return;
@@ -551,7 +552,7 @@ class TransferQueue extends ChangeNotifier {
     try {
       decoded = jsonDecode(raw);
     } on FormatException catch (e) {
-      debugPrint('transfer legacy ledger unreadable: $e');
+      debugPrint('transfer legacy ledger unreadable: ${e.runtimeType}');
       return;
     }
     if (decoded is! List) return;
@@ -566,13 +567,13 @@ class TransferQueue extends ChangeNotifier {
       try {
         await _ledger.writeRow(id, jsonEncode(e));
       } catch (err) {
-        debugPrint('transfer ledger migration row failed: $err');
+        debugPrint('transfer ledger migration row failed: ${err.runtimeType}');
       }
     }
     try {
       await _legacyLedger.write('[]');
     } catch (e) {
-      debugPrint('transfer legacy ledger not cleared: $e');
+      debugPrint('transfer legacy ledger not cleared: ${e.runtimeType}');
     }
   }
 
@@ -589,7 +590,7 @@ class TransferQueue extends ChangeNotifier {
         }
       }
     } catch (e) {
-      debugPrint('transfer conns unreadable: $e');
+      debugPrint('transfer conns unreadable: ${e.runtimeType}');
     }
     await _migrateLegacy();
     final restored = <TransferTask>[];
@@ -614,7 +615,7 @@ class TransferQueue extends ChangeNotifier {
         if (f is File && !keep.contains(f.path)) await f.delete();
       }
     } on Exception catch (e) {
-      debugPrint('transfer stage sweep skipped: $e');
+      debugPrint('transfer stage sweep skipped: ${e.runtimeType}');
     }
     // 旧 file_picker の写しはピッカーの置き場に残り続ける。どの行も指さない物は消す（決めた事 12）
     try {
@@ -628,7 +629,7 @@ class TransferQueue extends ChangeNotifier {
         }
       }
     } on Exception catch (e) {
-      debugPrint('picker cache sweep skipped: $e');
+      debugPrint('picker cache sweep skipped: ${e.runtimeType}');
     }
     // どの行も使っていない接続は表から外す
     final used = {for (final t in restored) ?t.connEndpoint};
@@ -641,7 +642,7 @@ class TransferQueue extends ChangeNotifier {
         await _secrets.set(connsKey, jsonEncode(_conns));
         _connsDirty = false;
       } catch (e) {
-        debugPrint('transfer conns not saved: $e');
+        debugPrint('transfer conns not saved: ${e.runtimeType}');
       }
     }
     _pumpStage();
@@ -868,7 +869,7 @@ class TransferQueue extends ChangeNotifier {
     try {
       return await uriTaker(uri);
     } on Exception catch (e) {
-      debugPrint('persisted uri permission not taken: $e');
+      debugPrint('persisted uri permission not taken: ${e.runtimeType}');
       return false;
     }
   }
@@ -1046,7 +1047,7 @@ class TransferQueue extends ChangeNotifier {
       released = await uriReleaser(uri);
     } on Exception catch (e) {
       // 返し損ねても転送は進む。OS が上限に達した時に古い権利から掃除される
-      debugPrint('persisted uri permission not released: $e');
+      debugPrint('persisted uri permission not released: ${e.runtimeType}');
       return;
     }
     if (!released) return;
@@ -1318,7 +1319,7 @@ class TransferQueue extends ChangeNotifier {
         await api.multipartAbort(t.lib, key, id);
       }
     } on ApiError catch (e) {
-      debugPrint('stale multipart not aborted: $e');
+      debugPrint('stale multipart not aborted: ${errorLabel(e)}');
     }
   }
 
@@ -1354,7 +1355,7 @@ class TransferQueue extends ChangeNotifier {
       if (!_forThisConn(t)) return;
       if (thumb != null && thumb.isNotEmpty) await api.putThumb(t.lib, key, thumb);
     } catch (e) {
-      debugPrint('upload thumb skipped: $e');
+      debugPrint('upload thumb skipped: ${errorLabel(e)}');
     }
   }
 
@@ -1372,7 +1373,7 @@ class TransferQueue extends ChangeNotifier {
       t.albumAdded = true;
       t.albumError = null;
     } on Exception catch (e) {
-      debugPrint('album attach failed: $e');
+      debugPrint('album attach failed: ${errorLabel(e)}');
       t.albumError = ErrorDetails.compose('アルバムへの追加だけ失敗しました', e);
     }
   }
@@ -1469,10 +1470,10 @@ class TransferQueue extends ChangeNotifier {
           .timeout(stagedDeleteTimeout);
     } on FileSystemException catch (e) {
       // 消し損ねても次の起動時の掃除で消える
-      debugPrint('staged upload not removed: $e');
+      debugPrint('staged upload not removed: ${e.runtimeType}');
     } on TimeoutException {
       // 残ったファイルは次の起動時の掃除に任せる
-      debugPrint('staged upload delete timed out: $p');
+      debugPrint('staged upload delete timed out');
     }
   }
 
@@ -1606,7 +1607,7 @@ class TransferQueue extends ChangeNotifier {
         await api.multipartAbort(t.lib, key, uploadId);
       } on ApiError catch (e) {
         // 片付け損ねたセッションは R2 側の期限で消える
-        debugPrint('multipart not aborted: $e');
+        debugPrint('multipart not aborted: ${errorLabel(e)}');
       }
     }
   }

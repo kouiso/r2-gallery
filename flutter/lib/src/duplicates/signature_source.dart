@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../api/client.dart';
 import '../api/models.dart';
+import '../diag/error_label.dart';
 import '../ui/media_tile.dart';
 import '../upload/image_thumb.dart';
 import '../upload/thumbs.dart' show maxThumbSourceBytes;
@@ -147,7 +148,7 @@ class ApiSignatureSource implements SignatureSource {
         bytes = await _cachedIfCurrent(url, t.thumbEtag);
       } on Object catch (e) {
         // 置き場が壊れていても通信で取れば済む
-        debugPrint('signature cache read failed: ${t.key}: $e');
+        debugPrint('signature cache read failed: ${e.runtimeType}');
       }
     }
     if (bytes == null || bytes.isEmpty) {
@@ -180,7 +181,7 @@ class ApiSignatureSource implements SignatureSource {
         current = await _thumbVersion(url);
       } on Object catch (e) {
         // 版を確かめられない時は置き場を使わず取り直す
-        debugPrint('signature thumb version check failed: $url: $e');
+        debugPrint('signature thumb version check failed: ${errorLabel(e)}');
         return null;
       }
     }
@@ -213,7 +214,7 @@ class ApiSignatureSource implements SignatureSource {
       try {
         await api.putThumb(t.item.lib ?? lib, t.key, jpeg);
       } on Object catch (e) {
-        debugPrint('signature thumb put failed: ${t.key}: $e');
+        debugPrint('signature thumb put failed: ${errorLabel(e)}');
       }
     }
     // 置いたサムネと同じバイト列から作る。原本を直接数えると、後で他の端末がサムネから作った署名とずれる

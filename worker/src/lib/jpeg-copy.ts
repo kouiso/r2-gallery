@@ -1,5 +1,6 @@
 import { JPEG_COPY_EXT } from "./const";
 import type { Env } from "./env";
+import { errorLabel } from "./trace";
 
 // 自前の最小の型にする。理由: 試験の偽物を同じ型で書ける。Cloudflare の Workers の型定義パッケージの型名に依らない
 export interface ImagesChain {
@@ -38,7 +39,7 @@ export async function jpegCopy(
     if (buf.length < 3 || buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) return null;
     return buf;
   } catch (e) {
-    console.error("jpeg_copy_failed", src.key, e);
+    console.error("jpeg_copy_failed", errorLabel(e));
     return null;
   }
 }

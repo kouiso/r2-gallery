@@ -67,6 +67,14 @@ import { bucketFor } from "./lib/env";
 import { rebuildAllCatalogs } from "./lib/catalog";
 import { ALLOWED_METHODS, corsHeaders, HttpError, isAuthorized, json } from "./lib/http";
 import { purgeTrash } from "./lib/objects";
+import {
+  TRACE_HEADER,
+  errorLabel,
+  traceErrorCode,
+  traceIdFrom,
+  traceLog,
+  tracePath,
+} from "./lib/trace";
 import { handleDuplicates, handleDuplicateScan, handleObjectsCheck } from "./routes/duplicates";
 import { handleMedia } from "./routes/media";
 import {
@@ -106,15 +114,12 @@ import {
 export type { Env } from "./lib/env";
 export { forbiddenHost } from "./lib/import";
 
-const app = new Hono<{ Bindings: Env }>();
+const app = new Hono<{ Bindings: Env; Variables: { trace: string } }>();
 
-app.onError((e) => {
+app.onError((e, c) => {
   if (e instanceof HttpError) return json({ error: e.code }, e.status);
-  console.error("unhandled", e instanceof Error ? e.message : String(e));
-  return json(
-    { error: "internal", detail: e instanceof Error ? `${e.name}: ${e.message}` : String(e) },
-    500,
-  );
+  console.error("unhandled", c.get("trace"), errorLabel(e));
+  return json({ error: "internal", detail: errorLabel(e) }, 500);
 });
 app.notFound(() => json({ error: "not_found" }, 404));
 
@@ -127,6 +132,47 @@ app.use("*", async (c, next) => {
     return json({ error: "method" }, 405);
   }
   return next();
+});
+
+// 1回の API 呼び出しをアプリ側の `r2g.perf` と結ぶ記録。key は query/body にあるので path だけを残す。
+app.use("*", async (c, next) => {
+  const trace = traceIdFrom(c.req.raw);
+  c.set("trace", trace);
+  const started = Date.now();
+  let status: number;
+  let error: string | undefined;
+  try {
+    await next();
+    status = c.res.status;
+  } catch (e) {
+    status = e instanceof HttpError ? e.status : 500;
+    error = e instanceof HttpError ? traceErrorCode(e.code) : "internal";
+    traceLog("http", {
+      trace,
+      method: c.req.method,
+      path: tracePath(new URL(c.req.url).pathname),
+      status,
+      ms: Date.now() - started,
+      error,
+    });
+    throw e;
+  }
+  c.header(TRACE_HEADER, trace);
+  if (status >= 400) {
+    const body = (await c.res
+      .clone()
+      .json()
+      .catch(() => null)) as { error?: unknown } | null;
+    if (typeof body?.error === "string") error = traceErrorCode(body.error);
+  }
+  traceLog("http", {
+    trace,
+    method: c.req.method,
+    path: tracePath(new URL(c.req.url).pathname),
+    status,
+    ms: Date.now() - started,
+    ...(error ? { error } : {}),
+  });
 });
 
 // Public routes: signed media/thumb and health — no bearer needed.
@@ -253,7 +299,9 @@ app.put("/v1/:lib/thumb", (c) =>
 );
 app.post("/v1/:lib/objects/import", (c) => handleImportRoute(c.req.raw, c.env, c.req.param("lib")));
 app.put("/v1/:lib/title", (c) => handleTitlePut(c.req.raw, c.env, c.req.param("lib")));
-app.post("/v1/:lib/title/suggest", (c) => handleTitleSuggest(c.req.raw, c.env, c.req.param("lib")));
+app.post("/v1/:lib/title/suggest", (c) =>
+  handleTitleSuggest(c.req.raw, c.env, c.req.param("lib"), c.get("trace")),
+);
 app.post("/v1/ops/copy", (c) => handleCopyMove(c.req.raw, c.env, "copy"));
 app.post("/v1/ops/move", (c) => handleCopyMove(c.req.raw, c.env, "move"));
 app.post("/v1/:lib/ops/:action{mkdir|trash|restore}", (c) =>
@@ -270,7 +318,7 @@ export default {
       console.log("trash purge", removed);
     } catch (e) {
       // ゴミ箱の掃除が落ちても、索引の作り直しは走らせる（落ちたままだと索引が古いまま残る）
-      console.error("trash_purge_failed", e);
+      console.error("trash_purge_failed", errorLabel(e));
     }
     // Worker を通らずに R2 へ置かれた物を拾い、溜まった追記を畳む
     await rebuildAllCatalogs(env);

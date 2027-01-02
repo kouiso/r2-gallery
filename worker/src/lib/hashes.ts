@@ -1,6 +1,7 @@
 import type { Catalog, CatalogRow } from "./catalog";
 import { SYSTEM_PREFIX } from "./const";
 import type { Env } from "./env";
+import { errorLabel, StoreError } from "./trace";
 
 /**
  * 中身のハッシュ(SHA-256)の置き場。META の `.system/hashes-<lib>.json`（base）と、
@@ -103,7 +104,7 @@ async function mergeHashLogs(
       }),
     );
     for (const log of bodies) {
-      if (!log) throw new Error("hash_log_missing");
+      if (!log) throw new StoreError("hash_log_missing");
       for (const [key, rec] of Object.entries(log.deleted ?? {})) {
         const current = base.items[key];
         if (
@@ -142,7 +143,7 @@ async function readHashStore(env: Env, lib: string): Promise<HashStoreSnapshot> 
       if (!(e instanceof Error) || e.message !== "hash_log_missing") throw e;
     }
   }
-  throw new Error("hashes_store_contended");
+  throw new StoreError("hashes_store_contended");
 }
 
 export const isSha256Hex = (v: unknown): v is string => typeof v === "string" && SHA256_HEX.test(v);
@@ -285,11 +286,11 @@ export async function mutateHashes(
       }
     } catch (e) {
       // base にはもう入っている。消えなかった log は次の畳み込みで消す
-      console.error("hash_log_cleanup_failed", lib, keys.length, e);
+      console.error("hash_log_cleanup_failed", lib, keys.length, errorLabel(e));
     }
     return data;
   }
-  throw new Error("hashes_store_contended");
+  throw new StoreError("hashes_store_contended");
 }
 
 const hashLogKey = (lib: string, afterKeys: Iterable<string> = []): string => {
@@ -317,7 +318,7 @@ async function appendHashLog(
   const put = await env.META.put(key, JSON.stringify(body), {
     httpMetadata: { contentType: "application/json" },
   });
-  if (!put) throw new Error("hash_log_write_failed");
+  if (!put) throw new StoreError("hash_log_write_failed");
   return key;
 }
 
@@ -328,7 +329,7 @@ async function appendHashes(
 ): Promise<void> {
   if (!Object.keys(items).length) return;
   const key = await appendHashLog(env, lib, items);
-  if (!key) throw new Error("hash_log_write_failed");
+  if (!key) throw new StoreError("hash_log_write_failed");
 
   // log が増えたままだと読み込みの外部呼び出しが増える。閾値ごとに 1 回だけ base へ畳めば、
   // 1 件ずつ全件を書き直さずに済む
@@ -336,7 +337,7 @@ async function appendHashes(
     try {
       await mutateHashes(env, lib, () => false);
     } catch (e) {
-      console.error("hash_compact_failed", lib, e);
+      console.error("hash_compact_failed", lib, errorLabel(e));
     }
   }
 }
@@ -354,7 +355,7 @@ export async function recordHashBestEffort(
   try {
     await appendHashes(env, lib, { [key]: rec });
   } catch (e) {
-    console.error("hash_record_failed", lib, key, e);
+    console.error("hash_record_failed", lib, errorLabel(e));
   }
 }
 
@@ -371,7 +372,7 @@ export async function dropHashBestEffort(
       delete d.items[key];
     });
   } catch (e) {
-    console.error("hash_drop_failed", lib, key, e);
+    console.error("hash_drop_failed", lib, errorLabel(e));
   }
 }
 
@@ -402,7 +403,7 @@ export async function dropHashesBestEffort(
     });
     return dropped;
   } catch (e) {
-    console.error("hash_drop_failed", lib, keys.length, e);
+    console.error("hash_drop_failed", lib, keys.length, errorLabel(e));
     return false;
   }
 }
@@ -547,7 +548,7 @@ export async function ensureHashes(
     } catch (e) {
       // 記録できなくても今回の答えは出せる。次回また計算するだけ
       unsaved += batch.size;
-      console.error("hash_record_failed", lib, e);
+      console.error("hash_record_failed", lib, errorLabel(e));
     }
   };
   // 溜まった量か経った時間ごとに記録する。最後にまとめて書くと、途中で落ちた時に 1 件も残らず、

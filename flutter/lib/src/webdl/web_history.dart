@@ -73,7 +73,7 @@ class WebHistoryStore {
     });
     // 1件の失敗で後続の記録が止まらんようにする。失敗そのものは next で呼び出し側へ返る
     _tail = next.then((_) {}, onError: (Object e) {
-      debugPrint('web history write failed: $e');
+      debugPrint('web history write failed: ${e.runtimeType}');
     });
     return next;
   }

@@ -21,7 +21,7 @@ class ErrorDetails {
       enabled.value = (await Kv.get(Keys.errorDetails)) == '1';
     } on Object catch (e) {
       // 読めなくても既定の OFF のまま動かす。起動を止める理由にはしない
-      debugPrint('error details setting load failed: $e');
+      debugPrint('error details setting load failed: ${e.runtimeType}');
     }
   }
 

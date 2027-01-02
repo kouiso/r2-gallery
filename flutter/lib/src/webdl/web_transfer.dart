@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import '../api/client.dart';
 import '../api/models.dart';
 import '../diag/error_details.dart';
+import '../diag/error_label.dart';
 import '../state/pairing.dart';
 import '../store/kv.dart';
 import '../store/private_storage.dart';
@@ -302,9 +303,9 @@ class WebTransferQueue extends ChangeNotifier {
     } on FormatException catch (e) {
       // 中身が壊れた台帳は直しようがない。空として扱い、次の書き込みで置き換える
       readOk = true;
-      debugPrint('web ledger unreadable: $e');
+      debugPrint('web ledger unreadable: ${e.runtimeType}');
     } on Exception catch (e) {
-      debugPrint('web ledger not restored: $e');
+      debugPrint('web ledger not restored: ${e.runtimeType}');
     }
     _ledgerUnreadable = !readOk;
     _restoreDone = true;
@@ -423,7 +424,7 @@ class WebTransferQueue extends ChangeNotifier {
         if (f is File && !keep.contains(f.path)) await f.delete();
       }
     } on FileSystemException catch (e) {
-      debugPrint('web stage sweep skipped: $e');
+      debugPrint('web stage sweep skipped: ${e.runtimeType}');
     }
   }
 
@@ -453,7 +454,7 @@ class WebTransferQueue extends ChangeNotifier {
         await ledger.write(snapshot);
       } on Exception catch (e) {
         // 進捗の記録は次で取り戻せるが、送信前と完了の記録は失敗したまま進めない。
-        debugPrint('web ledger not saved: $e');
+        debugPrint('web ledger not saved: ${e.runtimeType}');
         if (requireSuccess) throw StateError('転送状態を保存できません。再試行してください');
       }
     });
@@ -477,7 +478,7 @@ class WebTransferQueue extends ChangeNotifier {
     try {
       entries = await history.list();
     } catch (e) {
-      debugPrint('web history not readable for duplicate check: $e');
+      debugPrint('web history not readable for duplicate check: ${e.runtimeType}');
       return null;
     }
     for (final e in entries) {
@@ -492,7 +493,7 @@ class WebTransferQueue extends ChangeNotifier {
         if (e.lib.isEmpty && (now.size == null || now.size != e.size)) continue;
         return e;
       } catch (err) {
-        debugPrint('duplicate check skipped: $err');
+        debugPrint('duplicate check skipped: ${errorLabel(err)}');
         return null;
       }
     }
@@ -709,7 +710,7 @@ class WebTransferQueue extends ChangeNotifier {
     if (d != null) {
       unawaited(d.delete(recursive: true).then((_) {}, onError: (Object e) {
         // 消し損ねても次に使う時の _sweepStale が消す
-        debugPrint('web stage dir not removed: $e');
+        debugPrint('web stage dir not removed: ${e.runtimeType}');
       }));
     }
     super.dispose();
@@ -909,7 +910,7 @@ class WebTransferQueue extends ChangeNotifier {
       }
     } on FileSystemException catch (e) {
       // 掃除は失敗しても取り込み自体には影響せん
-      debugPrint('web stage sweep skipped: $e');
+      debugPrint('web stage sweep skipped: ${e.runtimeType}');
     }
   }
 
@@ -926,7 +927,7 @@ class WebTransferQueue extends ChangeNotifier {
       if (await f.exists()) await f.delete();
     } on FileSystemException catch (e) {
       // 消せなくても次の起動時の掃除で消える
-      debugPrint('web staged file not removed: $e');
+      debugPrint('web staged file not removed: ${e.runtimeType}');
     }
   }
 
@@ -1226,8 +1227,8 @@ class WebTransferQueue extends ChangeNotifier {
           t.loaded = 0;
         },
         // 一括で送る時（putFile）と同じく、保存された大きさを確かめてから完了にする
-        complete: (id, parts) => api.completeMultipartVerified(
-            t.lib, key, id, [for (final p in parts) p.toJson()], size),
+        complete: (id, parts) =>
+            transfer.multipartComplete(t.lib, key, id, parts, expectedSize: size),
         cancelToken: token,
       );
     } finally {
@@ -1254,7 +1255,7 @@ class WebTransferQueue extends ChangeNotifier {
         await transfer.multipartAbort(t.lib, key, id);
       }
     } catch (e) {
-      debugPrint('web multipart not aborted: $e');
+      debugPrint('web multipart not aborted: ${errorLabel(e)}');
     }
   }
 
@@ -1273,7 +1274,7 @@ class WebTransferQueue extends ChangeNotifier {
         await api.putThumb(t.lib, key, thumb);
       }
     } catch (e) {
-      debugPrint('web thumb skipped: $e');
+      debugPrint('web thumb skipped: ${errorLabel(e)}');
     }
   }
 
@@ -1290,7 +1291,7 @@ class WebTransferQueue extends ChangeNotifier {
       ));
     } catch (e) {
       // 履歴は付随の記録。書けなくても取り込みは成功として扱う
-      debugPrint('web history not saved: $e');
+      debugPrint('web history not saved: ${e.runtimeType}');
     }
   }
 

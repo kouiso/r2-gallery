@@ -6,6 +6,7 @@ import type { Env } from "../lib/env";
 import { writable } from "../lib/env";
 import { assertUserKey, HttpError, json, readJson } from "../lib/http";
 import { mutateTitles, normalizeTitle } from "../lib/titles";
+import { traceErrorCode, traceLog } from "../lib/trace";
 import { sniffThumbType } from "./write";
 
 /** 送る画像の上限。DeepSeek への転送量と費用を抑える（サムネ 512px の webp は数十 KB） */
@@ -47,16 +48,33 @@ export async function handleTitlePut(req: Request, env: Env, lib: string): Promi
  * consent が true でなければ画像を送らない（非公開の写真を第三者へ出すので、送る前に利用者の許可を取る）。
  * 書き込み側の口なので、読み取り専用のライブラリは 403 で断る。
  */
-export async function handleTitleSuggest(req: Request, env: Env, lib: string): Promise<Response> {
-  const { bucket } = writable(env, lib);
-  const body = await readJson(req);
-  const key = assertUserKey(body.key);
-  if (body.consent !== true) throw new HttpError(403, "consent_required");
-  if (!env.DEEPSEEK_API_KEY) throw new HttpError(503, "ai_not_configured");
+export async function handleTitleSuggest(
+  req: Request,
+  env: Env,
+  lib: string,
+  trace: string,
+): Promise<Response> {
+  const started = Date.now();
+  try {
+    const { bucket } = writable(env, lib);
+    const body = await readJson(req);
+    const key = assertUserKey(body.key);
+    if (body.consent !== true) throw new HttpError(403, "consent_required");
+    if (!env.DEEPSEEK_API_KEY) throw new HttpError(503, "ai_not_configured");
 
-  const image = await imageToSend(env, bucket, lib, key);
-  const title = await suggestTitle(env, image);
-  return json({ key, title });
+    const image = await imageToSend(env, bucket, lib, key);
+    const title = await suggestTitle(env, image);
+    traceLog("ai.title", { trace, ok: true, ms: Date.now() - started });
+    return json({ key, title });
+  } catch (e) {
+    traceLog("ai.title", {
+      trace,
+      ok: false,
+      ms: Date.now() - started,
+      error: e instanceof HttpError ? traceErrorCode(e.code) : "internal",
+    });
+    throw e;
+  }
 }
 
 async function imageToSend(

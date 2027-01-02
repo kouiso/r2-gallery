@@ -17,6 +17,7 @@ import { exactRows, exactSide, loadHashesCached, loadShard, shardOf } from "../l
 import type { Shard } from "../lib/similar/store";
 import { loadAlbums, loadIndex, mutateAlbums } from "../lib/store";
 import type { AlbumsFile, GlobalAlbum, GlobalAlbumItem, IndexItem } from "../lib/store";
+import { errorLabel } from "../lib/trace";
 import {
   addKeeperDependent,
   dropKeeperDependent,
@@ -99,7 +100,7 @@ async function deleteSidecarBestEffort(env: Env, path: string): Promise<void> {
   try {
     await env.META.delete(path);
   } catch (e) {
-    console.error("similar_sidecar_delete_failed", path, e);
+    console.error("similar_sidecar_delete_failed", errorLabel(e));
   }
 }
 
@@ -196,7 +197,7 @@ export async function handleSimilarTrash(
       await putSidecar(env, sidecarOf(it), planned);
       it.planned = planned;
     } catch (e) {
-      console.error("similar_sidecar_failed", lib, it.key, e);
+      console.error("similar_sidecar_failed", lib, errorLabel(e));
       // 書けたかどうか分からないので消しておく（残ると無い物を「まだ戻せる」と数えてしまう）
       await deleteSidecarBestEffort(env, sidecarOf(it));
       it.error = "sidecar_failed";
@@ -211,7 +212,7 @@ export async function handleSimilarTrash(
       it.phase = "moved";
       return;
     } catch (e) {
-      console.error("similar_trash_move_failed", lib, it.key, e);
+      console.error("similar_trash_move_failed", lib, errorLabel(e));
       // 行き先が既に在って写さなかった時だけは、ゴミ箱側の物はこの呼び出しの写しではない
       copied = !(e instanceof HttpError && e.code === "destination_exists");
     }
@@ -227,7 +228,7 @@ export async function handleSimilarTrash(
       try {
         await bucket.delete(it.trashKey);
       } catch (e) {
-        console.error("similar_trash_leftover_delete_failed", lib, it.trashKey, e);
+        console.error("similar_trash_leftover_delete_failed", lib, errorLabel(e));
       }
     }
     it.error = "move_failed";
@@ -247,7 +248,7 @@ export async function handleSimilarTrash(
       if (!back) {
         // 控えは残す。アルバムはまだ書き換えていないので、ゴミ箱から戻せば元どおりになる
         it.phase = "stuck";
-        console.error("similar_put_back_failed", lib, it.key, it.trashKey);
+        console.error("similar_put_back_failed", lib);
         return;
       }
       it.phase = "back";
@@ -300,7 +301,7 @@ export async function handleSimilarTrash(
     });
     albumsOk = true;
   } catch (e) {
-    console.error("similar_trash_albums_failed", lib, e);
+    console.error("similar_trash_albums_failed", lib, errorLabel(e));
     // 書き込みは届いたのに応答で投げた時に、ファイルだけ戻すとアルバムから外れたままになる。
     // 今の albums.json がこの回の書き換えどおりなら、書けたものとして進める
     albumsOk = await albumsLanded(env, lib, real);
@@ -324,7 +325,7 @@ export async function handleSimilarTrash(
       else await env.META.delete(sidecarOf(it));
       it.planned = actual;
     } catch (e) {
-      console.error("similar_sidecar_rewrite_failed", lib, it.key, e);
+      console.error("similar_sidecar_rewrite_failed", lib, errorLabel(e));
     }
   });
 
@@ -583,7 +584,7 @@ async function moveBack(
       // 途中まで進んで投げた時も、元の key に同じ中身が在れば戻っている（残った写しは消す）
       return (await moveBackFromTrash(env, bucket, trashKey, key, false)).obj;
     } catch (e) {
-      console.error("similar_move_back_failed", key, attempt, e);
+      console.error("similar_move_back_failed", attempt, errorLabel(e));
       // 元の key に別の物が置かれた・ゴミ箱側が無い時は、試し直しても戻せない
       if (
         e instanceof HttpError &&
@@ -751,7 +752,7 @@ export async function handleSimilarUndo(
         await write();
         albumsOk = true;
       } catch (e) {
-        console.error("similar_undo_albums_failed", lib, tries, e);
+        console.error("similar_undo_albums_failed", lib, tries, errorLabel(e));
         // 書き込みは届いたのに応答で投げた時は、届いた物として扱う（/similar/trash と同じ）
         albumsOk = await undoLanded(env, lib, withAlbums);
       }

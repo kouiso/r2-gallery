@@ -1,6 +1,7 @@
 import { SYSTEM_PREFIX } from "./const";
 import type { Env } from "./env";
 import { HttpError } from "./http";
+import { errorLabel } from "./trace";
 
 /**
  * 写真・動画の表示名の置き場。META の `.system/titles-<lib>.json`（key → 表示名）。
@@ -39,7 +40,7 @@ export async function loadTitlesBestEffort(env: Env, lib: string): Promise<Recor
   try {
     return await loadTitles(env, lib);
   } catch (e) {
-    console.error("titles_unavailable", lib, e);
+    console.error("titles_unavailable", lib, errorLabel(e));
     return {};
   }
 }
@@ -89,7 +90,7 @@ export async function moveTitleBestEffort(
       delete m[fromKey];
     });
   } catch (e) {
-    console.error("title_move_failed", fromLib, fromKey, e);
+    console.error("title_move_failed", fromLib, errorLabel(e));
   }
 }
 
@@ -118,7 +119,7 @@ export async function renameTitlesBestEffort(
       return changed ? undefined : false;
     });
   } catch (e) {
-    console.error("title_rename_failed", lib, e);
+    console.error("title_rename_failed", lib, errorLabel(e));
   }
 }
 
@@ -137,6 +138,6 @@ export async function dropTitlesBestEffort(env: Env, lib: string, keys: string[]
       return changed ? undefined : false;
     });
   } catch (e) {
-    console.error("title_drop_failed", lib, e);
+    console.error("title_drop_failed", lib, errorLabel(e));
   }
 }

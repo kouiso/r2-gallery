@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../api/client.dart';
 import '../diag/error_details.dart';
+import '../diag/error_label.dart';
 import '../diag/perf_log.dart';
 import '../api/models.dart';
 import '../config/baked.dart' as baked;
@@ -327,7 +328,7 @@ class AppState extends ChangeNotifier {
           try {
             return await _netSettings.get(key) == '1';
           } catch (e) {
-            debugPrint('network setting not read: $e');
+            debugPrint('network setting not read: ${e.runtimeType}');
             return false;
           }
         }
@@ -374,7 +375,7 @@ class AppState extends ChangeNotifier {
       await write;
       return true;
     } catch (e) {
-      debugPrint('network setting not saved: $e');
+      debugPrint('network setting not saved: ${e.runtimeType}');
       return false;
     }
   }
@@ -396,7 +397,7 @@ class AppState extends ChangeNotifier {
         seen();
       }, onDone: seen);
     } catch (e) {
-      debugPrint('connectivity feed unavailable: $e');
+      debugPrint('connectivity feed unavailable: ${e.runtimeType}');
       seen();
     }
     await loadNetPolicy();
@@ -822,7 +823,7 @@ class AppState extends ChangeNotifier {
       next = ok ? DeviceLockProbe.available : DeviceLockProbe.unavailable;
       probed = true;
     } on Exception catch (e) {
-      debugPrint('device lock probe failed: $e');
+      debugPrint('device lock probe failed: ${e.runtimeType}');
       next = prev == DeviceLockProbe.available
           ? DeviceLockProbe.available
           : DeviceLockProbe.unknown;
@@ -844,7 +845,7 @@ class AppState extends ChangeNotifier {
         hasPin = false;
         notifyListeners();
       } on Exception catch (e) {
-        debugPrint('pin migration failed: $e');
+        debugPrint('pin migration failed: ${e.runtimeType}');
         // 途中まで消えた可能性があるので保存値に合わせる。
         // ハッシュが消えていれば PIN はもう検証できず、残っていればまだ使える
         try {
@@ -952,7 +953,7 @@ class AppState extends ChangeNotifier {
             'libraries': libraries.map((l) => l.toJson()).toList(),
           }));
     } on Object catch (e) {
-      debugPrint('library snapshot save failed: $e');
+      debugPrint('library snapshot save failed: ${e.runtimeType}');
     }
   }
 
@@ -977,7 +978,7 @@ class AppState extends ChangeNotifier {
           libs.any((l) => l.id == savedActive) ? savedActive : libs.first.id;
       PerfLog.mark('libs.cached', {'n': libs.length});
     } on Object catch (e) {
-      debugPrint('library snapshot restore failed: $e');
+      debugPrint('library snapshot restore failed: ${e.runtimeType}');
     }
   }
 
@@ -1690,7 +1691,7 @@ class GalleryState extends ChangeNotifier {
       }
       // 回線や相手の一時の不調なら、差し替えは裏の手入れなので帯を出さず取れた分だけ替える。
       // 残りは開く時に openTarget が1件ずつ引き直す（#24 作業B の端の場合）
-      debugPrint('resign stopped: $err');
+      debugPrint('resign stopped: ${errorLabel(err)}');
     }
     PerfLog.mark('resign.done', {
       'n': byKey.length,
@@ -1724,7 +1725,7 @@ class GalleryState extends ChangeNotifier {
       } catch (err) {
         // 差し替えの失敗は _resignLoaded が帯か記録で扱い済み。ここは終わりを待つだけで、
         // 直ったかは直後の signedUrlExpired で判定し、直らなければ1件を引き直す
-        debugPrint('resign wait failed: $err');
+        debugPrint('resign wait failed: ${errorLabel(err)}');
       }
       if (_disposed) return null;
       final now = ordered();
@@ -2116,8 +2117,7 @@ class GalleryState extends ChangeNotifier {
           }
         } catch (e) {
           thumbBackfillFailures++;
-          debugPrint('thumb backfill failed ($thumbBackfillFailures): '
-              '${next.item.key}: $e');
+          debugPrint('thumb backfill failed ($thumbBackfillFailures): ${errorLabel(e)}');
         }
       }
       // 引き直しは待たずに投げる。待つ間に来た呼び出しがキューに積まれたまま取り残されるため

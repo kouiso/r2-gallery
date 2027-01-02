@@ -2686,9 +2686,11 @@ describe("中身のハッシュの記録", () => {
       expect(log).toHaveBeenCalledWith(
         "hash_record_failed",
         "a",
-        "hash4/up.png",
-        expect.anything(),
+        "StoreError hash_log_write_failed",
       );
+      expect(
+        log.mock.calls.flat().some((v) => typeof v === "string" && v.includes("hash4/up.png")),
+      ).toBe(false);
     } finally {
       spy.mockRestore();
       log.mockRestore();

@@ -42,7 +42,7 @@ class PlatformTransferBridge implements TransferPlatform {
       debugPrint('transfer keep-alive is not available on this build');
     } on PlatformException catch (e) {
       // Android 12 以降は裏からサービスを始められないことがある。前面に戻れば次の切り替えで張り直す
-      debugPrint('transfer keep-alive failed: ${e.message}');
+      debugPrint('transfer keep-alive failed: ${e.code}');
     }
   }
 
@@ -55,7 +55,7 @@ class PlatformTransferBridge implements TransferPlatform {
         .where((s) => s != null)
         .cast<NetState>()
         .handleError((Object e) {
-      debugPrint('connectivity feed failed: $e');
+      debugPrint('connectivity feed failed: ${e.runtimeType}');
     });
   }
 }

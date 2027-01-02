@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../albums/album_widgets.dart';
 import '../api/models.dart';
+import '../diag/error_label.dart';
 import '../duplicates/content_hash.dart';
 import '../duplicates/upload_check.dart';
 import '../duplicates/upload_check_panel.dart';
@@ -360,7 +361,7 @@ Future<int> confirmAndUpload(
         try {
           albumId = await app.api.albumCreate(lib, pick.newTitle!);
         } on Exception catch (e) {
-          debugPrint('album create failed: $e');
+          debugPrint('album create failed: ${errorLabel(e)}');
           messenger?.showSnackBar(
               const SnackBar(content: Text('アルバムを作れませんでした。入れ先なしでアップロードします')));
         }

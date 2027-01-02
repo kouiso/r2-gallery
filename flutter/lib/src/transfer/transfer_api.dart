@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 
 import '../api/client.dart';
+import '../diag/api_trace.dart';
+import '../diag/trace.dart';
 import '../api/models.dart';
 
 /// multipart の確定済みパート。再開時に送り直さないよう台帳に残す。
@@ -29,7 +31,8 @@ abstract class TransferApi {
       Uint8List bytes,
       {CancelToken? cancelToken, void Function(int sent)? onProgress});
   Future<void> multipartComplete(
-      String lib, String key, String uploadId, List<UploadPart> parts);
+      String lib, String key, String uploadId, List<UploadPart> parts,
+      {int? expectedSize});
   Future<void> multipartAbort(String lib, String key, String uploadId);
 
   /// 積んだ時の接続へ abort を送る。行が覚えている接続に送るのが正しいので、
@@ -67,14 +70,19 @@ abstract class TransferApi {
 
 /// 本物の ApiClient の接続情報を使う実装。パート単位の呼び出しは ApiClient に無いのでここで持つ。
 class ApiClientTransferApi implements TransferApi {
-  ApiClientTransferApi(this.api);
-  final ApiClient api;
+  ApiClientTransferApi(this.api, {Dio? dio})
+      : _dio = dio ??
+            Dio(BaseOptions(
+              connectTimeout: const Duration(seconds: 15),
+              receiveTimeout: const Duration(minutes: 5),
+              sendTimeout: const Duration(minutes: 5),
+            )) {
+    _dio.interceptors.add(ApiTraceInterceptor(() => api.conn?.endpoint, api.tracePolicy));
+  }
 
-  final Dio _dio = Dio(BaseOptions(
-    connectTimeout: const Duration(seconds: 15),
-    receiveTimeout: const Duration(minutes: 5),
-    sendTimeout: const Duration(minutes: 5),
-  ));
+  final ApiClient api;
+  final Dio _dio;
+  final Map<String, String> _traceByUploadId = {};
 
   Connection get _conn {
     final c = api.conn;
@@ -101,17 +109,31 @@ class ApiClientTransferApi implements TransferApi {
     return ApiError(0, e.toString());
   }
 
-  Future<Map<String, Object?>> _postJson(String url, Object body) =>
-      _postJsonConn(_conn, url, body);
+  Future<({Map<String, Object?> data, String? trace})> _postJson(
+    String url,
+    Object body, {
+    String? trace,
+  }) =>
+      _postJsonConn(_conn, url, body, trace: trace);
 
-  Future<Map<String, Object?>> _postJsonConn(
-      Connection conn, String url, Object body) async {
+  Future<({Map<String, Object?> data, String? trace})> _postJsonConn(
+      Connection conn, String url, Object body, {String? trace}) async {
     try {
       final res = await _dio.post<Object?>(url,
           data: body,
-          options: Options(headers: {'Authorization': 'Bearer ${conn.token}'}));
+          options: Options(
+            headers: {
+              'Authorization': 'Bearer ${conn.token}',
+              'x-r2g-trace-id': ?trace,
+            },
+            extra: {'r2gTraceEndpoint': conn.endpoint},
+          ));
       final d = res.data;
-      return d is Map<String, Object?> ? d : const {};
+      final effective = res.requestOptions.extra['r2gTrace'];
+      return (
+        data: d is Map<String, Object?> ? d : const <String, Object?>{},
+        trace: effective is String ? effective : null,
+      );
     } catch (e) {
       throw _err(e);
     }
@@ -119,10 +141,15 @@ class ApiClientTransferApi implements TransferApi {
 
   @override
   Future<String> multipartCreate(String lib, String key, String contentType) async {
-    final d = await _postJson('${_base(lib)}/objects/multipart',
-        {'key': key, 'contentType': contentType});
-    final id = d['uploadId'];
+    final trace = newTraceId();
+    final posted = await _postJson('${_base(lib)}/objects/multipart',
+        {'key': key, 'contentType': contentType},
+        trace: trace);
+    final id = posted.data['uploadId'];
     if (id is! String || id.isEmpty) throw const ApiError(0, 'no uploadId');
+    // web の互換確認では create へ ID を載せられず、Worker が返した ID が正本になる。
+    // そのまま part へ使わないと create だけ別の記録に分かれる
+    _traceByUploadId[id] = posted.trace ?? trace;
     return id;
   }
 
@@ -139,6 +166,7 @@ class ApiClientTransferApi implements TransferApi {
         options: _auth({
           'Content-Type': 'application/octet-stream',
           'Content-Length': bytes.length,
+          'x-r2g-trace-id': _traceByUploadId.putIfAbsent(uploadId, newTraceId),
         }),
         cancelToken: cancelToken,
         onSendProgress: onProgress == null ? null : (s, _) => onProgress(s),
@@ -155,28 +183,40 @@ class ApiClientTransferApi implements TransferApi {
 
   @override
   Future<void> multipartComplete(
-      String lib, String key, String uploadId, List<UploadPart> parts) async {
-    await _postJson('${_base(lib)}/objects/multipart/complete', {
-      'key': key,
-      'uploadId': uploadId,
-      'parts': [for (final p in parts) p.toJson()],
-    });
+      String lib, String key, String uploadId, List<UploadPart> parts,
+      {int? expectedSize}) async {
+    final trace = _traceByUploadId.putIfAbsent(uploadId, newTraceId);
+    if (expectedSize != null) {
+      await api.completeMultipartVerified(lib, key, uploadId,
+          [for (final p in parts) p.toJson()], expectedSize,
+          trace: trace);
+    } else {
+      await _postJson('${_base(lib)}/objects/multipart/complete', {
+        'key': key,
+        'uploadId': uploadId,
+        'parts': [for (final p in parts) p.toJson()],
+      }, trace: trace);
+    }
+    _traceByUploadId.remove(uploadId);
   }
 
   @override
   Future<void> multipartAbort(String lib, String key, String uploadId) async {
+    final trace = _traceByUploadId.remove(uploadId) ?? newTraceId();
     await _postJson('${_base(lib)}/objects/multipart/abort',
-        {'key': key, 'uploadId': uploadId});
+        {'key': key, 'uploadId': uploadId}, trace: trace);
   }
 
   @override
   Future<void> multipartAbortOn(String endpoint, String token, String lib,
       String key, String uploadId) async {
     final conn = Connection(endpoint, token);
+    final trace = _traceByUploadId.remove(uploadId) ?? newTraceId();
     await _postJsonConn(
         conn,
         '${conn.endpoint}/v1/${Uri.encodeComponent(lib)}/objects/multipart/abort',
-        {'key': key, 'uploadId': uploadId});
+        {'key': key, 'uploadId': uploadId},
+        trace: trace);
   }
 
   @override

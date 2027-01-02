@@ -204,7 +204,7 @@ class _VideoViewState extends State<VideoView>
           _maybeStart();
         })
         .catchError((Object e) {
-          debugPrint('video initialization failed: $e');
+          debugPrint('video initialization failed: ${e.runtimeType}');
           if (!mounted || c != _c) return;
           setState(() {
             _initFailed = true;

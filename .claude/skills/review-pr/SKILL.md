@@ -420,9 +420,11 @@ gh api --paginate repos/<OWNER>/<REPO>/pulls/<PR_NUMBER>/comments --jq '.[] | [.
 gh api --paginate repos/<OWNER>/<REPO>/issues/<PR_NUMBER>/comments --jq '.[] | [.user.login, .created_at, .body] | @json'
 gh api graphql -f query='{ repository(owner:"<OWNER>", name:"<REPO>") { pullRequest(number: <PR_NUMBER>) { author { login } lastEditedAt editor { login } } } }'
 # 判定の後の bot の指摘（対象を選ぶために使う）。<SUBMITTED_AT> と <REVIEWER_LOGIN> は、上の review の submitted_at と、reviews の API が返す user.login
-# 1本目は行に付いた新しい指摘、2本目は本文のある review。本文を読み、指摘が無い物は数えない
+# 1本目は行に付いた新しい指摘、2本目は本文のある review、3本目は PR の会話欄の書き込み。本文を読み、指摘が無い物は数えない
+# bot は会話欄の同じ書き込みを後から書き換えるので、3本目は updated_at で比べる
 gh api --paginate repos/<OWNER>/<REPO>/pulls/<PR_NUMBER>/comments --jq '.[] | select(.user.type == "Bot" and .user.login != "<REVIEWER_LOGIN>" and .in_reply_to_id == null and .created_at > "<SUBMITTED_AT>") | [.user.login, .created_at, .path, .body] | @json'
 gh api --paginate repos/<OWNER>/<REPO>/pulls/<PR_NUMBER>/reviews --jq '.[] | select(.user.type == "Bot" and .user.login != "<REVIEWER_LOGIN>" and .body != "" and .submitted_at > "<SUBMITTED_AT>") | [.user.login, .submitted_at, .body] | @json'
+gh api --paginate repos/<OWNER>/<REPO>/issues/<PR_NUMBER>/comments --jq '.[] | select(.user.type == "Bot" and .user.login != "<REVIEWER_LOGIN>" and .updated_at > "<SUBMITTED_AT>") | [.user.login, .updated_at, .body] | @json'
 ```
 
 **Exception**: a related-PR pair (Phase 0.5b) may include a Draft side. Report to kouiso for judgment instead of auto-adding.
@@ -1593,12 +1595,13 @@ For every unresolved thread, produce one row:
 
 | thread | 作者の返信 | head の現物 | 判定 |
 |---|---|---|---|
-| `<path>:<line>` 1行要約 | あり / なし | 確認したコマンドと結果 | 解消済み(resolve可) / 未対応 / 仕様確認のみ |
+| `<path>:<line>` 1行要約 | あり / なし | 確認したコマンドと結果 | 解消済み(resolve可) / 未対応 / 仕様確認のみ / 誤検知 |
 
 - 返信で「直した」と言っている項目は、`git show <head>:<path>` か実行結果でその変更を目で見る。
   見ていない項目を「対応済み」と書かない。
-- 現物が変わっていない項目は、次の「仕様確認のみ」の条件を満たさない限り「未対応」。返信の有無だけでは未対応から外さない。
-- コード変更を伴わない返信は、仕様の根拠（Issue・設計・依頼者の決定）と、現物が返信どおり仕様であることを確かめた時だけ「仕様確認のみ」とする。実害が無い・影響が小さいという理由だけでは未対応から外さない。
+- 現物が変わっていない項目は、次の「仕様確認のみ」か「誤検知」の条件を満たさない限り「未対応」。返信の有無だけでは未対応から外さない。
+- コード変更を伴わない返信は、作者でないレビュー役が、仕様の根拠（Issue・設計・依頼者の決定）と現物を確かめた時だけ「仕様確認のみ」とする。実害が無い・影響が小さいという理由だけでは未対応から外さない。
+- 作者でないレビュー役が、現物で誤りだと確かめた指摘は「誤検知」とし、未対応から外す。
 - bot の指摘も同じ扱い。bot が古い head を見て出した指摘は、現在の head で再確認して落とす。
 - マージ可否は `mergeable` の一語で答えない。GitHub の値とローカルの `git merge-tree` を両方見て、
   食い違ったらその食い違いを報告する。GitHub 側の計算は stale になる。
@@ -1694,7 +1697,7 @@ When CodeRabbit (or any review bot) has posted unresolved inline comments overla
 
 If the bot thread has no reply from the PR author yet:
 
-> CodeRabbit のコメントも人間のレビュワーと同じように、スレッドで返信いただけると助かります。対応するなら「修正しました」、対応しないなら理由を一言添えてもらえれば OK です。
+> CodeRabbit のコメントも人間のレビュワーと同じように、スレッドで返信いただけると助かります。不具合とセキュリティの指摘は直して「修正しました」と返信してください。誤検知か仕様どおりだと思う時は、理由を返信してください。レビュー役が現物で確かめます。ほかの指摘は、直すか、直さない理由を返信してください。
 
 ### 4. Summarize the bot's point
 

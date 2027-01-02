@@ -12,6 +12,9 @@ class FakeVideo extends ValueNotifier<VideoPlayerValue>
   int pauses = 0;
   final volumeSets = <double>[];
 
+  /// 端末の pause は応答が数ミリ秒遅れる。その間の操作を試す時だけ指定する。
+  Duration? pauseDelay;
+
   @override
   Future<void> initialize() async {
     if (failInit) throw Exception('cannot open');
@@ -33,6 +36,8 @@ class FakeVideo extends ValueNotifier<VideoPlayerValue>
   Future<void> pause() async {
     pauses++;
     value = value.copyWith(isPlaying: false);
+    final delay = pauseDelay;
+    if (delay != null) await Future<void>.delayed(delay);
   }
 
   @override

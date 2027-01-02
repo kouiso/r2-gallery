@@ -611,6 +611,7 @@ class _ViewerScreenState extends State<ViewerScreen>
                         key: ValueKey('video-${x.lib}:${x.key}'),
                         url: x.url,
                         playbackLibrary: _libOf(x),
+                        playbackKey: x.key,
                         active: true,
                         bottomInset: _chrome ? bottomInset : 0,
                         controllerFactory: widget.videoFactory,

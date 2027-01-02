@@ -980,8 +980,8 @@ Gate requirements:
 
 - Devin Review と CodeRabbit の指摘は、Phase 2 の候補と同じ扱いで読み、この 2d の相互確認にかける。Devin Review は入力であって、2d を走らせる engine でも、2d の代わりでもない。
 - bot の指摘の取り直しはこの節の手順だけを正本にする。2d の手順 3 の前・Phase 3e の判定の直前・投稿の直前に、`gh api graphql` の query（mutation は使わない）で `reviewThreads` を取り直す。
-- bot が PR の会話欄だけに書いた指摘は `reviewThreads` に出ない。2d の手順 3 の前・Phase 3e の判定の直前・投稿の直前に、0.5a の「判定の後の bot の指摘」の3本目のコマンドも流す。この時の `<SUBMITTED_AT>` は `1970-01-01T00:00:00Z`、`<REVIEWER_LOGIN>` は投稿に使う login にする。指摘があれば、2d にかけてから 3a に入れる。前に読んだ後で書き換わった書き込みは、読み直す。
-- 数える対象は、head を問わず isResolved=false の全スレッドで、isOutdated のものは別に数を書く。W は 2d の異議の数なので、bot のスレッド自体は W に入れない。bot の指摘への 2d の異議が R3 を通って残った時だけ、その異議を W に数える。
+- bot がレビュー本文か会話欄だけに書いた指摘は `reviewThreads` に出ない。2d の手順 3 の前・Phase 3e の判定の直前・投稿の直前に、0.5a の「判定の後の bot の指摘」の2本目と3本目のコマンドも流す。この時の `<SUBMITTED_AT>` は `1970-01-01T00:00:00Z`、`<REVIEWER_LOGIN>` は投稿に使う login にする。指摘があれば、2d にかけてから 3a に入れる。前に読んだ後で書き換わった書き込みは、読み直す。
+- 数える対象は、head を問わず isResolved=false の全スレッドと、resolve 済みでも Phase 4c の決め方で「未対応」になる bot のスレッドで、isOutdated のものは別に数を書く。W は 2d の異議の数なので、bot のスレッド自体は W に入れない。bot の指摘への 2d の異議が R3 を通って残った時だけ、その異議を W に数える。
 - 2d の開始後に届いた bot の指摘があれば、それを 2d の相互確認にかけてから 3a に戻してトリアージし直す。取り直したスレッドは、Phase 3b.5 の重複判定でも Phase 1 の取得結果に加えて照合する（同じ指摘を別スレッドの下書きにしない）。
 - 2d を回せない時（Fallback の「両方使えない」）も、`reviewThreads` の取り直しと Phase 3e 用の未解決数の取得はする。2d の出力行は `Cross-review @<sha>` か `Cross-review unavailable:` のままで、`Cross-review skipped` の行は作らない。
 
@@ -1542,7 +1542,7 @@ if none remain, the new Phase 3e table decides (no findings → the Approve bran
 
 If SHA matches → proceed.
 
-Before posting, run the bot-finding refresh whose canonical procedure is in 2d. If a Devin Review or CodeRabbit finding arrived after the last cross-review refresh (a new `reviewThreads` thread, or a conversation comment read as described in 2d), do not post yet: send that finding back through 2d and Phase 3a, re-run Phase 3e with the finding included, then rebuild the affected comments.
+Before posting, run the bot-finding refresh whose canonical procedure is in 2d. If a Devin Review or CodeRabbit finding arrived after the last cross-review refresh (a new `reviewThreads` thread, or a review body or conversation comment read as described in 2d), do not post yet: send that finding back through 2d and Phase 3a, re-run Phase 3e with the finding included, then rebuild the affected comments.
 
 **Step 1 — Return the review text.** Step build-v のコードブロックをそのまま返事に書く（開示部分も丸番号ごとの指摘もまとめて）。
 
@@ -1592,7 +1592,7 @@ state at the current head. `isResolved` is a button someone did or did not press
 「修正しました」 is a claim. Neither is evidence. Reporting a thread as blocking because its flag is
 open is the same failure as reporting a PR as done because CI is green.
 
-For every unresolved thread, produce one row:
+For every unresolved thread, every resolved bot thread, and every bot finding written only in a review body or a conversation comment (collect those with commands 2 and 3 of 0.5a 「判定の後の bot の指摘」, `<SUBMITTED_AT>` = `1970-01-01T00:00:00Z`), produce one row:
 
 | thread | 作者の返信 | head の現物 | 判定 |
 |---|---|---|---|
@@ -1603,7 +1603,7 @@ For every unresolved thread, produce one row:
 - 現物が変わっていない項目は、次の「仕様確認のみ」か「誤検知」の条件を満たさない限り「未対応」。返信の有無だけでは未対応から外さない。
 - コード変更を伴わない返信は、作者でないレビュー役が、仕様の根拠（Issue・設計・依頼者の決定）と、現物が返信どおり仕様であることを確かめた時だけ「仕様確認のみ」とする。実害が無い・影響が小さいという理由だけでは未対応から外さない。
 - 作者でないレビュー役が、現物で誤りだと確かめた指摘は「誤検知」とし、未対応から外す。
-- bot の指摘も同じ扱い。bot が古い head を見て出した指摘は、現在の head で再確認して落とす。
+- bot の指摘も同じ扱いで、resolve 済みでも外さない。現物が変わっていないのに、作者でないレビュー役が確かめた記録（「仕様確認のみ」か「誤検知」と、その根拠）が無ければ「未対応」。作者とレビュー役は login が同じ事があるので、`resolvedBy` でなく記録の文で見分ける。bot が古い head を見て出した指摘は、現在の head で再確認して落とす。
 - マージ可否は `mergeable` の一語で答えない。GitHub の値とローカルの `git merge-tree` を両方見て、
   食い違ったらその食い違いを報告する。GitHub 側の計算は stale になる。
 

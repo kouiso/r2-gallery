@@ -1,0 +1,68 @@
+[04:30:50] PR の head: 3f7d9fba3d9993184fa57dc28680572f9db4bd4b / Android 14 API 34
+673457e255ab674443e438d4150859bf32d567e78f2f60e619cc708d38480bfe  head.apk
+12d95c1e804e76cdbbb824b4278ad38f4700a53fc20f7fb4893f0e79b166b929  base.apk
+[04:30:50] == 変更前 474e006fe29e6e98981008911855eead5ee382b3 の既定値 ==
+[04:30:52] APK: base / uid 10192
+[04:31:42] 一覧から動画を開いた
+[04:31:52] 再生方法の位置: 1017 2048
+[04:32:18] 「バックグラウンド再生」スイッチ: checked=false（期待 false）
+[04:32:20] 画像: 00-base-default.png
+[04:32:20] == PR の head の既定値 ==
+[04:32:23] APK: head / uid 10203
+[04:33:05] 一覧から動画を開いた
+[04:33:14] 再生方法の位置: 1017 2048
+[04:33:41] 「バックグラウンド再生」スイッチ: checked=true（期待 true）
+[04:33:42] 画像: 01-head-default.png
+[04:33:42] == 1. 小窓の × ==
+[04:34:12] 画像: 02-pip.png
+[04:34:13]   追跡1 | 小窓: 440 1495 1038 1831 | state=PlaybackState {state=PLAYING(3), position=55930, buffered positi | 鳴っている音声: 1
+[04:34:13]   追跡2 | 小窓: 440 1495 1038 1831 | state=PlaybackState {state=PLAYING(3), position=55930, buffered positi | 鳴っている音声: 1
+[04:34:13]   追跡3 | 小窓: 440 1495 1038 1831 | state=PlaybackState {state=PLAYING(3), position=55930, buffered positi | 鳴っている音声: 1
+[04:34:13]   追跡4 | 小窓: 440 1495 1038 1831 | state=PlaybackState {state=PLAYING(3), position=55930, buffered positi | 鳴っている音声: 1
+[04:34:13]   追跡5 | 小窓: 440 1495 1038 1831 | state=PlaybackState {state=PLAYING(3), position=55930, buffered positi | 鳴っている音声: 1
+[04:34:13]   追跡6 | 小窓: 440 1495 1038 1831 | state=PlaybackState {state=PLAYING(3), position=55930, buffered positi | 鳴っている音声: 1
+[04:34:13]   追跡7 | 小窓: 440 1495 1038 1831 | state=PlaybackState {state=PLAYING(3), position=55930, buffered positi | 鳴っている音声: 1
+[04:34:14]   追跡8 | 小窓: 440 1495 1038 1831 | state=PlaybackState {state=PLAYING(3), position=55930, buffered positi | 鳴っている音声: 1
+[04:34:14] 小窓になった: 440 1495 1038 1831
+[04:34:14] 小窓で再生中 | media_session: state=PlaybackState {state=PLAYING(3), position=58931, buffered position=58931, speed=1.0, updated=309659, actions=971, custom actions=[], active item | 鳴っている音声: 1
+[04:34:18] 画像: 02-pip-menu.png
+[04:34:33] × の位置は画面の部品から: 975 1558
+[04:34:34] 小窓は閉じた
+[04:34:34] × の1秒後 | media_session: このアプリのセッションなし | 鳴っている音声: 0
+[04:34:40] × の7秒後 | media_session: このアプリのセッションなし | 鳴っている音声: 0
+[04:34:41] 画像: 03-after-dismiss.png
+[04:35:06] 一覧から動画を開いた
+[04:35:33] 「バックグラウンド再生」スイッチ: checked=true（期待 true）
+[04:35:34] 画像: 04-reopen-after-dismiss.png
+[04:35:36] == 2. スイッチを切った後 ==
+[04:36:16] 一覧から動画を開いた
+[04:37:08] 「バックグラウンド再生」スイッチ: checked=true（期待 true）
+[04:37:09] 画像: 08-before-off.png
+[04:38:01] スイッチを押した後: checked=false（期待 false）
+[04:38:02] 画像: 09-switched-off.png
+[04:38:04] オフ・画面を見ている間 | media_session: state=PlaybackState {state=PLAYING(3), position=103315, buffered position=103315, speed=1.0, updated=538029, actions=971, custom actions=[], active it | 鳴っている音声: 1
+[04:38:08] オフ・ホームの4秒後 | media_session: state=PlaybackState {state=PAUSED(2), position=105056, buffered position=105056, speed=0.0, updated=540405, actions=973, custom actions=[], active ite | 鳴っている音声: 0
+[04:38:15] オフ・ホームの10秒後 | media_session: state=PlaybackState {state=PAUSED(2), position=105056, buffered position=105056, speed=0.0, updated=540405, actions=973, custom actions=[], active ite | 鳴っている音声: 0
+[04:38:15] 画像: 10-off-home.png
+[04:38:57] 一覧から動画を開いた
+[04:39:51] 「バックグラウンド再生」スイッチ: checked=false（期待 false）
+[04:39:52] 画像: 11-reopen-still-off.png
+[04:39:58] オフ・画面オフの4秒後 | media_session: state=PlaybackState {state=PAUSED(2), position=58937, buffered position=58937, speed=0.0, updated=651240, actions=973, custom actions=[], active item  | 鳴っている音声: 0
+[04:40:04] オフ・画面オフの10秒後 | media_session: state=PlaybackState {state=PAUSED(2), position=58937, buffered position=58937, speed=0.0, updated=651240, actions=973, custom actions=[], active item  | 鳴っている音声: 0
+[04:40:04]   mWakefulness=Asleep
+[04:40:04] == 5. アプリを終了して開き直した後 ==
+[04:40:44] 一覧から動画を開いた
+[04:41:11] 「バックグラウンド再生」スイッチ: checked=false（期待 false）
+[04:41:12] 画像: 12-restart-still-off.png
+[04:41:20] 開き直し後のオフ・ホームの6秒後 | media_session: state=PlaybackState {state=PAUSED(2), position=30590, buffered position=30590, speed=0.0, updated=730011, actions=973, custom actions=[], active item  | 鳴っている音声: 0
+[04:41:20] == 6. オフのままボタンで小窓にして画面を消す ==
+[04:42:02] 一覧から動画を開いた
+[04:42:29] 「バックグラウンド再生」スイッチ: checked=false（期待 false）
+[04:42:31] 画像: 13-off-before-pip.png
+[04:43:00] 小窓になった: 440 1495 1038 1831
+[04:43:00] オフ・小窓で再生中 | media_session: state=PlaybackState {state=PLAYING(3), position=55473, buffered position=55473, speed=1.0, updated=834140, actions=971, custom actions=[], active item | 鳴っている音声: 1
+[04:43:05] オフ・小窓・画面オフの4秒後 | media_session: state=PlaybackState {state=PAUSED(2), position=58301, buffered position=58301, speed=0.0, updated=837186, actions=973, custom actions=[], active item  | 鳴っている音声: 0
+[04:43:11] オフ・小窓・画面オフの10秒後 | media_session: state=PlaybackState {state=PAUSED(2), position=58301, buffered position=58301, speed=0.0, updated=837186, actions=973, custom actions=[], active item  | 鳴っている音声: 0
+[04:43:11]   mWakefulness=Asleep
+[04:43:15] 画像: 14-off-pip-after-wake.png
+[04:43:15] RESULT ng=0

@@ -119,7 +119,7 @@ HEIC を読めない環境（Web 版の Chrome・Edge・Firefox、Android 7.0〜
 | S11 | 接続の復旧導線（失敗の積み直し、復帰時の再試行） | ☑ | `transfer_queue_test.dart`、`transfers_ui_test.dart` |
 | S12 | ライブラリ切替の補助（鍵、切替元の一覧保持） | ☑ | `settings_port_test.dart` S12、`library_switch_test.dart` |
 | S13 | エラーの詳しい理由を画面に出す切り替え（#237。既定は OFF、トークン・署名は伏せる） | ☑ | `error_details_test.dart`、`settings_headings_test.dart` |
-| S14 | Cloudflare Access で許可された利用者だけのスクリーンショット保護 ON/OFF（#315。既定は ON（端末ロックなしでも保護）、許可が無い・期限切れではスイッチを出さず保護ON。確認はブラウザへ出した state と結び付ける） | ◐ | `capture_protection_test.dart`、`worker/src/lib/access.test.ts`、PR #317 のエミュレータ証跡。本物の Access/IdP と本番 Worker は運用確認待ち |
+| S14 | Cloudflare Access で許可された利用者だけのスクリーンショット保護 ON/OFF（#315。既定は ON（端末ロックなしでも保護）、許可が無い・期限切れ・確かめられない時はスイッチを出さず保護ON。接続先の変更と切断で許可とOFFを消す。確認はブラウザへ出した state と結び付ける） | ◐ | `capture_protection_test.dart`、`worker/src/lib/access.test.ts`、PR #317 のエミュレータ証跡。本物の Access/IdP と本番 Worker は運用確認待ち |
 
 ## main に入っていたもの
 

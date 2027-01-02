@@ -161,12 +161,12 @@ export async function validateCaptureAccessJwt(
   return { email, expiresAtMs: payload.exp * 1000 };
 }
 
-/** Access JWT そのものではなく、この用途だけに使える証しをアプリへ渡す。 */
 async function sha256Hex(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", text.encode(value));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** Access JWT そのものではなく、この用途だけに使える証しをアプリへ渡す。 */
 export async function issueCaptureAccessPermit(
   env: Env,
   identity: CaptureAccessIdentity,

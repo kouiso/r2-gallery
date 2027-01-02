@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        drop: [none, persistence, pipwait, unseen, relock, android-only, carry, reread, keepresume, keeppip, corrupt, old-lib]
+        drop: [none, persistence, pipwait, unseen, relock, android-only, carry, reread, keepresume, keeppip, corrupt, refusedark, latepip, norearm, old-lib]
     name: drop-${{ matrix.drop }}
     steps:
       - uses: actions/checkout@v7
@@ -53,6 +53,9 @@ jobs:
               "keepresume": [("_resume = _resume || controller.value.isPlaying;", "_resume = controller.value.isPlaying;")],
               "keeppip": [("!(_unseen && !mayPlayHere) || ", "true || ")],
               "corrupt": [("} on FormatException {", "} on StateError {")],
+              "refusedark": [("if (!_hiddenAndSilenced) {\n          pipSettingsNeeded", "if (true) {\n          pipSettingsNeeded")],
+              "latepip": [("if (_unseen) {\n        _startPipTimeout();", "if (false) {\n        _startPipTimeout();")],
+              "norearm": [("        _startPipTimeout();\n        return;", "        return;")],
               "old-lib": [],
           }[os.environ["DROP"]]
           if os.environ["DROP"] == "corrupt":

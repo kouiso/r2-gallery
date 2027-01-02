@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart' as hash;
@@ -27,15 +28,30 @@ class _Api extends ApiClient {
   int verifyCalls = 0;
   String? lastState;
   Object? verifyError;
+
+  /// 次の1回だけ、答えを試験の側から好きな時に返す。遅れて届く応答を作るため。
+  Completer<int>? nextAnswer;
   int expiresAt = DateTime.now().millisecondsSinceEpoch + 600000;
 
   @override
   Future<List<Library>> libraries() async => const [];
 
   @override
+  Future<bool> probe(String endpoint, String token) async => true;
+
+  @override
+  Future<ProbeOutcome> probeOutcome(String endpoint, String token) async =>
+      const ProbeOutcome.ok();
+
+  @override
   Future<int> verifyCaptureAccess(String jwt, String state) async {
     verifyCalls++;
     lastState = state;
+    final answer = nextAnswer;
+    if (answer != null) {
+      nextAnswer = null;
+      return answer.future;
+    }
     final err = verifyError;
     if (err != null) throw err;
     return expiresAt;
@@ -91,6 +107,64 @@ const captureState = 'abcdefghijklmnopqrstuvwxyzabcdef';
 
 Future<void> seedPendingCaptureState() =>
     Kv.set(Keys.captureAccessPendingState, captureState);
+
+final _permitLink = Uri.parse('r2g://capture-access#token=aaa.bbb.ccc');
+final _deniedLink = Uri.parse('r2g://capture-access#error=access_denied');
+
+/// 確かめの失敗の種類。どれでも保護は ON へ倒れる。
+const _failures = <String, Object>{
+  '403': ApiError(403, 'denied', code: 'access_denied'),
+  '401': ApiError(401, 'unauthorized'),
+  '404': ApiError(404, 'not found'),
+  '503': ApiError(503, 'unavailable'),
+  '通信断': ApiError(0, 'network error'),
+};
+
+/// 待たずに始まる確かめ直しと端末への書込みを終わらせる。
+Future<void> _settle() async {
+  for (var i = 0; i < 50; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+}
+
+/// 接続先 A で許可を得て、保護を OFF にした所まで進める。
+Future<AppState> _offOnA(_Api api) async {
+  final app = _app(api);
+  addTearDown(app.dispose);
+  expect(await app.connect('https://a.example', 'ta'), isNull);
+  await seedPendingCaptureState();
+  await app.onCaptureAccessLink(_permitLink);
+  await app.setCaptureProtectionEnabled(false);
+  await _settle();
+  expect(app.wantsSecureWindow, isFalse);
+  return app;
+}
+
+/// 前回の起動で許可を得て OFF にした端末を、もう一度起動する。
+Future<AppState> _restartedWithOff(_Api api) async {
+  FlutterSecureStorage.setMockInitialValues({
+    Keys.endpoint: 'https://a.example',
+    Keys.token: 'ta',
+    Keys.captureProtection: '0',
+    Keys.captureAccessToken: 'aaa.bbb.ccc',
+    Keys.captureAccessExpiresAt: '${api.expiresAt}',
+    Keys.captureAccessState: captureState,
+  });
+  final app = _app(api);
+  addTearDown(app.dispose);
+  await app.init();
+  await _settle();
+  return app;
+}
+
+Future<void> _expectPermitAndOffGone(AppState app) async {
+  expect(app.captureAccessActive, isFalse);
+  expect(app.captureProtectionEnabled, isTrue);
+  expect(await Kv.get(Keys.captureAccessToken), isNull);
+  expect(await Kv.get(Keys.captureAccessExpiresAt), isNull);
+  expect(await Kv.get(Keys.captureAccessState), isNull);
+  expect(await Kv.get(Keys.captureProtection), isNull);
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -342,5 +416,164 @@ void main() {
     );
     expect(find.byKey(const ValueKey('capture-access-manage')), findsNothing);
     expect(find.text('スクリーンショット保護'), findsOneWidget);
+  });
+
+  for (final MapEntry(key: label, value: error) in _failures.entries) {
+    test('接続先を替えた後の確かめが$labelでも、前の許可とOFFを持ち込まない', () async {
+      final api = _Api();
+      final app = await _offOnA(api);
+      final seen = <bool>[];
+      app.addListener(() => seen.add(app.wantsSecureWindow));
+
+      api.verifyError = error;
+      expect(await app.saveConnection('https://b.example', 'tb'), isNull);
+      await _settle();
+
+      expect(app.wantsSecureWindow, isTrue);
+      expect(seen, everyElement(isTrue), reason: '切替の途中も保護を外さない');
+      await _expectPermitAndOffGone(app);
+    });
+
+    test('起動時の確かめ直しが$labelなら、保存済みのOFFがあっても保護はON', () async {
+      final api = _Api()..verifyError = error;
+      final app = await _restartedWithOff(api);
+
+      expect(api.verifyCalls, 1);
+      expect(app.captureAccessActive, isFalse);
+      expect(app.wantsSecureWindow, isTrue);
+      expect(app.captureAccessError, isNotNull);
+    });
+
+    test('使っている間の確かめ直しが$labelなら保護はONへ戻る', () async {
+      final api = _Api();
+      final app = await _offOnA(api);
+
+      api.verifyError = error;
+      await app.onCaptureAccessLink(_deniedLink);
+
+      expect(app.captureAccessActive, isFalse);
+      expect(app.wantsSecureWindow, isTrue);
+    });
+  }
+
+  test('確かめに失敗しても確認済みにせず、前面へ戻った時に確かめ直す', () async {
+    final api = _Api()..verifyError = const ApiError(503, 'unavailable');
+    final app = await _restartedWithOff(api);
+    expect(app.wantsSecureWindow, isTrue);
+
+    api.verifyError = null;
+    await app.onForeground();
+    await _settle();
+
+    expect(api.verifyCalls, 2);
+    expect(app.captureAccessActive, isTrue);
+    expect(app.wantsSecureWindow, isFalse, reason: '許可を確かめられたら端末のOFF設定へ戻す');
+
+    await app.onForeground();
+    await _settle();
+    expect(api.verifyCalls, 2, reason: '確かめ終えた接続では問い合わせを繰り返さない');
+  });
+
+  test('起動時は確かめ終わるまで保護をONにする', () async {
+    final answer = Completer<int>();
+    final api = _Api()..nextAnswer = answer;
+    final app = await _restartedWithOff(api);
+
+    expect(api.verifyCalls, 1);
+    expect(app.captureAccessActive, isFalse);
+    expect(app.wantsSecureWindow, isTrue);
+
+    answer.complete(api.expiresAt);
+    await _settle();
+    expect(app.captureAccessActive, isTrue);
+    expect(app.wantsSecureWindow, isFalse);
+  });
+
+  test('取り消された許可はOFF設定ごと消し、ブラウザで確認中のstateは残す', () async {
+    final api = _Api();
+    final app = await _offOnA(api);
+    await seedPendingCaptureState();
+
+    api.verifyError = const ApiError(403, 'denied', code: 'access_denied');
+    await app.onCaptureAccessLink(_deniedLink);
+    await _settle();
+
+    await _expectPermitAndOffGone(app);
+    expect(await Kv.get(Keys.captureAccessPendingState), captureState);
+  });
+
+  test('ペアリングで接続先を替えた時も許可とOFFを消す', () async {
+    final api = _Api();
+    final app = await _offOnA(api);
+
+    api.verifyError = const ApiError(404, 'not found');
+    expect(await app.connect('https://b.example', 'tb'), isNull);
+    await _settle();
+
+    expect(app.wantsSecureWindow, isTrue);
+    await _expectPermitAndOffGone(app);
+  });
+
+  test('切断した時に許可とOFFを消し、繋ぎ直しても保護はON', () async {
+    final api = _Api();
+    final app = await _offOnA(api);
+    await seedPendingCaptureState();
+
+    await app.disconnect();
+    await _settle();
+    await _expectPermitAndOffGone(app);
+    expect(await Kv.get(Keys.captureAccessPendingState), isNull);
+
+    expect(await app.connect('https://a.example', 'ta'), isNull);
+    await _settle();
+    expect(app.wantsSecureWindow, isTrue);
+  });
+
+  for (final existing in [true, false]) {
+    test('前の接続先の遅れた成功は捨てる（${existing ? '保存済みの証し' : '届いたばかりの証し'}）', () async {
+      final api = _Api();
+      final app = await _offOnA(api);
+      if (!existing) await seedPendingCaptureState();
+      final answer = Completer<int>();
+      api.nextAnswer = answer;
+      final delayed = app.onCaptureAccessLink(existing ? _deniedLink : _permitLink);
+      await _settle();
+      expect(api.verifyCalls, 2);
+
+      api.verifyError = const ApiError(404, 'not found');
+      expect(await app.saveConnection('https://b.example', 'tb'), isNull);
+      await _settle();
+      answer.complete(api.expiresAt);
+      await delayed;
+      await _settle();
+
+      expect(app.wantsSecureWindow, isTrue);
+      await _expectPermitAndOffGone(app);
+    });
+  }
+
+  test('前の接続先の遅れた失敗は、新しい接続先の許可と表示に触れない', () async {
+    final api = _Api();
+    final app = await _offOnA(api);
+    final answer = Completer<int>();
+    api.nextAnswer = answer;
+    final delayed = app.onCaptureAccessLink(_deniedLink);
+    await _settle();
+
+    expect(await app.saveConnection('https://b.example', 'tb'), isNull);
+    await _settle();
+    await seedPendingCaptureState();
+    await app.onCaptureAccessLink(
+      Uri.parse('r2g://capture-access#token=bbb.bbb.bbb'),
+    );
+    answer.completeError(
+      const ApiError(403, 'denied', code: 'access_denied'),
+    );
+    await delayed;
+    await _settle();
+
+    expect(app.captureAccessActive, isTrue);
+    expect(app.captureAccessError, isNull);
+    expect(await Kv.get(Keys.captureAccessToken), 'bbb.bbb.bbb');
   });
 }

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -165,6 +166,136 @@ String? _workerSource(String rel) {
   return f.existsSync() ? f.readAsStringSync() : null;
 }
 
+/// 色の間引き（4:2:0）がある JPEG。正解値は 4:4:4 の画素からしか作っていないので、
+/// package:image の復号が変わって保存済みの署名とずれても気づけない。ここはそれを止める。
+/// 絵は PIL（quality 85, subsampling 2）で描いた自作の 64x48 の模様。
+/// 期待値は package:image 4.13.1 の結果で、変えてよいのは方式（alg）を上げる時だけ。
+final _jpeg420 = <String, (String, String)>{
+  '4:2:0': (
+    '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkM'
+        'EQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4I'
+        'CA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4e'
+        'Hh4eHh7/wAARCAAwAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQF'
+        'BgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEI'
+        'I0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNk'
+        'ZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLD'
+        'xMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEB'
+        'AQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJB'
+        'UQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZH'
+        'SElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaan'
+        'qKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oA'
+        'DAMBAAIRAxEAPwDnY3W7X+yNIP2mzn+Z3YbXDjnAzgYwq9u5rWtmFtEul6YfPlnX7PeL'
+        'IOY2+7hTwO7eo4FYOYoh/YXh+NJTcjzBqVjj9ywOSnyd8J/eHDfnrQmLS4I7KyjTUdQv'
+        'l8q4uIcedaS4xvfGTu3MTyQcqefTmrYunBKNOj7kNYpu65tnKWi5pWtZrkSaTs7NPzcV'
+        'GFWElzSqQqu+uk8RNWd3dLkpRspe/GLbjJKV2ksXxj4autZ1O38OXMLppkFuLqSaORRK'
+        'tzuYBMnIK+W4PTqevakkuX8YyDRtGC3Xhu4UC7u1BjmjmU79q78ccR/wn7x59IPGVrrM'
+        'l/baBZXGoR6gIBd3Opw7/NPzOggfBz93Y3LdNvHQ0jtBD/xTXhaKOU3YEw1fTcf6O4OS'
+        'n7vuVQA/MOH6evbTxrdKCnTvb35XenNvzz097W7jCNpbpttpnpxc5UeepUTklyylFO0V'
+        'qvZ0t2+seb346Rd7avfW5eaCHwn4ZC31vGv9naw0oKyW6YEeVJ2gtgScgMMqOPXWtbl/'
+        'DVjH4a8Ihb/WLNsz292D8kLZctu+RScunQ9D064wYmh0a2i07Too9W1TUk8i7u7fHn2U'
+        '2NvmPjc2/c7HkqcoefTWsWg8L2cd7cxR+I9cc+Tc28mPtSocsHfO98AKgGR0ZeeleZXx'
+        'XtVyypOTqO8lzJSmlp7zatGC0STXM7Rd7XPJrqVOS5WoygtE9Y0k9eZ2fvTbd7Re0n7t'
+        '1pvadBa+CbJ9C0KR7nXrhvtNra3XKyA4ViWUKowqOcFgcj6CtfSoLXwvHNqN1I8Wv68P'
+        'OhtX+eJ7rltgKj5V3yAfM3Q9eprA0y1Hh+0bU9auP7c1qFs29nd/8fMsTYX5dxZtoy7c'
+        'Ajhvc1raVahRNr2vXG5m/wBM0zTL3qDy/kQ7z/uL8q/3eOgrx8TmDqc1Tku5e6mtG1vy'
+        'wTXux3bc73TklrY+cr0opRpwWnxRjLq/+flR6K9lovdd4rR3SfnXlQeG/wDiS6chg1ic'
+        'Ce3nB3xIvQ53Z5wjD7p6j8NaGKDQII7i6Qvq2rrvgniOVWfGd7A4AG5wcAHvxWfptvD4'
+        'Ut2tbVmfWmbzra2m+ZHU4UklcAcB/wCIdK19Mt4dGEuq6gzQ6pqX+kWsP3o5JuW28Zwu'
+        '51HJHB696+9r5b/X6I+kxdbm5qkqnNf3XUhvJ/8APnDpN+5qnJwk1yzneNk2+X8ZahrN'
+        'tf21tZXiReI7mAXc92UUxPAGePZgggNlE6KOB160jxW3hH/indIja2165AubW5U74UUn'
+        'DBt5PJVHH3T1H4XvFmt6rYahHe2ltbSeI72NZZbRwfKW3BZN4O4c7o1GNxPJ49K+mW1v'
+        '4ItGsbF3k8Qu3n2lpcfMkiHCsSygAfKrnBYHI/Prp5X+5hHkXdR6f46n92O6Ula3NqtT'
+        'vpycKEIuMYOC+FW5aC89k6qtbaEuaD6vTQiitvC9tFc3sbSa5rqb7e5hO5FucZ3uCQAN'
+        '8gOApHXjtWvYxW2h2cfi7xdG2oXV6fs0klqcMzc7TtyigBY8ce3uaztKtrfw+Jta1N3t'
+        '9a1f/SrO3PzxS3HLbPlB2rvdR8zDg9eprX0q2t47pvGXjF30179fIbyPmj3jAUBQGYfL'
+        'HnJOOvsK82vlqktnJS7fFUfZbtQW32leMdFol5GId7RUb9VGXX/p5Vv06JSVrSjaVrXv'
+        '6Zazx2jeMfGTpqT2DeTut/lfy2wqgKAin5pCcnnB+grX0q1n1wTa9rDpc6Rpf+mWEA+S'
+        'WGDl9vygbm2og5Y8jr1NZ2nw3GqXcfjHxjGNOjsR9nZrU5QIc7SVy7ElpMce3vWtDDce'
+        'JrqO/wBSjEOi6G/nWlzAcM9vnO9wSSTsjU4AB5PHYePiMu3k35OUf/TdO3TXVxe0ndWv'
+        'f57E1FJbual/4FVffq1TXxfaj7sttWvOtNtv7GtjqGqzf2tqkR/c2tz/AK+SM4X5d25t'
+        'oyx4GOD71r6ZbY83WNYmyT/pNhYXXbq3lRbv+AL8o9OOgrmNGZxbnXNWQXL27eWJEbDB'
+        'TgABQADyx5PrWtpLPqEk2oXiCe2sz50CltrxpycYAwxwo6nt1r6qrxJguWM3bl2bTk48'
+        '38kPdTnLVXuoxSd+bRo+pxtGtSnU57U501aTXwUIN25FfepJtxvKLdpxtO6XLW8WavBZ'
+        'ahH4gfQ47u+uY1hj0s482CDLfOPlJ2b0P8IGXPOetbTLUeH7RtT1q4/tzWoWzb2d3/x8'
+        'yxNhfl3Fm2jLtwCOG9zVfxdrPh7SdWTxfqmm3V1HJEunwLG2JEXJfBG4DG5XOeTyPwr2'
+        'Mc+nwnxp4+Kaxe6efKSS1OxhE3yqoUBFOGkY5Izg9egrrhxFg44Zc0LJStNNu976Rk1F'
+        '2e6cIX1unJ6M7KGGaw9KFODimuaEZb20ftKru3orSavJfFpbfptKtQom17X7jczf6Zpm'
+        'mXvUHl/Ih3n/AHF+Vf7vHQVr6VajXLptY1+4/sfSLhcQWF7/AMe8Mq4X5d5VdxCu3AB+'
+        'Zvc1zGnxz6wH8T+Jdl9pGm/6fpFsh2S28H+s2HaF3NtSMfMW5XrySdfT45/Hsm+bYfCL'
+        'DzbHT5TtlilX5CzMoyeTKcbyPmHHp5+M4jw0fa8ytKNuZ6q0bKy+G0F8Lurze/VnkYii'
+        'pxT1nGbtp8VWSurLVWgrNaOOqWnU6XTzP4mu49Sv45PD2ixDybm0nz9mdgCVkfO1cksg'
+        'GR1Uc9Ma8Jn1u6jsrKOTR9J0t/KuLiHP2e+gzje+Nq7NqE8lhhz268zY6jL48lW30kfZ'
+        'fCb/ALq+sLnAllmX5w4ZQWA/1XRx908eutbajLqsq+FvCg/s6x09v7P1uO4wwuov9Xtj'
+        'bDMOFkGcqfmH4eVieIcKqjjCFpct4rXSOt2k49uZc09eyukeBi4StKc5315ZyXV6Wp09'
+        'lu027RdpPV7H/9k=',
+    'oT44qjquOD5gYCBgYCBgYPQpSatJ6S1pZ25li3AveldtgWKmWq9tt3hdimVqWG1Qkk'
+        'icWKWDmK1KfGR_gnwwhEaJb3yZdrxwbWVkiWYyaFtbh1ikWKVypnZTj1VzSHJHkUWS'
+        'XpWIhrJBgVuEe30wf0qAdHOfcbxxcWhojm04bmJgi16qXap2rHpalFt2TXdKlEmWZJ'
+        'mNjLdGhmCKgoI2hFCFenild8F2dW5tlHA-c2ZlkWSuYLF7r4Bdml97U31Pmk6caZ6T'
+        'kLtLi2WPiIc7iFSKf32nfcd6e3Jyl3VCeGpqk2iyaLKBt3djj2Z2U31Nn0ahX6SOlL'
+        'xPfGKFfoQsiEOOcnyedMJrY2tjh20rdVVpfV-iWKxqtWFramGZamJrmmCZmwBAADAA',
+  ),
+  'progressive 4:2:0': (
+    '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'
+        'mZW6N_mKhOeWZ-g3ozg0iKc3uZdrlya2Nlh2YzZVlag1egW6V2pHJVjFZuSG9Kj0aT'
+        'XJaEh65IgmODfHo1fk2BdnWgcrl2a2hphWw5bGJhiWOkYqd7qnxZkV50THZKk0mVZJ'
+        'mIibRMgmOIhn08gFKGenqke8J6c25ujm1CdGVlj2erYq6Bq4JfmmN5VXxQmU-bap2Q'
+        'kLhOimiMiIQ-iFiJg3ymfcZ7fHB1lHJDeWdrkGexarGCt3dijmZ5VHxLmkmfX6aNmL'
+        'dPemSCfoAxg0SMdHqddb9uY2tkhmoudFlpe16jWapssmBramGZa2JrmmCZmwBAADAA',
+  ),
+};
+
 void main() {
   group('vs1FromRgba', () {
     for (final name in _golden.keys) {
@@ -266,6 +397,14 @@ void main() {
   });
 
   group('vs1FromEncoded', () {
+    for (final entry in _jpeg420.entries) {
+      test('${entry.key} の JPEG は保存済みの署名と同じ', () async {
+        final (jpg, expected) = entry.value;
+        final sig = await vs1FromEncoded(base64Decode(jpg));
+        expect(encodeVs1(sig!), expected);
+      });
+    }
+
     test('PNG を通しても画素が同じなら正解値と同じ（V1, V2 の透過込み）', () async {
       for (final name in ['V1', 'V2']) {
         final (w, h, rgba) = _vectors[name]!();

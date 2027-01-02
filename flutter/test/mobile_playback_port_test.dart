@@ -11,6 +11,9 @@ import 'support/fake_video.dart';
 
 class _Audio extends Fake implements AudioSession {
   final activations = <bool>[];
+  bool grant = true;
+  // 実物のプラグインは断られた要求も持ち続け、残っている間は OS に聞かず成功を返す。
+  bool _held = false;
   @override
   Future<void> configure(AudioSessionConfiguration configuration) async {}
   @override
@@ -24,7 +27,13 @@ class _Audio extends Fake implements AudioSession {
         const AudioSessionConfiguration.music(),
   }) async {
     activations.add(active);
-    return true;
+    if (!active) {
+      _held = false;
+      return true;
+    }
+    if (_held) return true;
+    _held = true;
+    return grant;
   }
 }
 
@@ -177,6 +186,24 @@ void main() {
     );
     expect(audio.activations, [true]);
     expect(video.value.isPlaying, isTrue);
+  });
+
+  test('割込み後に断られたら何度押しても止まったままで、取れるようになったら鳴る', () async {
+    await session.play();
+    await session.interrupt(begin: true);
+    audio.grant = false;
+    for (var press = 0; press < 2; press++) {
+      expect(
+        await native('command', {'session': session.id, 'action': 'play'}),
+        isFalse,
+      );
+      expect(video.value.isPlaying, isFalse);
+    }
+    audio.grant = true;
+    expect(
+      await native('command', {'session': session.id, 'action': 'play'}),
+      isTrue,
+    );
   });
 
   test('nativeへ渡す情報は匿名の状態だけで、作品名・URL・資格情報・平文パスを含めない', () async {

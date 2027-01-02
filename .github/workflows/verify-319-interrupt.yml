@@ -15,7 +15,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: bfbb9e1c6441edf719e30d486941fd9c74ae359b
           persist-credentials: false
       - id: fver
         run: echo "v=$(cat flutter/.flutter-version)" >> "$GITHUB_OUTPUT"
@@ -27,6 +26,7 @@ jobs:
         working-directory: flutter
         run: |
           flutter pub get
+          echo "head: $(git rev-parse HEAD)"
           flutter test --reporter expanded
           flutter analyze
           dart format lib/src/playback test/playback_session_test.dart test/mobile_playback_port_test.dart
@@ -38,7 +38,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: bfbb9e1c6441edf719e30d486941fd9c74ae359b
           fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@v6
@@ -60,7 +59,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: bfbb9e1c6441edf719e30d486941fd9c74ae359b
           persist-credentials: false
       - id: fver
         run: echo "v=$(cat flutter/.flutter-version)" >> "$GITHUB_OUTPUT"

@@ -1,4 +1,4 @@
-appId: app.r2gallery
+appId: com.r2gallery.app
 ---
 # 写真をゴミ箱へ送り、ゴミ箱タブで復元して元の一覧に戻ること。Worker 側の中身も確かめる
 - launchApp

@@ -16,6 +16,9 @@ import '../store/kv.dart';
 import '../store/private_storage.dart';
 import '../upload/image_thumb.dart';
 import '../webdl/media_name.dart';
+import 'multipart_sender.dart';
+import 'net_policy.dart';
+import 'net_state.dart';
 import 'transfer_api.dart';
 import 'transfer_ledger.dart';
 import 'upload_picker.dart';
@@ -246,6 +249,7 @@ class TransferQueue extends ChangeNotifier {
     this.partSize = 8 * 1024 * 1024,
     bool? persist,
     bool Function()? configured,
+    bool Function()? netReady,
     this.requireDownloadAccount = false,
     this.canUseOfflineAccount,
     this.canDecode,
@@ -256,6 +260,7 @@ class TransferQueue extends ChangeNotifier {
         _stageDirFn = stageDir ?? _defaultStageDir,
         _persistOn = persist ?? !kIsWeb,
         _configured = configured ?? (() => true),
+        _netReady = netReady ?? (() => true),
         _connOf = connOf ?? (() => null);
 
   final TransferApi api;
@@ -292,6 +297,9 @@ class TransferQueue extends ChangeNotifier {
   final Future<Directory> Function() _stageDirFn;
   final bool _persistOn;
   final bool Function() _configured;
+
+  /// 利用者の回線の設定を読み終えたか。読む前に始めるとモバイル回線で送り得る
+  final bool Function() _netReady;
   final bool requireDownloadAccount;
   final bool Function(String? accountId, String lib)? canUseOfflineAccount;
 
@@ -345,8 +353,11 @@ class TransferQueue extends ChangeNotifier {
   int _lastNotifyMs = 0;
   bool _disposed = false;
 
-  /// 回線が無い間はアップロードを始めず「待機中」にしておく。
-  bool online = true;
+  /// 今の回線。知らせが来るまでは今まで通り動ける値
+  NetState net = NetState.unknownOnline;
+  TransferNetPolicy policy = const TransferNetPolicy();
+  bool foreground = true;
+  bool get online => net.online;
 
   List<TransferTask> get tasks => List.unmodifiable(_tasks.where((t) =>
       t.isUpload || !requireDownloadAccount || _canSaveOffline(t)));
@@ -1062,7 +1073,9 @@ class TransferQueue extends ChangeNotifier {
   }
 
   void _pump() {
-    if (_disposed || !_restored.isCompleted || !online || !_configured()) return;
+    if (_disposed || !_restored.isCompleted || !_netReady() || !_configured()) {
+      return;
+    }
     for (final t in _tasks) {
       if (_workers.length >= parallel) break;
       if (t.status != TransferStatus.queued || _workers.containsKey(t.id)) continue;
@@ -1072,6 +1085,7 @@ class TransferQueue extends ChangeNotifier {
       if (_waits.containsKey(t.id)) continue;
       if (!_forThisConn(t)) continue;
       if (!t.isUpload && !_canSaveOffline(t)) continue;
+      if (_netWait(t) != null) continue;
       final gen = ++t._gen;
       t.status = TransferStatus.running;
       t.error = null;
@@ -1256,28 +1270,36 @@ class TransferQueue extends ChangeNotifier {
       _persist(t);
       return;
     }
-    final existing = resumed ? t.uploadId : null;
-    if (existing != null) {
-      try {
-        await _multipart(t, token, size);
-        return;
-      } on ApiError catch (e) {
-        // 完了時の同名（409）は呼び出し側へ。それ以外はサーバー側で uploadId が失効している
-        // ので、作り直して最初から送る
-        if (e.status == 409 || e.status < 400) rethrow;
+    await sendMultipart(
+      api: api,
+      lib: t.lib,
+      key: key,
+      mime: t.mime,
+      size: size,
+      partSize: partSize,
+      read: (offset, len) => _readChunk(t, offset, len),
+      uploadId: resumed ? t.uploadId : null,
+      parts: t.parts,
+      // 台帳の書き込みは待たない（順番は _persist の側で守られる）
+      onCheckpoint: (id, parts) async {
+        t.key = key;
+        t.uploadId = id;
+        t.parts = [...parts];
+        if (parts.isNotEmpty) t.loaded = confirmedBytes(parts, partSize, size);
+        _persist(t);
+        if (parts.isNotEmpty) _changed();
+      },
+      onProgress: (v) {
+        if (v > t.loaded) t.loaded = v;
+        _progress();
+      },
+      abandon: () async {
         await _abortSession(t);
         t.loaded = 0;
         _persist(t);
-      }
-    }
-    _checkCancelled(token);
-    final id = await api.multipartCreate(t.lib, key, t.mime);
-    // uploadId の確定は区切り。残さんと再開時に2つ目のセッションを作り、1つ目がサーバーに残る
-    t.key = key;
-    t.uploadId = id;
-    t.parts = [];
-    _persist(t);
-    await _multipart(t, token, size);
+      },
+      cancelToken: token,
+    );
   }
 
   /// 開いたままの multipart を畳む。キーに紐づくので、名前を変える時は新しく作り直す必要がある。
@@ -1317,39 +1339,6 @@ class TransferQueue extends ChangeNotifier {
     });
   }
 
-  Future<void> _multipart(TransferTask t, CancelToken token, int size) async {
-    final uploadId = t.uploadId!;
-    final key = t.key!;
-    final total = (size + partSize - 1) ~/ partSize;
-    for (var n = 1; n <= total; n++) {
-      _checkCancelled(token);
-      if (t.parts.any((p) => p.partNumber == n)) continue;
-      final offset = (n - 1) * partSize;
-      final len = offset + partSize > size ? size - offset : partSize;
-      final chunk = await _readChunk(t, offset, len);
-      final confirmed = _confirmedBytes(t, size);
-      final part = await api.putPart(t.lib, key, uploadId, n, chunk,
-          cancelToken: token, onProgress: (s) {
-        final v = confirmed + s;
-        if (v > t.loaded) t.loaded = v > size ? size : v;
-        _progress();
-      });
-      // 確定したパートは止めても残す。再開ではここから先だけ送る
-      t.parts = [...t.parts.where((p) => p.partNumber != part.partNumber), part];
-      t.loaded = _confirmedBytes(t, size);
-      _persist(t);
-      _changed();
-    }
-    _checkCancelled(token);
-    final sorted = [...t.parts]..sort((a, b) => a.partNumber.compareTo(b.partNumber));
-    await api.multipartComplete(t.lib, key, uploadId, sorted);
-  }
-
-  int _confirmedBytes(TransferTask t, int size) {
-    final v = t.parts.length * partSize;
-    return v > size ? size : v;
-  }
-
   Future<void> _thumb(TransferTask t) async {
     final maker = makeThumb;
     final path = t.stagedPath;
@@ -1359,7 +1348,8 @@ class TransferQueue extends ChangeNotifier {
     // サムネが無くても保存自体は成功。一覧のバックフィルが後で補う
     try {
       final thumb = await maker(File(path), t.mime).timeout(thumbTimeout);
-      // 生成中に止められた・接続先が替わったなら、新しい送り先へは上げない
+      // 生成中に止められた（回線が合わなくなった時も同じ）・接続先が替わったなら上げない。
+      // 回線の分は後で一覧のバックフィルが補う
       if (t._token?.isCancelled == true) return;
       if (!_forThisConn(t)) return;
       if (thumb != null && thumb.isNotEmpty) await api.putThumb(t.lib, key, thumb);
@@ -1660,13 +1650,82 @@ class TransferQueue extends ChangeNotifier {
     _pump();
   }
 
-  void setOnline(bool value) {
-    if (online == value) return;
-    online = value;
-    if (value) {
-      wake();
+  NetWait? _netWait(TransferTask t) => transferWait(
+      net, policy, t.isUpload ? TransferLeg.upload : TransferLeg.download,
+      foreground: foreground);
+
+  /// 順番待ちの行が回線を待っている理由
+  NetWait? waitOf(String id) {
+    final t = _find(id);
+    return t == null ? null : waitFor(t);
+  }
+
+  /// 一覧用。行を持っている側が id で引き直すと、全行を作る時に件数の2乗になる
+  NetWait? waitFor(TransferTask t) =>
+      t.status == TransferStatus.queued ? _netWait(t) : null;
+
+  /// Wi‑Fi を待っている件数。別の接続の行は Wi‑Fi に繋いでも動かないので数えない
+  int get waitingCount => _tasks
+      .where((t) =>
+          t.status == TransferStatus.queued &&
+          _forThisConn(t) &&
+          (t.isUpload || _canSaveOffline(t)) &&
+          _netWait(t) == NetWait.wifi)
+      .length;
+
+  /// 通知を「待ち」にしてはいけない仕事があるか。端末内の退避も含める
+  bool get hasRunningWork =>
+      _enqueueingUploads > 0 ||
+      _tasks.any((t) =>
+          t.status == TransferStatus.running ||
+          t.status == TransferStatus.preparing);
+
+  void setNetwork(NetState s) {
+    if (net == s) return;
+    net = s;
+    if (s.online) {
+      // 失敗の後の待ちは、回線が変わったら時間を置かずに試し直す
+      for (final w in _waits.values) {
+        w.cancel();
+      }
+      _waits.clear();
+    }
+    _applyNet();
+  }
+
+  void setPolicy(TransferNetPolicy p) {
+    policy = p;
+    _applyNet();
+  }
+
+  void setForeground(bool v) {
+    if (foreground == v) return;
+    foreground = v;
+    _applyNet();
+  }
+
+  @visibleForTesting
+  void setOnline(bool value) =>
+      setNetwork(value ? NetState.unknownOnline : NetState.offline);
+
+  void _applyNet() {
+    for (final t in _tasks) {
+      if (t.status != TransferStatus.running || _completing.contains(t)) continue;
+      final w = _netWait(t);
+      // オフラインは通信の失敗として返ってくるのを待つ。瞬断で送りかけを捨てないため
+      if (w == NetWait.wifi || w == NetWait.dataSaver) _stopForNetwork(t);
     }
     _changed();
+    _pump();
+  }
+
+  /// 一時停止と同じく取り消すが、状態は順番待ちに戻す。
+  /// 古い実行が終わるまで _workers に残るので、その間に回線が戻っても二重には走らない
+  void _stopForNetwork(TransferTask t) {
+    t._gen++;
+    t.status = TransferStatus.queued;
+    t._token?.cancel('network');
+    _persist(t);
   }
 
   /// 動いているものが片付くまで待つ（テスト用）。

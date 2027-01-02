@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../webdl/web_transfer.dart';
+import 'net_policy.dart';
 import 'transfer_queue.dart';
 
 /// 転送バーと転送シートに出す1行。アップロード・オフライン保存（TransferQueue）と
@@ -16,6 +17,9 @@ class TransferRow {
   final int size;
   final int loaded;
   final String label;
+
+  /// 回線を待っている理由。待っていなければ null
+  final NetWait? wait;
   final VoidCallback? onPause;
   final VoidCallback? onResume;
   final VoidCallback? onRetry;
@@ -31,6 +35,7 @@ class TransferRow {
     required this.size,
     required this.loaded,
     required this.label,
+    this.wait,
     this.onPause,
     this.onResume,
     this.onRetry,
@@ -47,11 +52,20 @@ class TransferRow {
 
 String _pct(int p) => '$p%';
 
+/// 回線を待つ理由の文言。待っていなければ null
+String? netWaitLabel(NetWait? w) => switch (w) {
+      NetWait.offline => '待機中（オフライン）',
+      NetWait.wifi => 'Wi‑Fi接続待ち',
+      NetWait.dataSaver => '省データ設定のため待機中',
+      null => null,
+    };
+
 /// アップロード・オフライン保存の行。文言は KMP 版 TransfersParts.kt の statusLabel と同じ。
 TransferRow rowOfTask(TransferTask t, TransferQueue q, {required bool online}) {
   final label = switch (t.status) {
     TransferStatus.preparing => '端末に保存中',
-    TransferStatus.queued => online ? '待機中' : '待機中（オフライン）',
+    TransferStatus.queued =>
+      netWaitLabel(q.waitFor(t)) ?? (online ? '待機中' : '待機中（オフライン）'),
     TransferStatus.running => t.isUpload
         ? 'アップロード中 ${_pct(t.percent)}'
         : 'オフライン保存中 ${_pct(t.percent)}',
@@ -73,6 +87,7 @@ TransferRow rowOfTask(TransferTask t, TransferQueue q, {required bool online}) {
     size: t.size,
     loaded: t.loaded,
     label: label,
+    wait: q.waitFor(t),
     onPause: !settling &&
             (s == TransferStatus.running ||
                 s == TransferStatus.queued ||
@@ -106,7 +121,8 @@ TransferRow rowOfWeb(WebTransferTask t, WebTransferQueue q,
     {required bool online}) {
   final s = _webStatus(t.status);
   final label = switch (t.status) {
-    WebTaskStatus.queued => online ? '待機中' : '待機中（オフライン）',
+    WebTaskStatus.queued =>
+      netWaitLabel(q.waitFor(t)) ?? (online ? '待機中' : '待機中（オフライン）'),
     WebTaskStatus.fetching => t.hls && t.hlsTotal > 0
         ? 'ネットから取得中 ${t.hlsSeg}/${t.hlsTotal}'
         : 'ネットから取得中 ${_pct(t.percent)}',
@@ -127,6 +143,7 @@ TransferRow rowOfWeb(WebTransferTask t, WebTransferQueue q,
     size: t.hls && t.status == WebTaskStatus.fetching ? 0 : t.size,
     loaded: t.hls && t.status == WebTaskStatus.fetching ? 0 : t.loaded,
     label: label,
+    wait: q.waitFor(t),
     onPause: t.active ? () => q.pause(t.id) : null,
     onResume: s == TransferStatus.paused ? () => q.resume(t.id) : null,
     onRetry: s == TransferStatus.error || s == TransferStatus.cancelled
@@ -199,12 +216,22 @@ TransferSummary? summarizeTransfers(List<TransferRow> rows,
       : live.fold<int>(0, (a, r) => a + r.percent) ~/ live.length;
   final remaining = live.fold<int>(
       0, (a, r) => a + (r.size - r.loaded > 0 ? r.size - r.loaded : 0));
+  // 1件でも動いていれば「待ち」とは言わない
+  final moving = live.any((r) =>
+      r.status == TransferStatus.running || r.status == TransferStatus.preparing);
+  final waiting = moving
+      ? null
+      : live
+          .where((r) => r.status == TransferStatus.queued && r.wait != null)
+          .firstOrNull;
   final parts = <String>[];
   if (live.isNotEmpty) {
     if (live.every((r) => r.status == TransferStatus.paused)) {
       parts.add('一時停止中');
     } else if (!online && live.any((r) => r.status == TransferStatus.queued)) {
       parts.add('オフライン（接続待ち）');
+    } else if (waiting != null) {
+      parts.add(netWaitLabel(waiting.wait)!);
     } else if (remaining > 0) {
       parts.add('残り ${formatBytes(remaining)}');
     } else {

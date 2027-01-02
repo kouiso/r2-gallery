@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 class UploadPickerChannel {
   const UploadPickerChannel();
 
-  static const _ch = MethodChannel('app.r2gallery/upload_picker');
+  static const _ch = MethodChannel('com.r2gallery.app/upload_picker');
   static const instance = UploadPickerChannel();
 
   /// 写真・動画の複数選択。返り値は {uri, name, size, mime} の並び。

@@ -7,6 +7,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:r2_gallery/src/api/client.dart';
 import 'package:r2_gallery/src/api/models.dart';
+import 'package:r2_gallery/src/grid/media_kind.dart';
 import 'package:r2_gallery/src/grid/sort_mode.dart';
 import 'package:r2_gallery/src/state/app_state.dart';
 import 'package:r2_gallery/src/store/listing_cache.dart';
@@ -118,6 +119,140 @@ void main() {
           endpoint: 'e', lib: 'a', prefix: '', recursive: true, sort: 'new');
       cache.entries[scope.id] = '{not json';
       expect(await cache.read(scope), isNull);
+    });
+  });
+
+  group('先頭ページを取れなかった一覧は、前面へ戻った時に取り直す（#24）', () {
+    var now = DateTime(2026, 1, 1, 12);
+
+    /// 圏外で起動し直した状態。控えがあれば控えを出し、取得は失敗している。
+    Future<(GalleryState, _GateApi)> failedStart(ListingCache cache) async {
+      now = DateTime(2026, 1, 1, 12);
+      final api = _GateApi('https://w1');
+      final g = GalleryState(api, cache: cache)..nowForRetry = () => now;
+      final f = g.refresh('a');
+      await pumpEventQueue();
+      api.fail();
+      await f;
+      expect(g.error, isNotNull);
+      return (g, api);
+    }
+
+    for (final (label, expiry) in [('切れていない', 0), ('切れた', _past)]) {
+      test('控えの URL が$label時も、帯を消して回線の先頭ページに置き換える', () async {
+        final cache = MemoryListingCache();
+        await _seed(cache, [_it('a.jpg', e: expiry), _it('b.jpg', e: expiry)]);
+        final (g, api) = await failedStart(cache);
+        expect(g.showingCached, isTrue);
+
+        now = now.add(const Duration(seconds: 31));
+        final f = g.refreshIfExpired('a');
+        await pumpEventQueue();
+        expect(api.pending, hasLength(1));
+        api.answer([_it('a.jpg'), _it('b.jpg')], cursor: 'c1');
+        await f;
+
+        expect(g.error, isNull);
+        expect(g.showingCached, isFalse);
+        // 控えに出していた行の並びは変わらないので、読んでいた位置は保てる
+        expect(_keys(g), ['a.jpg', 'b.jpg']);
+        expect(g.cursor, 'c1');
+      });
+    }
+
+    test('失敗から30秒の内は、戻るたびに頼まない', () async {
+      final cache = MemoryListingCache();
+      await _seed(cache, [_it('a.jpg')]);
+      final (g, api) = await failedStart(cache);
+
+      now = now.add(const Duration(seconds: 29));
+      final before = api.calls.length;
+      final f = g.refreshIfExpired('a');
+      await pumpEventQueue();
+      expect(api.calls, hasLength(before));
+      await f;
+      expect(g.error, isNotNull);
+    });
+
+    test('続きの取得の失敗で空の一覧は、前面へ戻っても頼まず続きの待ちに任せる', () async {
+      now = DateTime(2026, 1, 1, 12);
+      final api = _GateApi('https://w1');
+      // 絞り込みを無視する古い Worker。先頭ページが全部除かれるので、続けて次のページを頼む
+      final g = GalleryState(api, kind: MediaKind.photo)..nowForRetry = () => now;
+      final f = g.refresh('a');
+      api.answer([const MediaItem(key: 'v.mp4', type: 'video', url: 'https://w.example/m/v.mp4')],
+          cursor: 'c1');
+      await pumpEventQueue();
+      api.fail();
+      await f;
+      expect(_keys(g), isEmpty);
+      expect(g.error, isNotNull);
+
+      now = now.add(const Duration(seconds: 31));
+      final before = api.calls.length;
+      unawaited(g.refreshIfExpired('a'));
+      await pumpEventQueue();
+      expect(api.calls, hasLength(before));
+      g.dispose();
+    });
+
+    testWidgets('控えの末尾からの取り直しが待ちの間は前面へ戻っても頼まず、明けた後の失敗は回数を引き継ぐ',
+        (tester) async {
+      var now = DateTime(2026, 1, 1, 12);
+      final cache = MemoryListingCache();
+      final seedApi = _GateApi('https://w1');
+      final seed = GalleryState(seedApi, cache: cache);
+      final seeding = seed.refresh('a');
+      seedApi.answer([_it('a.jpg')]);
+      await seeding;
+      await tester.pump();
+
+      final api = _GateApi('https://w1');
+      final g = GalleryState(api, cache: cache)..nowForRetry = () => now;
+      Future<void> failing(Future<void> request) async {
+        await tester.pump();
+        api.fail();
+        await request;
+      }
+
+      await failing(g.refresh('a')); // 圏外で起動し直して控えを出す
+      await failing(g.loadMore('a')); // 控えの末尾まで送る。3秒の待ちが始まる
+      final calls = api.calls.length;
+
+      now = now.add(const Duration(seconds: 31));
+      unawaited(g.refreshIfExpired('a'));
+      await tester.pump();
+      expect(api.calls, hasLength(calls));
+
+      await tester.pump(const Duration(seconds: 3));
+      final resumed = g.refreshIfExpired('a');
+      await tester.pump();
+      expect(api.calls, hasLength(calls + 1));
+      api.fail();
+      await resumed;
+
+      // 2回目の失敗なので次の待ちは6秒。先頭の3秒に戻っていない
+      await tester.pump(const Duration(seconds: 4));
+      unawaited(g.loadMore('a'));
+      await tester.pump();
+      expect(api.calls, hasLength(calls + 1));
+
+      g.dispose();
+      seed.dispose();
+    });
+
+    test('控えが無くて空のまま失敗した一覧も取り直す', () async {
+      final (g, api) = await failedStart(MemoryListingCache());
+      expect(_keys(g), isEmpty);
+
+      now = now.add(const Duration(seconds: 31));
+      final f = g.refreshIfExpired('a');
+      await pumpEventQueue();
+      expect(api.pending, hasLength(1));
+      api.answer([_it('a.jpg')]);
+      await f;
+      expect(g.error, isNull);
+      expect(_keys(g), ['a.jpg']);
     });
   });
 

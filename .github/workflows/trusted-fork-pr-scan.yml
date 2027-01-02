@@ -1,0 +1,57 @@
+name: Trusted Fork PR Scan
+
+# fork PR の本文・コメント・レビューを owner rules 込みで検査し、担当者とラベルを付ける（#11）。
+# workflow_run と schedule は既定ブランチの workflow で動くため、fork 作者が PR 側の workflow を変えても
+# この検査自体は止められない。PR 側のコードは取り出さず、公開本文と metadata だけを API から読む。
+# 即時性は Text Checks の完了を契機に取り、workflow を除去された場合の抜けは schedule で塞ぐ。
+on:
+  workflow_run:
+    workflows: ["Text Checks"]
+    types: [completed]
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: trusted-fork-pr-scan-${{ github.event.workflow_run.head_sha || 'scheduled' }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: Scan fork PR text and housekeeping
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout default branch scripts (no PR code)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/text-checks/public_text_check.py
+            .github/scripts/text-checks/format_check.py
+            .github/scripts/text-checks-caller.cjs
+            .github/scripts/trusted-pr-scan.mjs
+            .github/text-checks.config.json
+            .github/text-checks.headings.json
+            tools/gh-api.mjs
+            tools/pr-housekeeping.mjs
+          sparse-checkout-cone-mode: false
+      - name: Scan fork pull requests
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          QN_FORBIDDEN_WORDS: ${{ secrets.QN_FORBIDDEN_WORDS }}
+          QN_PUBLIC_TEXT_RULES: ${{ secrets.QN_PUBLIC_TEXT_RULES }}
+        with:
+          script: |
+            const { resolve } = await import('node:path');
+            const { pathToFileURL } = await import('node:url');
+            const scanPath = resolve(process.env.GITHUB_WORKSPACE, '.github/scripts/trusted-pr-scan.mjs');
+            const scan = await import(pathToFileURL(scanPath).href);
+            await scan.runTrustedScan({ github, core, context, env: process.env });

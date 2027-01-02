@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "app.r2gallery.r2_gallery"
+    namespace = "com.r2gallery.app"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
@@ -16,7 +16,7 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "app.r2gallery"
+        applicationId = "com.r2gallery.app"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

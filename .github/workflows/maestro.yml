@@ -8,6 +8,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # draft では job を飛ばすので、Ready にした時にも走らせる（ci.yml と同じ）。
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - flutter/**
       - worker/**
@@ -30,7 +32,7 @@ jobs:
     env:
       WORK: ${{ github.workspace }}/.maestro-work
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 

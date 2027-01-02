@@ -43,6 +43,7 @@ function describeEvent(eventName, p) {
         labels: (p.issue.labels || []).map((l) => l.name),
         title: p.issue.title || "",
       };
+    case "pull_request":
     case "pull_request_target":
       return {
         ...base,
@@ -88,6 +89,23 @@ function describeEvent(eventName, p) {
       throw new Error(`未対応のイベントです: ${eventName}`);
   }
 }
+
+// fork の PR 系イベントでは token が読み取り専用で secret も届かない。
+// 失敗する書き込みを試す前に分け、owner rules を使う trusted scan 側へ回す。
+function isForkPullRequestEvent(eventName, p) {
+  return (
+    [
+      "pull_request",
+      "pull_request_target",
+      "pull_request_review",
+      "pull_request_review_comment",
+    ].includes(eventName) && Boolean(p.pull_request?.head?.repo?.fork)
+  );
+}
+
+// 移行期の workflow から、既定ブランチの古い caller が pull_request を知っているか
+// 判定できるようにする目印。古い caller には存在しない。
+const supportsPullRequestTrigger = true;
 
 // 自分（Actions）が書いたコメントを検査すると、通知が通知を呼んで回り続ける。
 // 目印は第三者も本文に書けるので、本文では判定しない。判定を本文に任せると、目印を写すだけで公開内容チェックを逃れられる。
@@ -308,4 +326,6 @@ module.exports = {
   findMarkerComment,
   upsertComment,
   skippedFormatText,
+  isForkPullRequestEvent,
+  supportsPullRequestTrigger,
 };

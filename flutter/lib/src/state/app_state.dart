@@ -20,6 +20,8 @@ import '../store/listing_cache.dart';
 import '../store/lock_platform.dart';
 import '../store/lock_policy.dart';
 import '../store/pin.dart';
+import '../transfer/net_policy.dart';
+import '../transfer/net_state.dart';
 import '../transfer/transfer_api.dart';
 import '../transfer/transfer_platform.dart';
 import '../transfer/transfer_queue.dart';
@@ -51,7 +53,10 @@ class AppState extends ChangeNotifier {
     TransferPlatform? transferPlatform,
     OfflineStore? offline,
     ListingCache? listingCache,
-  })  : api = api ?? ApiClient(),
+    SecretKv? netSettings,
+    this.netWaitLimit = const Duration(seconds: 3),
+  })  : _netSettings = netSettings ?? const KvSecretKv(),
+        api = api ?? ApiClient(),
         _offlineRoot = offline ?? OfflineStore(),
         listingCache = listingCache ?? ListingCache.platform(),
         transferPlatform = transferPlatform ?? PlatformTransferBridge(),
@@ -60,6 +65,12 @@ class AppState extends ChangeNotifier {
         _isWeb = isWeb ?? kIsWeb;
 
   final ApiClient api;
+
+  /// 回線の設定の置き場。テストで読み書きの失敗を作る
+  final SecretKv _netSettings;
+
+  /// Wi‑Fi 限定の時に、最初の回線の知らせを待つ上限
+  final Duration netWaitLimit;
   final String bakedEndpoint;
   final String bakedToken;
 
@@ -146,6 +157,8 @@ class AppState extends ChangeNotifier {
   /// 画面ではなくここが持つ（KMP 版もキューは ViewModel 側にあった）。
   late final WebTransferQueue webQueue = WebTransferQueue(
     api: api,
+    // 落とされても確定済みのパートから送る。Web 版は台帳が無いので一度に送る
+    transferApi: kIsWeb ? null : ApiClientTransferApi(api),
     makeThumb: thumbFromFile,
     // 取得時の Cookie は送り先ごとに内蔵ブラウザから引き直す（別ホストへ漏らさない）
     fetcher: WebFetcher(cookieFor: webViewCookieFor),
@@ -154,6 +167,7 @@ class AppState extends ChangeNotifier {
     ledger: kIsWeb ? null : const KvWebLedgerStore(),
     persistentStageDir: kIsWeb ? null : WebTransferQueue.defaultStageDir,
     connOf: () => api.conn,
+    netReady: _netReady,
   );
 
   /// 転送を裏でも続けるサービスと回線の知らせ。
@@ -260,6 +274,7 @@ class AppState extends ChangeNotifier {
     makeThumb: thumbFromFile,
     configured: () => api.conn != null,
     connOf: () => api.conn,
+    netReady: _netReady,
   );
 
   // 写真タブは IndexedStack で生き続けて一覧を持ち続ける。ゴミ箱から戻すなど写真タブの外で中身が
@@ -288,7 +303,116 @@ class AppState extends ChangeNotifier {
 
   bool _transfersWired = false;
   bool _keepAlive = false;
-  StreamSubscription<bool>? _onlineSub;
+  StreamSubscription<NetState>? _onlineSub;
+  int _keepAliveWaiting = 0;
+  bool _foreground = true;
+  bool _disposed = false;
+
+  // ---------- 回線の条件（#27） ----------
+
+  TransferNetPolicy netPolicy = const TransferNetPolicy();
+  Future<void>? _netPolicyLoad;
+  Future<void>? _netLoad;
+  bool _netOpen = false;
+  final Completer<void> _firstNet = Completer<void>();
+
+  // キューが始めようとした時に読み込みも起こす。配線より先に積まれた行が止まったままにならないように
+  bool _netReady() {
+    if (!_netOpen) unawaited(_loadNet());
+    return _netOpen;
+  }
+
+  Future<void> loadNetPolicy() => _netPolicyLoad ??= () async {
+        Future<bool> read(String key) async {
+          try {
+            return await _netSettings.get(key) == '1';
+          } catch (e) {
+            debugPrint('network setting not read: $e');
+            return false;
+          }
+        }
+
+        final up = await read(Keys.uploadWifiOnly);
+        final down = await read(Keys.downloadWifiOnly);
+        if (_disposed) return;
+        netPolicy = TransferNetPolicy(
+            uploadWifiOnly: up, downloadWifiOnly: down);
+        notifyListeners();
+      }();
+
+  Future<void> _netWrites = Future<void>.value();
+
+  /// 戻り値は保存できたか。失敗してもこの起動の間は効かせる
+  Future<bool> setUploadWifiOnly(bool v) => _saveNetPolicy(
+      Keys.uploadWifiOnly,
+      v,
+      (p) => TransferNetPolicy(
+          uploadWifiOnly: v, downloadWifiOnly: p.downloadWifiOnly));
+
+  Future<bool> setDownloadWifiOnly(bool v) => _saveNetPolicy(
+      Keys.downloadWifiOnly,
+      v,
+      (p) => TransferNetPolicy(
+          uploadWifiOnly: p.uploadWifiOnly, downloadWifiOnly: v));
+
+  Future<bool> _saveNetPolicy(String key, bool v,
+      TransferNetPolicy Function(TransferNetPolicy) next) async {
+    // 読み込みが後から終わって、選んだ値を古い値で上書きしないように
+    await loadNetPolicy();
+    netPolicy = next(netPolicy);
+    // 配線前はキューがまだ無い。配線する時にこの値を渡す
+    if (_netLoad != null) {
+      transfers.setPolicy(netPolicy);
+      webQueue.setPolicy(netPolicy);
+    }
+    notifyListeners();
+    // 続けて切り替えた時に、古い値が後から書かれないように順に書く
+    final write =
+        _netWrites.then((_) => _netSettings.set(key, v ? '1' : '0'));
+    _netWrites = write.then<void>((_) {}, onError: (Object _) {});
+    try {
+      await write;
+      return true;
+    } catch (e) {
+      debugPrint('network setting not saved: $e');
+      return false;
+    }
+  }
+
+  Future<void> _loadNet() => _netLoad ??= _openNet();
+
+  Future<void> _openNet() async {
+    if (_disposed) return;
+    void seen() {
+      if (!_firstNet.isCompleted) _firstNet.complete();
+    }
+
+    // 知らせの無い環境（Web など）は流れがすぐ閉じるので、待たずに進む
+    // ここで失敗したまま抜けると、門が開かず転送が1件も始まらない
+    try {
+      _onlineSub = transferPlatform.network.listen((s) {
+        transfers.setNetwork(s);
+        webQueue.setNetwork(s);
+        seen();
+      }, onDone: seen);
+    } catch (e) {
+      debugPrint('connectivity feed unavailable: $e');
+      seen();
+    }
+    await loadNetPolicy();
+    if (_disposed) return;
+    // 知らせの前の回線は Wi‑Fi 扱いなので、Wi‑Fi 限定の行がモバイル回線で始まり得る
+    if ((netPolicy.uploadWifiOnly || netPolicy.downloadWifiOnly) &&
+        !_firstNet.isCompleted) {
+      await _firstNet.future.timeout(netWaitLimit, onTimeout: () {});
+    }
+    if (_disposed) return;
+    transfers.setPolicy(netPolicy);
+    webQueue.setPolicy(netPolicy);
+    _netOpen = true;
+    transfers.wake();
+    webQueue.wake();
+  }
 
   /// 前回の起動で残った転送を戻し、回線とサービスの見張りを始める。何度呼んでも1回だけ。
   void _wireTransfers() {
@@ -296,7 +420,9 @@ class AppState extends ChangeNotifier {
     _transfersWired = true;
     transfers.addListener(_syncKeepAlive);
     webQueue.addListener(_syncKeepAlive);
-    _onlineSub = transferPlatform.online.listen(transfers.setOnline);
+    transfers.setForeground(_foreground);
+    webQueue.setForeground(_foreground);
+    unawaited(_loadNet());
     unawaited(transfers.restore());
     unawaited(webQueue.restore());
     // 目録を先に読み、一覧で「保存済み」を同期で引けるようにする
@@ -306,9 +432,33 @@ class AppState extends ChangeNotifier {
 
   void _syncKeepAlive() {
     final want = transfers.hasActiveWork || webQueue.activeCount > 0;
-    if (want == _keepAlive) return;
-    _keepAlive = want;
-    unawaited(transferPlatform.setKeepAlive(want));
+    // 通知の「Wi‑Fi を待っています」は、何も動いていない時だけ出す
+    final waiting =
+        !want || transfers.hasRunningWork || webQueue.hasRunningWork
+            ? 0
+            : transfers.waitingCount + webQueue.waitingCount;
+    if (want != _keepAlive) {
+      _keepAlive = want;
+      _keepAliveWaiting = waiting;
+      unawaited(transferPlatform.setKeepAlive(want, waiting: waiting));
+    } else if (want && waiting != _keepAliveWaiting) {
+      // 裏からサービスを起動し直すと OS に拒まれ得るので、通知だけを差し替える
+      _keepAliveWaiting = waiting;
+      unawaited(transferPlatform.updateKeepAlive(waiting: waiting));
+    }
+  }
+
+  // PIN ロック中の早期 return より前で呼ぶ。ロック中に裏へ回っても回線の判定は要る
+  void _setForeground(bool v) {
+    _foreground = v;
+    if (!_transfersWired) return;
+    transfers.setForeground(v);
+    webQueue.setForeground(v);
+    // Android の時間切れでサービスだけが止まることがあるので張り直す。張ってあっても害は無い
+    if (v && _keepAlive) {
+      unawaited(
+          transferPlatform.setKeepAlive(true, waiting: _keepAliveWaiting));
+    }
   }
 
   /// 失敗した転送を積み直し、待ちを解く（接続・ロック解除・アプリへの復帰の後。KMP 版と同じ）。
@@ -930,6 +1080,7 @@ class AppState extends ChangeNotifier {
 
   /// アプリがバックグラウンドへ。認証ダイアログ由来の一時停止は数えない。
   void onBackground() {
+    _setForeground(false);
     if (authenticating || locked || _backgroundedAt != null) return;
     _backgroundGeneration++;
     // 戻った時には外部画面の結果が先に返って数が減っていることがあるので、裏へ回った時点で覚える
@@ -965,6 +1116,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> onForeground() {
+    _setForeground(true);
     _foregroundRequestedGeneration = _backgroundGeneration;
     final pending = _foregroundRun;
     if (pending != null) return pending;
@@ -1062,6 +1214,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _onlineSub?.cancel();
     _resumed.close();
     _contentChanged.close();
@@ -1109,6 +1262,12 @@ class GalleryState extends ChangeNotifier {
       this.cache});
 
   SortMode sort;
+
+  /// 一覧の取り直しの間隔を測る時計。試験で差し替える。
+  DateTime Function() nowForRetry = DateTime.now;
+
+  /// 先頭ページの取得に失敗した時刻。圏外の間に、前面へ戻るたびに同じ要求を出さないため
+  DateTime? _firstPageFailedAt;
 
   /// 写真/動画の絞り込み（#26）。Worker の type パラメータで全件に効かせる
   MediaKind kind;
@@ -1294,6 +1453,7 @@ class GalleryState extends ChangeNotifier {
       if (e != epoch) return;
       // 控えを出していれば消さずに残し、失敗は上の帯で知らせる
       error = ErrorDetails.text(err);
+      _firstPageFailedAt = nowForRetry();
     }
     loading = false;
     notifyListeners();
@@ -1449,10 +1609,29 @@ class GalleryState extends ChangeNotifier {
   /// 裏へ回って戻った時の復帰。読み込み済みの行の署名URLが切れている時だけ、
   /// 先頭から必要な分だけ取り直して各行のURLを新しい物へ差し替える。
   /// 並び・読み進めた位置・cursor・folders・total はそのまま残す（#24 作業B）。
+  ///
+  /// 回線の先頭ページが取れないまま失敗の帯を出している一覧（控えを出している・空のまま）は、
+  /// URL の期限に関わらず先頭から取り直す。URL の差し替えだけでは帯と古い控えが残る。
+  /// 控えは先頭ページだけなので、読んでいた位置は変わらない（#24）。
+  /// 続きの取得の失敗は続きの待ち（backoff）に任せる。ここで取り直すと戻るたびに待ちが消える。
+  /// 控えの末尾からの取り直しが失敗して待っている時も同じで、明けた後は回数を引き継いで取り直す
   Future<void> refreshIfExpired(String lib) {
-    if (_disposed || loading || _softRun != null || items.isEmpty) {
-      return Future.value();
+    if (_disposed || loading || _softRun != null) return Future.value();
+    final firstPageFailed =
+        _needsFirstPage || (items.isEmpty && !_lastErrorFromMore);
+    if (error != null && firstPageFailed) {
+      if (_backoffTimer != null) return Future.value();
+      final failedAt = _firstPageFailedAt;
+      if (failedAt != null &&
+          nowForRetry().difference(failedAt) < AppState._librariesRetryGap) {
+        return Future.value();
+      }
+      // ただの refresh は続きの失敗の回数を消すので、続きの入口から失敗した物は同じ入口で取り直す
+      return _lastErrorFromMore
+          ? _refreshFromMore(lib, always: false)
+          : refresh(lib);
     }
+    if (items.isEmpty) return Future.value();
     // 走っている間に重ねて頼まれても同じ取り直しを待たせる
     final running = _resigning;
     // 並びを変えた後の行には、前の世代で始めた取り直しは効かん。同じ世代の間だけ使い回す

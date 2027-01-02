@@ -667,6 +667,38 @@ void main() {
       await session.close();
     });
 
+    for (final allowed in [false, true]) {
+      testWidgets(
+        allowed
+            ? '背景再生を入れた動画は、小窓を戻す途中に画面を消しても鳴り続ける'
+            : '背景再生を切った動画は、小窓を戻す途中に画面を消すと止まる',
+        (tester) async {
+          final port = FakePlaybackPort();
+          final video = FakeVideo();
+          final session = _make(port, video);
+          await session.initialize();
+          await session.play();
+          await session.setBackgroundAllowed(allowed);
+          await session.enterPip(_rect);
+          await session.lifecycle(AppLifecycleState.inactive);
+          session.pipChanged(true);
+          session.pipChanged(false, restoring: true);
+          await _send(session, [
+            AppLifecycleState.hidden,
+            AppLifecycleState.paused,
+          ]);
+          expect(video.value.isPlaying, allowed);
+          await _send(session, [
+            AppLifecycleState.hidden,
+            AppLifecycleState.inactive,
+            AppLifecycleState.resumed,
+          ]);
+          expect(video.value.isPlaying, isTrue);
+          await session.close();
+        },
+      );
+    }
+
     testWidgets('古い経路（値が無い）は従来の 250ms 判定を保険に残す', (tester) async {
       final port = FakePlaybackPort();
       final video = FakeVideo();
@@ -878,6 +910,36 @@ void main() {
       await session.lifecycle(AppLifecycleState.resumed);
       await tester.pump();
       expect(find.text('再生が終了しました'), findsOneWidget);
+    });
+
+    testWidgets('開始通知が来ないまま画面が消えて再生が終わっても、戻るとリプレイが出る', (tester) async {
+      final (owner, _, video) = await pumpView(tester);
+      final session = owner.current!;
+      await session.enterPip(_rect);
+      await tester.pump();
+      expect(find.byTooltip('再生方法'), findsNothing);
+      await _send(session, [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]);
+      video.value = video.value.copyWith(
+        isPlaying: false,
+        isCompleted: true,
+        position: video.value.duration,
+      );
+      await tester.pump(const Duration(seconds: 4));
+      await _send(session, [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump();
+      expect(session.pipPending, isFalse);
+      // 終了表示の時は操作バーでなくリプレイが出る。
+      expect(find.text('再生が終了しました'), findsOneWidget);
+      expect(find.text('リプレイ'), findsOneWidget);
     });
 
     testWidgets('許可が無い時は理由と「設定を開く」を出し、押すと設定へ行く', (tester) async {

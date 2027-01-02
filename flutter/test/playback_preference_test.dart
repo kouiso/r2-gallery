@@ -89,6 +89,31 @@ void main() {
     expect(store.saved, {'old', 'new', 'next'});
   });
 
+  for (final failures in [1, 2]) {
+    test(
+      failures == 1
+          ? '起動で控えを読めなくても、動画を開く前に読み直して切った設定を効かせる'
+          : '読み直しにも失敗した時は、既定のまま動画を開く',
+      () async {
+        final store = _FlakyStore(0)..saved = {};
+        await _set(
+          PlaybackCoordinator(FakePlaybackPort(), offStore: store),
+          'one.mp4',
+          false,
+        );
+        store.failures = failures;
+        final owner = PlaybackCoordinator(FakePlaybackPort(), offStore: store);
+        await owner.restoreBackgroundPreferences();
+        final binding = _open(owner, 'one.mp4');
+        await binding.session.initialize();
+        expect(binding.session.controller.value.isInitialized, isTrue);
+        expect(binding.session.backgroundAllowed, failures == 2);
+        expect(binding.session.backgroundTurnedOff, failures == 1);
+        await binding.close();
+      },
+    );
+  }
+
   test('壊れた控えは、次の切り替えで書き直せる', () async {
     FlutterSecureStorage.setMockInitialValues({
       'r2g.playback.backgroundOff': '{not json',

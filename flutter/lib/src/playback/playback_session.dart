@@ -224,6 +224,12 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> initialize() async {
     await coordinator.acquire(this);
     if (!live) return;
+    // 起動で控えを読めないままだと切った動画が背面で鳴るので、開く前に読み直す。
+    if (coordinator._restoreFailed) {
+      await coordinator.restoreBackgroundPreferences();
+      if (!live) return;
+    }
+    _applyStoredBackgroundOff();
     coordinator.creating = this;
     coordinator.onCreating?.call(this);
     controller.addListener(_changed);
@@ -240,6 +246,16 @@ class PlaybackSession extends ChangeNotifier {
         coordinator.onCreating?.call(null);
       }
     }
+  }
+
+  // session は控えを読み直す前に作られることがあるので、開く時に切った分を反映し直す。
+  void _applyStoredBackgroundOff() {
+    final key = _backgroundPreferenceKey;
+    if (key == null || coordinator.backgroundPreference(key) != false) return;
+    if (!backgroundAllowed) return;
+    backgroundAllowed = false;
+    _backgroundTurnedOff = true;
+    _notify();
   }
 
   Future<bool> _allowed(int intent) async {
@@ -356,7 +372,8 @@ class PlaybackSession extends ChangeNotifier {
         defaultTargetPlatform == TargetPlatform.android &&
         (state == AppLifecycleState.hidden ||
             state == AppLifecycleState.paused);
-    final leftPip = !wasUnseen && _unseen && (pip || pipPending);
+    // 小窓を戻す途中は pip が先に false になるので、小窓の有無で絞らない。
+    final becameUnseen = !wasUnseen && _unseen;
     if (foreground) {
       _clearAutoPipWait();
     } else if (state != AppLifecycleState.inactive) {
@@ -368,7 +385,7 @@ class PlaybackSession extends ChangeNotifier {
     }
     if (foreground) {
       _suspendDue = false;
-    } else if (wasForeground || suspendNow || leftPip) {
+    } else if (wasForeground || suspendNow || becameUnseen) {
       _suspendDue = true;
     }
     _syncPipArm();
@@ -661,7 +678,8 @@ class PlaybackSession extends ChangeNotifier {
     _playPending = false;
     _resumePending = false;
     _interrupted = false;
-    _pipExitTimer?.cancel();
+    // 小窓の開始待ち中に自然終了した時は期限の計時を残す。止めると操作ボタンが戻らない。
+    if (closePip || !pipPending) _pipExitTimer?.cancel();
     _clearAutoPipWait();
     // 小窓を閉じない停止（小窓の中で自然終了）でも、最後のフレームは小窓に残る。
     // 猶予の期限を過ぎても出しっぱなしにしないよう、タイマーは小窓を閉じる停止の時だけ止める

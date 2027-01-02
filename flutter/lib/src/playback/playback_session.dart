@@ -258,8 +258,12 @@ class PlaybackSession extends ChangeNotifier {
     _notify();
   }
 
-  Future<bool> _allowed(int intent) async {
-    if (!live || _audioInterrupted || !mayPlayHere || intent != _intent) {
+  /// [reclaim] は音の権利を取り直す途中。割込み中の印だけを見逃し、他の条件は同じ。
+  Future<bool> _allowed(int intent, {bool reclaim = false}) async {
+    if (!live ||
+        (_audioInterrupted && !reclaim) ||
+        !mayPlayHere ||
+        intent != _intent) {
       return false;
     }
     if (!await _authorize()) return false;
@@ -271,17 +275,26 @@ class PlaybackSession extends ChangeNotifier {
         return false;
       }
     }
-    return live && !_audioInterrupted && mayPlayHere && intent == _intent;
+    return live &&
+        (!_audioInterrupted || reclaim) &&
+        mayPlayHere &&
+        intent == _intent;
   }
 
-  Future<void> play() async {
+  /// 本人の再生操作。権利を手放すと割込みの終了は届かないので、ここで取り直す。
+  Future<void> play() => _play(reclaim: _audioInterrupted);
+
+  Future<void> _play({required bool reclaim}) async {
     final intent = ++_intent;
     _resume = false;
     _playPending = true;
     _notify();
     try {
       await _stopRun;
-      if (!controller.value.isInitialized || !await _allowed(intent)) return;
+      if (!controller.value.isInitialized ||
+          !await _allowed(intent, reclaim: reclaim)) {
+        return;
+      }
       final focus = coordinator.audio(true);
       _focusRun = focus;
       final activated = await focus;
@@ -291,6 +304,8 @@ class PlaybackSession extends ChangeNotifier {
         _notify();
         return;
       }
+      // 待つ間に来た次の割込みの印は消さない。
+      if (reclaim && intent == _intent) _audioInterrupted = false;
       if (!await _allowed(intent)) return;
       if (!_bound) {
         await _port.bind(this);
@@ -415,7 +430,8 @@ class PlaybackSession extends ChangeNotifier {
       if (!allowed) {
         await stop();
       } else if (resume) {
-        await play();
+        // 戻っただけでは、他のアプリが使っている音を取り返さない。
+        await _play(reclaim: false);
       }
     } else {
       final due = _suspendDue;

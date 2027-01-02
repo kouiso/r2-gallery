@@ -105,8 +105,9 @@ reopened_done() { # 名前
   say "開き直した後: 転送の表示なし、履歴に $1、R2 に1つ"
 }
 
-ranged() { # ファイル名: 途中の位置から取り直した要求がある
-  grep -E "src[[:space:]]GET[[:space:]]/$1[[:space:]]206.*range=bytes=[1-9][0-9]*-" "$WORK/net.log.row" | head -3 | tee -a "$WORK/evidence.log" | grep -q .
+ranged() { # ファイル名 中断の時刻: 中断の後の最初の要求が、途中の位置から取り直している
+  # 中断の前の再試行も 206 になるので、後に始まった要求だけを見る。記録は終わった順に並ぶので始まった順で選ぶ
+  awk -F'\t' -v p="/$1" -v t="$2" '$3 == "src" && $4 == "GET" && $5 == p && $1 > t && (first == "" || $1 + 0 < first) { first = $1 + 0; row = $0; ok = $6 == 206 && $9 ~ /^range=bytes=[1-9][0-9]*-/ } END { if (row != "") print row; exit !ok }' "$WORK/net.log" | tee -a "$WORK/evidence.log"
 }
 part1_once() {
   local n
@@ -162,7 +163,7 @@ r3_swipe_upload() {
 }
 
 r4_airplane() {
-  local a b
+  local a b cut
   start28; fetching a4
   still_fetching a4.mp4
   rec_start r4
@@ -177,11 +178,12 @@ r4_airplane() {
   absent '失敗' 10
   status_line
   adb shell input keyevent KEYCODE_BACK
+  cut=$(date +%s)
   adb shell cmd connectivity airplane-mode disable
   say "機内モード OFF"
   wait_until 120 on_net WIFI || { net_dump; fail "Wi‑Fi に戻らない"; return 1; }
   done_one a4.mp4
-  ranged a4.mp4 || { fail "Range で続きから取っていない"; return 1; }
+  ranged a4.mp4 "$cut" || { fail "Range で続きから取っていない"; return 1; }
   rec_stop r4
   say "PASS 行4 取得中の機内モード"
 }
@@ -288,7 +290,7 @@ frame() { adb exec-out screencap -p | sha256sum | cut -d' ' -f1; }
 playback() { adb shell dumpsys media_session | tr -d '\r' | grep -A25 "package=$ID" | grep -m1 -oE 'state=PlaybackState \{state=[^,]+, position=[0-9]+' | sed 's/^state=PlaybackState {//; s/$/,/'; }
 
 r8_paused() {
-  local a b
+  local a b cut
   start28; fetching a8
   open_sheet
   tap '一時停止'
@@ -305,16 +307,17 @@ r8_paused() {
   [ "$(copies a8.mp4 downloads/)" = 0 ] || { fail "一時停止のはずが届いた"; return 1; }
   say "開き直しても一時停止のまま"
   open_sheet
+  cut=$(date +%s)
   tap '再開'
   adb shell input keyevent KEYCODE_BACK
   done_one a8.mp4
-  ranged a8.mp4 || { fail "Range で続きから取っていない"; return 1; }
+  ranged a8.mp4 "$cut" || { fail "Range で続きから取っていない"; return 1; }
   rec_stop r8
   say "PASS 行8 一時停止のままタスク一覧から消す"
 }
 
 r9_process_death() {
-  local pid
+  local pid cut
   start28; fetching a9
   still_fetching a9.mp4
   rec_start r9
@@ -326,6 +329,7 @@ r9_process_death() {
   # OS がメモリ不足で落とすのと同じく、後始末をさせずに落とす
   as_root
   pid=$(app_pid)
+  cut=$(date +%s)
   [ -z "$pid" ] || adb shell kill -9 $pid
   say "プロセスを kill -9"
   unroot
@@ -333,7 +337,7 @@ r9_process_death() {
   status_line
   open_app
   done_one a9.mp4
-  ranged a9.mp4 || { fail "Range で続きから取っていない"; return 1; }
+  ranged a9.mp4 "$cut" || { fail "Range で続きから取っていない"; return 1; }
   reopened_done a9.mp4
   rec_stop r9
   say "PASS 行9 プロセス破棄"
@@ -433,6 +437,8 @@ main28() {
   MOBILE_IF=
   mkdir -p "$WORK"
   : > "$WORK/results.tsv"
+  : > "$WORK/facts.tsv"
+  make_media28
   python3 "$FLOWS/netlab.py" "$WORK" >"$WORK/netlab.log" 2>&1 &
   local lab=$!
   # shellcheck disable=SC2064
@@ -462,91 +468,6 @@ main28() {
   ! grep -qE "FAIL|NOT_RUN" "$WORK/results.tsv"
 }
 
-# ---------- エミュレータ本体の停止 ----------
-# 本体が落ちた行だけを新しい端末で最初からやり直す。アプリや検収の失敗は、やり直すと隠れるのでそのまま赤にする。
-EMU_RETRIES=2
-STOP_GRACE=${STOP_GRACE:-30} # 秒。端末が見えなくなってから、終了の番号が書かれるまで待つ長さ
-emu_pid() { pgrep -o qemu-system || true; }
-# adb が切れただけ・画面が読めないだけを停止と数えないように、処理が無い事と終了の番号の両方を見る
-emulator_gone() {
-  local i
-  [ -n "${EMU_PID:-}" ] || return 1
-  for ((i = 0; i <= STOP_GRACE; i++)); do
-    if ! kill -0 "$EMU_PID" 2>/dev/null && [ -s "$EMULATOR_EXIT" ]; then return 0; fi
-    if device_alive; then return 1; fi
-    sleep 1
-  done
-  return 1
-}
-# 落ちた行の後始末の間に本体が止まっても、行の失敗の理由にはしない。行が落ちた直後の状態を残す
-on_row_fail() { if emulator_gone; then : > "$WORK/emulator.stopped"; fi; }
-stopped_by_emulator() {
-  if grep -q FAIL "$WORK/results.tsv"; then [ -e "$WORK/emulator.stopped" ]; else emulator_gone; fi
-}
-
-launch_emulator() {
-  # shellcheck disable=SC2086
-  "$ANDROID_HOME/emulator/emulator" -port 5554 -avd test $EMULATOR_OPTIONS -wipe-data
-}
-# 前の端末のデータを消して起動する。起動の待ちと動きの停止は、1台目を起こす action と同じ
-boot_emulator() {
-  rm -f "$EMULATOR_EXIT"
-  rm -rf "${ANDROID_AVD_HOME:-$HOME/.android/avd}"/test.avd/*.lock
-  { launch_emulator && echo 0 > "$EMULATOR_EXIT" || echo $? > "$EMULATOR_EXIT"; } </dev/null >> "$WORK/emulator.log" 2>&1 &
-  sleep 5
-  EMU_PID=$(emu_pid)
-  local end=$((SECONDS + 600)) k
-  until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
-    [ "$SECONDS" -lt "$end" ] && [ ! -s "$EMULATOR_EXIT" ] || return 1
-    sleep 2
-  done
-  adb shell input keyevent 82
-  for k in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global "$k" 0.0; done
-}
-# 前の回に届いた物が残ると、同じ中身の重複や「操作の前に送り終えていた」になるので、R2 も作り直す
-reset_worker() {
-  pkill -f 'wrangler.*--port 8787' || true
-  pkill -x workerd || true
-  local end=$((SECONDS + 30))
-  while curl -s --noproxy '*' -o /dev/null "$API/health"; do [ "$SECONDS" -lt "$end" ] || return 1; sleep 1; done
-  rm -rf "$WORK/state"
-  bash "$HERE/prepare.sh" "$HERE/.." "$WORK"
-}
-
-run28() {
-  WORK=$2
-  mkdir -p "$WORK"
-  : > "$WORK/facts.tsv"
-  : > "$WORK/emulator.tsv"
-  make_media28
-  EMU_PID=$(emu_pid)
-  local stops=0 st code
-  while :; do
-    say "$((stops + 1)) 回目。エミュレータの処理の番号は ${EMU_PID:-不明}"
-    rm -f "$WORK/emulator.stopped"
-    : > "$WORK/results.tsv"
-    set +e
-    (set -euo pipefail; main28 "$@")
-    st=$?
-    set -e
-    [ "$st" -ne 0 ] || break
-    # 行が2つ以上ある時にやり直すと、先にアプリの失敗で落ちた行まで流し直す
-    [ "$(wc -w <<<"${ROWS:-}")" -eq 1 ] && stopped_by_emulator || break
-    stops=$((stops + 1))
-    code=$(cat "$EMULATOR_EXIT")
-    say "エミュレータ本体が止まった（処理 $EMU_PID は無い、終了の番号 ${code}）"
-    printf 'エミュレータ本体の停止（%s 回目）\t終了の番号 %s\n' "$stops" "$code" >> "$WORK/emulator.tsv"
-    [ "$stops" -le "$EMU_RETRIES" ] || { say "やり直しは $EMU_RETRIES 回まで。赤にする"; break; }
-    say "$ROWS を新しいエミュレータで最初からやり直す（$stops 回目のやり直し）"
-    echo "::warning title=エミュレータ本体の停止::$ROWS をやり直す（$stops 回目、終了の番号 ${code}）"
-    reset_worker || { say "NG: 手元の Worker を作り直せない"; break; }
-    boot_emulator || say "新しいエミュレータが起動しない"
-  done
-  printf 'やり直し\t%s 回\n' "$((stops < EMU_RETRIES ? stops : EMU_RETRIES))" >> "$WORK/emulator.tsv"
-  cat "$WORK/emulator.tsv" | tee -a "$WORK/results.tsv"
-  return "$st"
-}
-
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-  run28 "$@"
+  main28 "$@"
 fi

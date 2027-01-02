@@ -57,60 +57,20 @@ describe.skipIf(process.platform === "win32")("check-28.sh", () => {
   });
 });
 
-// エミュレータの代わりに sleep を立て、行の中で本当に止める。端末・Worker・回線の部品だけを差し替える
-const retry = (row) => {
-  const work = mkdtempSync(path.join(dir, "retry-"));
-  const body = `
-    source "$1"
-    WORK="$2"; EMULATOR_EXIT="$2/emulator.exit"; EMULATOR_OPTIONS=; ANDROID_AVD_HOME="$2"; STOP_GRACE=2; ROWS=row
-    launch_emulator() { sh -c 'echo $$ > "$0"; exec sleep 60' "$WORK/pid"; }
-    emu_pid() { cat "$WORK/pid"; }
-    device_alive() { [ ! -e "$WORK/adb-lost" ] && kill -0 "$(emu_pid)" 2>/dev/null; }
-    adb() { case "$*" in *boot_completed*) echo 1 ;; esac; }
-    sleep() { command sleep 0.2; }
-    screen() { :; }
-    make_media28() { :; }
-    reset_worker() { echo reset >> "$WORK/resets"; }
-    main28() { MAIN_APK=x; run_row row; ! grep -q FAIL "$WORK/results.tsv"; }
-    stop_emulator() { kill -9 "$(emu_pid)"; return 1; }
-    row() { echo run >> "$WORK/runs"; ${row}; }
-    boot_emulator
-    st=0; run28 app.apk "$WORK" || st=$?
-    kill -9 "$(emu_pid)" 2>/dev/null || true
-    exit "$st"`;
-  const { status } = spawnSync("bash", ["-c", body, "bash", script, work], { encoding: "utf8" });
-  const read = (name) => readFileSync(path.join(work, name), "utf8");
-  return { status, runs: read("runs").trim().split("\n").length, results: read("results.tsv") };
+// 中断の時刻は 100
+const ranged = (lines) => {
+  // 行の全部を集めた記録（net.log.row）にも同じ物を置き、中断の前後を分けない判定なら通ってしまう形にする
+  for (const name of ["net.log", "net.log.row"]) writeFileSync(path.join(dir, name), [...lines, ""].join("\n"));
+  return spawnSync("bash", ["-c", 'source "$1"; WORK="$2"; ranged a.mp4 100', "bash", script, dir], { encoding: "utf8" }).status;
 };
 
-describe.skipIf(process.platform === "win32")("check-28.sh when a row fails", () => {
-  it("reruns the row on a new emulator when the emulator process died", () => {
-    const { status, runs, results } = retry('[ "$(wc -l < "$WORK/runs")" -gt 1 ] || stop_emulator');
-    expect(status).toBe(0);
-    expect(runs).toBe(2);
-    expect(results).toContain("row\tPASS\n");
-    expect(results).toContain("終了の番号 137\n");
-    expect(results).toContain("やり直し\t1 回\n");
+describe.skipIf(process.platform === "win32")("check-28.sh ranged", () => {
+  it("accepts a first request after the interruption that resumes", () => {
+    expect(ranged([line(90, "a.mp4", "200", "cut:BrokenPipeError"), line(110, "a.mp4", "206", "range=bytes=1000-")])).toBe(0);
   });
 
-  it("does not rerun a failure of the app", () => {
-    const { status, runs, results } = retry('fail "アプリの失敗"');
-    expect(status).toBe(1);
-    expect(runs).toBe(1);
-    expect(results).toBe("row\tFAIL\nやり直し\t0 回\n");
-  });
-
-  it("does not rerun when only adb lost the device", () => {
-    const { status, runs } = retry(': > "$WORK/adb-lost"; return 1');
-    expect(status).toBe(1);
-    expect(runs).toBe(1);
-  });
-
-  it("stays red after the emulator died on both reruns", () => {
-    const { status, runs, results } = retry("stop_emulator");
-    expect(status).toBe(1);
-    expect(runs).toBe(3);
-    expect(results).toContain("やり直し\t2 回\n");
+  it("rejects a restart from zero even when an earlier retry resumed", () => {
+    expect(ranged([line(90, "a.mp4", "206", "range=bytes=1000-"), line(110, "a.mp4", "200", "ok")])).toBe(1);
   });
 });
 

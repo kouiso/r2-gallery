@@ -207,7 +207,10 @@ class NativePlaybackPort implements PlaybackPort {
         // video_player の初期化後に設定し、iOS側も別の音声と混ぜない方針に揃える。
         await audio.configure(const AudioSessionConfiguration.music());
       }
-      return await audio.setActive(active);
+      final granted = await audio.setActive(active);
+      // 断られた要求がプラグインに残ると、次は OS に聞かず成功が返るので消す。
+      if (active && !granted) await audio.setActive(false);
+      return granted;
     } catch (_) {
       return false;
     }

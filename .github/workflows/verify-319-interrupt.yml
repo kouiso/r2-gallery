@@ -1,0 +1,32 @@
+name: verify-319-interrupt
+
+# 割込み後の再生の直しを確かめる一時的な lane。この枝だけに置き、main には入れない。
+on:
+  push:
+    branches: ['verify/319-interrupt']
+
+permissions:
+  contents: read
+
+jobs:
+  full:
+    runs-on: ${{ vars.RUNNER_LINUX || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: fver
+        run: echo "v=$(cat flutter/.flutter-version)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ steps.fver.outputs.v }}
+          cache: true
+      - name: 全部の試験・analyze・整形
+        working-directory: flutter
+        run: |
+          flutter pub get
+          flutter test --reporter expanded
+          flutter analyze
+          dart format lib/src/playback test/playback_session_test.dart test/mobile_playback_port_test.dart
+          git diff --exit-code -- lib test

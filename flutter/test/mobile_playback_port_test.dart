@@ -167,6 +167,18 @@ void main() {
     );
   });
 
+  test('割込みの後は、通知の再生ボタンでも音の権利を取り直して鳴る', () async {
+    await session.play();
+    await session.interrupt(begin: true);
+    audio.activations.clear();
+    expect(
+      await native('command', {'session': session.id, 'action': 'play'}),
+      isTrue,
+    );
+    expect(audio.activations, [true]);
+    expect(video.value.isPlaying, isTrue);
+  });
+
   test('nativeへ渡す情報は匿名の状態だけで、作品名・URL・資格情報・平文パスを含めない', () async {
     await session.play();
     await session.seek(const Duration(seconds: 29));

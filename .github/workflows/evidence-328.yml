@@ -1,0 +1,100 @@
+name: evidence-328
+
+# PR 328（app_links 6→7）の確認用。ペアリングのリンクを release APK で開いて、確認ダイアログの回数と録画を残す。
+# verify/328 で始まる枝へ push した時だけ動く。接続先は CI の中の手元の Worker だけで、トークンも確認用の固定値。
+on:
+  push:
+    branches: ['verify/328**']
+
+permissions:
+  contents: read
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: pr328-head
+            ref: 4413b43c5f49dbd761b7a50af404d3aa0135112c
+          - name: main-base
+            ref: cc49f400128c88486cc64bd4e7880299247d0ab8
+    env:
+      WORK: ${{ github.workspace }}/.maestro-work
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          path: lane
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Start the local worker and seed media
+        run: |
+          pnpm install --frozen-lockfile
+          sudo apt-get update -q
+          sudo apt-get install -y -q ffmpeg
+          bash .maestro/prepare.sh . "$WORK"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - id: fver
+        run: echo "v=$(cat flutter/.flutter-version)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "${{ steps.fver.outputs.v }}"
+          channel: stable
+      - name: Build the release APK for the local worker
+        run: |
+          set -euo pipefail
+          MANIFEST=flutter/android/app/src/main/AndroidManifest.xml
+          sed -i 's#<application#<application android:usesCleartextTraffic="true"#' "$MANIFEST"
+          cd flutter
+          flutter pub get
+          grep -A8 '^  app_links:' pubspec.lock | grep version
+          flutter build apk --release \
+            --dart-define=R2_BAKED_ENDPOINT=http://127.0.0.1:8787 \
+            --dart-define=R2_BAKED_TOKEN=live-token
+      - name: Install Maestro
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Open the pairing link on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash lane/.maestro/evidence-328.sh flutter/build/app/outputs/flutter-apk/app-release.apk "$WORK/evidence"
+      - name: Summarize
+        if: always()
+        run: |
+          {
+            echo "## evidence-328 ${{ matrix.name }}（${{ matrix.ref }}）"
+            echo '```'
+            cat "$WORK/evidence/results.tsv" 2>/dev/null || echo "結果なし"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-328-${{ matrix.name }}
+          if-no-files-found: warn
+          retention-days: 7
+          path: ${{ env.WORK }}/evidence

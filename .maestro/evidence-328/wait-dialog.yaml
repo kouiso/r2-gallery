@@ -1,0 +1,5 @@
+appId: com.r2gallery.app
+---
+- extendedWaitUntil:
+    visible: "接続先を変更しますか？"
+    timeout: 60000

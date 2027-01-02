@@ -1,0 +1,10 @@
+appId: com.r2gallery.app
+---
+- launchApp:
+    clearState: true
+    permissions:
+      all: allow
+- runFlow: ../common/dismiss-no-lock.yaml
+- extendedWaitUntil:
+    visible: "書けるA"
+    timeout: 60000

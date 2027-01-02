@@ -1,0 +1,4 @@
+appId: com.r2gallery.app
+---
+- tapOn: "やめる"
+- waitForAnimationToEnd

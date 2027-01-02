@@ -15,6 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: bfbb9e1c6441edf719e30d486941fd9c74ae359b
           persist-credentials: false
       - id: fver
         run: echo "v=$(cat flutter/.flutter-version)" >> "$GITHUB_OUTPUT"
@@ -30,3 +31,46 @@ jobs:
           flutter analyze
           dart format lib/src/playback test/playback_session_test.dart test/mobile_playback_port_test.dart
           git diff --exit-code -- lib test
+
+  fast:
+    runs-on: ${{ vars.RUNNER_LINUX || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: bfbb9e1c6441edf719e30d486941fd9c74ae359b
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: CI と同じ検査
+        env:
+          CI_SCAN_BASE: origin/main
+        run: |
+          echo "head: $(git rev-parse HEAD)"
+          node .github/ci/run.mjs fast
+
+  web:
+    runs-on: ${{ vars.RUNNER_LINUX || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: bfbb9e1c6441edf719e30d486941fd9c74ae359b
+          persist-credentials: false
+      - id: fver
+        run: echo "v=$(cat flutter/.flutter-version)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ steps.fver.outputs.v }}
+          cache: true
+      - name: web build
+        working-directory: flutter
+        run: |
+          flutter pub get
+          echo "head: $(git rev-parse HEAD)"
+          flutter build web --release

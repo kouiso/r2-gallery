@@ -193,14 +193,14 @@ export async function handleAlbum(
   const catalogs = new Map<string, Catalog>();
   if (catalogEnabled(env)) {
     await Promise.all(
-      [...new Set(slice.filter((i) => !i.thumb).map(libOf))].map(async (id) => {
-        const target = bucketFor(env, id);
+      [...new Set(slice.filter((i) => !i.thumb).map(libOf))].map(async (libId) => {
+        const target = bucketFor(env, libId);
         if (!target) return;
         try {
-          catalogs.set(id, await loadCatalog(env, id, target.bucket, { ctx }));
+          catalogs.set(libId, await loadCatalog(env, libId, target.bucket, { ctx }));
         } catch (e) {
           // 索引が読めない時は従来どおり 1 件ずつ確かめる
-          console.error("catalog_unavailable", id, errorLabel(e));
+          console.error("catalog_unavailable", libId, errorLabel(e));
         }
       }),
     );

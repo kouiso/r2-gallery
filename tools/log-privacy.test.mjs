@@ -2,6 +2,12 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+// この検査は文字の形だけを見る。次は見ていない。
+// - 分割代入、関数の引数、別の名前の変数を経た値（`trace` を引数で受ける所を含む）
+// - 型に `{}`・`()`・`,` を含む宣言
+// - `new Response(body)` のように変数で渡す本文（写真そのものを返す所と形が同じ）
+// - `json({ ...x })` の展開で入る `error`
+// - iOS の Swift の記録
 function sourceFiles(dir, exts = ['.ts', '.dart']) {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
@@ -89,7 +95,7 @@ function isPlatformCode(value, before) {
 
 // 記録へ渡す前に変数へ入れた値も見る。名前だけで通すと、例外の文字列を入れた変数が素通りする
 function looseAssigns(source, name, safe) {
-  return [...source.matchAll(new RegExp(`(?<![\\w.])${name}\\s*=(?![=>])\\s*([^;]*);`, 'g'))]
+  return [...source.matchAll(new RegExp(`(?<![\\w.])${name}(?:\\s*:\\s*[\\w<>|. ]+)?\\s*(?:\\?\\?|\\|\\||\\+)?=(?![=>])\\s*([^;]*);`, 'g'))]
     .filter((m) => !safe.test(m[1].replace(/\s+/g, ' ')))
     .map((m) => m[0]);
 }
@@ -130,7 +136,7 @@ function unsafeDartValues({ call, args, before }) {
 const SAFE_WORKER_VALUE = [
   /^"[^"]*"$/,
   /^errorLabel\(\w+\)$/,
-  /^(lib|lib\.id|fromLib|id|keys\.length|res\.status|attempt|tries|removed|c\.get\("trace"\))$/,
+  /^(lib|lib\.id|fromLib|libId|keys\.length|res\.status|attempt|tries|removed|c\.get\("trace"\))$/,
   /^`r2g\.trace \$\{JSON\.stringify\(\{ v: 1, src: "worker", ev, at: Date\.now\(\), \.\.\.fields, \}\)\}`$/,
 ];
 
@@ -218,16 +224,33 @@ const inDart = (source) => [
 const inWorker = (source) => [
   ...logCalls(source, WORKER_LOG).flatMap(unsafeWorkerValues),
   ...logCalls(withoutImports(source), TRACE_LOG).flatMap(unsafeTrace),
-  ...(/\btraceLog\(/.test(source) ? looseAssigns(source, 'error', SAFE_TRACE_ERROR) : []),
+  ...(/\btraceLog\(/.test(source)
+    ? [
+        ...looseAssigns(source, 'error', SAFE_TRACE_ERROR),
+        // 省略形で渡す `trace` と `status` も、名前だけで通さない
+        ...looseAssigns(source, 'trace', /^traceIdFrom\(c\.req\.raw\)$/),
+        ...looseAssigns(source, 'status', /^(?:c\.res\.status|e instanceof HttpError \? e\.status : 500)$/),
+      ]
+    : []),
   ...renamedLogs(source),
   ...looseErrorBodies(source),
+  ...looseResponses(source),
 ];
+
+// `json` を通さずに組み立てる本文は error の検査を受けない。`JSON.stringify(body)` は json 自身の形
+const looseResponses = (source) =>
+  logCalls(source, /\bnew Response\b/g).flatMap(({ call, args }) => {
+    const body = splitArgs(args ?? '')[0] ?? '';
+    const own = body === 'JSON.stringify(body)' && source.includes('export const json = ');
+    return !own && /JSON\.stringify\(|\$\{/.test(body) ? [call] : [];
+  });
 
 // 応答の error は index.ts がそのまま traceErrorCode へ渡す。固定の文字か HttpError の code だけにする
 const looseErrorBodies = (source) =>
   logCalls(source, /(?<!function )\bjson\b(?=\s*\()/g).flatMap(({ args }) => {
     const body = splitArgs(args ?? '')[0] ?? '';
-    if (!/^\{.*\}$/.test(body)) return [];
+    // 変数で渡す本文は中身が分からないので落とす。引数の無い `.json()` は読む側
+    if (!/^\{.*\}$/.test(body)) return body === '' ? [] : [body];
     return splitArgs(body.slice(1, -1)).filter(
       (v) => /^error\b/.test(v) && !/^error: (?:"[a-z0-9_]+(?::[^"]*)?"|e\.code)$/.test(v),
     );
@@ -340,6 +363,13 @@ describe('記録の privacy', () => {
     'traceLog("http", { ...e })',
     'traceLog("http", fields)',
     'const error = String(e); traceLog("http", { trace, error });',
+    'let error: string = String(e); traceLog("http", { trace, error });',
+    'error ??= e.message; traceLog("http", { trace, error });',
+    'const trace = url.pathname; traceLog("http", { trace });',
+    'status = String(e); traceLog("http", { status });',
+    'const body = { error: key }; return json(body, 404);',
+    'return new Response(JSON.stringify({ error: key }), { status: 404 });',
+    'return new Response(`bad ${key}`, { status: 404 });',
     'import { traceLog as t } from "./lib/trace";',
     '/* 注釈 */ console.error(e)',
     'console.error("a" /* ) */, e)',

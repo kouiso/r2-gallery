@@ -3,6 +3,11 @@
 測定日: 2026-12-31。GitHub Actions の `measure-24`（run `52855209831`）。
 合成の写真と動画、CI の中で立てた手元の Worker（miniflare の R2）だけを使う。実機では測っていない。
 
+この下の数値は、アプリ id を `com.r2gallery.app` へ変える前の版（`27633c3`）の物。
+変えた後は測る台本が動かないので直した。2027-01-02 に直した台本の通りだけを確かめる回を起動した
+（[53232680366](https://github.com/kouiso/r2-gallery/actions/runs/53232680366)、head `a38befc`、`verify/24-smoke`）。
+今の版の数値はまだ無い。
+
 ## 条件
 
 | 項目 | 値 |

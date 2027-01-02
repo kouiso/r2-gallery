@@ -15,10 +15,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        drop: [none, persistence, pipwait, unseen, relock, android-only]
+        drop: [none, persistence, pipwait, unseen, relock, android-only, carry, reread, old-lib]
     name: drop-${{ matrix.drop }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - id: fver
         run: echo "v=$(cat flutter/.flutter-version)" >> "$GITHUB_OUTPUT"
       - uses: subosito/flutter-action@v2
@@ -34,15 +36,21 @@ jobs:
           path = "flutter/lib/src/playback/playback_session.dart"
           edits = {
               "none": [],
-              "persistence": [("_backgroundPreferences[key] = false;", "")],
+              "persistence": [("_backgroundPreferences.putIfAbsent(key, () => false);", "")],
               "pipwait": [("_autoPipTimer = Timer(_pipStartWait,", "_autoPipTimer = Timer(const Duration(seconds: 2),")],
               "unseen": [
                   ("(!_unseen && (pip || pipPending || _autoPipWait));", "pip || pipPending || _autoPipWait;"),
-                  ("|| leftPip) && !mayPlayHere", ") && !mayPlayHere"),
+                  ("|| suspendNow || leftPip) {", "|| suspendNow) {"),
                   ("(!mayPlayHere && !pip && !pipPending)", "!mayPlayHere"),
               ],
               "relock": [("(!mayPlayHere && !pip && !pipPending)", "!mayPlayHere")],
               "android-only": [("defaultTargetPlatform == TargetPlatform.android &&", "")],
+              "carry": [(
+                  "if (foreground) {\n      _suspendDue = false;\n    } else if",
+                  "_suspendDue = false;\n    if (foreground) {\n    } else if",
+              )],
+              "reread": [("if (_restoreFailed) await _mergeStored();", "")],
+              "old-lib": [],
           }[os.environ["DROP"]]
           text = open(path, encoding="utf-8").read()
           for old, new in edits:
@@ -50,9 +58,13 @@ jobs:
               text = text.replace(old, new)
           open(path, "w", encoding="utf-8").write(text)
           PY
-          git diff --stat
-      - name: 足した試験と直した試験の4ファイル
+          if [ "$DROP" = old-lib ]; then
+            # レビュー時点の実装に戻し、足した試験が直す前のコードで落ちることを見る。
+            git checkout 21896bf9133365056c57fb4fce0ba88504838374 -- flutter/lib/src/playback
+          fi
+          git diff HEAD --stat
+      - name: 足した試験と直した試験の5ファイル
         working-directory: flutter
         run: |
           flutter pub get
-          flutter test --reporter expanded test/playback_preference_test.dart test/pip_auto_enter_test.dart test/pip_lock_budget_test.dart test/mobile_playback_widget_test.dart
+          flutter test --reporter expanded test/playback_preference_test.dart test/pip_auto_enter_test.dart test/pip_lock_budget_test.dart test/mobile_playback_widget_test.dart test/playback_session_test.dart

@@ -22,15 +22,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # エミュレータ本体が落ちた行だけを1台1行で流す（落ちた理由を取る回。落ちる事の直しではない）
         rows:
-          - row_1_2 row_3 row_state row_4
-          - row_offline row_dlswitch row_5 row_6 row_kill
-          - row_7 row_8 row_saver_wait row_saver_os row_saver_label
+          - row_4
+          - row_6
+          - row_kill
         api: [34]
-        include:
-          # dataSync の時間切れは Android 15 からしか起きないので、この行だけ別の版の端末で流す
-          - rows: row_fgs_timeout
-            api: 35
     env:
       WORK: ${{ github.workspace }}/.check-work
       ROWS: ${{ matrix.rows }}
@@ -122,6 +119,12 @@ jobs:
           # それより前の安定版（36.1 系）に固定する
           emulator-build: 13823996
           script: bash .maestro/check-27.sh app.apk probe.apk "$WORK"
+
+      - name: Show why the emulator stopped
+        if: always()
+        run: |
+          ls -la /tmp/android-runner/ || true
+          sudo dmesg | tail -60 || true
 
       - name: Summarize
         if: always()

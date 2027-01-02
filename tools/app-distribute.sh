@@ -9,7 +9,7 @@
 #   GOOGLE_APPLICATION_CREDENTIALS  path to a service-account json
 #
 # Optional:
-#   QN_TESTERS              comma-separated tester emails (must be in ALLOWED_TESTERS)
+#   QN_TESTERS              comma-separated tester emails (only the owner passes, see ALLOWED_TESTER_SHA256)
 #   QN_RELEASE_NOTES        short neutral notes (default below)
 #
 # Usage:
@@ -21,7 +21,8 @@ cd "$(dirname "$0")/.."
 # なぜ: この APK は持ち主本人にしか配らん（2026-10-07 に別の人へ届いた事故がある）。
 # 宛先は呼び出し側の環境変数ではなくここで固定し、tools/app-distribute.test.mjs が中身を固定する。
 # グループはメンバーを後から誰でも足せて宛先を確かめようがないので受け付けん。
-ALLOWED_TESTERS=("kouiso@ritmo.co.jp")
+# このリポジトリは公開なので、アドレスは書かず小文字にした物の sha256 で照らす。
+ALLOWED_TESTER_SHA256="a0b21ea3a8b178b252e57ae5ddfdd978211fba7d4ff439b6b4dbbffb55c61be4"
 
 if [ -n "${QN_GROUPS:-}" ]; then
   echo "refused: QN_GROUPS is not supported; list testers in QN_TESTERS" >&2
@@ -34,9 +35,7 @@ if [ -n "${QN_TESTERS:-}" ]; then
   for raw in "${requested[@]}"; do
     t="$(printf '%s' "$raw" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
     [ -z "$t" ] && continue
-    ok=0
-    for a in "${ALLOWED_TESTERS[@]}"; do [ "$t" = "$a" ] && ok=1; done
-    if [ "$ok" -ne 1 ]; then
+    if [ "$(printf '%s' "$t" | openssl dgst -sha256 -r | cut -d' ' -f1)" != "$ALLOWED_TESTER_SHA256" ]; then
       echo "refused: tester not in allow list: $t" >&2
       exit 1
     fi

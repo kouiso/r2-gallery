@@ -20,8 +20,17 @@ if (CHECK === 'snapshot') {
   // 選んだ物と別の物が上がっても通ってしまう。同名がある時の連番は name-pattern.js が計算済み
   if (!EXPECTED) throw new Error('uploaded には EXPECTED が要る');
   var before = JSON.parse(BEFORE);
-  ok = before.indexOf(EXPECTED) < 0 && root.indexOf(EXPECTED) >= 0;
-  console.log('expected=' + EXPECTED);
+  // 名前が合っていても中身が別の写真でありうる（端末が仮の名前を返す場合）ので、
+  // 端末に置いた元画像と同じ中身のキーの中に EXPECTED があるかも見る。アプリは中身を作り変えずに送る
+  if (!UPLOAD_SIZE || !UPLOAD_SHA256) throw new Error('uploaded には UPLOAD_SIZE と UPLOAD_SHA256 が要る');
+  var checked = http.post(WORKER + '/v1/a/objects/check', {
+    headers: { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items: [{ size: Number(UPLOAD_SIZE), sha256: UPLOAD_SHA256 }] })
+  });
+  if (checked.status !== 200) throw new Error('/v1/a/objects/check -> ' + checked.status);
+  var same = json(checked.body).results[0].matches.map(function (it) { return it.key; });
+  ok = before.indexOf(EXPECTED) < 0 && root.indexOf(EXPECTED) >= 0 && same.indexOf(EXPECTED) >= 0;
+  console.log('expected=' + EXPECTED + ' same=' + JSON.stringify(same));
 } else if (CHECK === 'trashed') {
   ok = root.indexOf('seed-photo.jpg') < 0 &&
     trash.indexOf('seed-photo.jpg') >= 0;

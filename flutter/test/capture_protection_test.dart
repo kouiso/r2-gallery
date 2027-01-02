@@ -264,6 +264,7 @@ void main() {
 
   testWidgets('iOSではAndroid専用の保護管理行を出さない', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     final app = _app(_Api());
     app.connected = true;
     await _pumpSettings(tester, app);
@@ -273,6 +274,7 @@ void main() {
       find.byKey(const ValueKey('capture-protection-switch')),
       findsNothing,
     );
+    // widget test の invariant は tearDown より先に走るので、通る経路ではここで戻す
     debugDefaultTargetPlatformOverride = null;
   });
 

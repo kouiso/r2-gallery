@@ -15,6 +15,13 @@ const section = (startMarker, endMarker) => {
 // レビュー投稿は、読んだ head と必要な開示を必ず PR へ結び付ける。
 // head drift の修復で本文だけ新しくなり、投稿が古い head や空の body へ行く事故を防ぐ。
 describe('review-pr skill の投稿契約', () => {
+  it('相互確認が両方使えない回は Approve の枝に入らず、must 0件と書かない', () => {
+    const body = readFileSync('.agents/skills/review-pr/SKILL.md', 'utf8')
+    const gate = body.slice(body.indexOf('#### Phase 3e'), body.indexOf('**UI unseen = Approve しない。**'))
+    expect(gate).toContain('`Cross-review unavailable:` の回は 4b に入らない')
+    expect(gate).toContain('「判定: must 0件」も「must 0 件」も書かない')
+  })
+
   it('head drift 後は Phase 2 からやり直し、新しい head と gate を使う', () => {
     expect(body).toContain('re-run Phase 2 for the new or changed files')
     expect(body).toContain('replace the reviewed head SHA with the new head')
@@ -183,41 +190,33 @@ describe('review-pr skill の投稿契約', () => {
     expect(audit).toContain('gh api user --jq .login')
   })
 
-  it('公開リポジトリでは現 head の Devin Review 完了と bot 指摘の解決をマージ条件にする', () => {
-    const rule = section('### 公開リポジトリの Devin Review', '## 文句が出たら')
-    expect(rule).toContain('`PUBLIC` かで決める')
-    expect(rule).toContain('GET https://api.devin.ai/pr-review/jobs?pr_path=')
-    expect(rule).toContain('`commit_sha` が今の head')
-    expect(rule).toContain('`status` が `completed`')
-    expect(rule).toContain('`metadata.is_finished` が true')
-    expect(rule).toContain('配列の件数だけで判定せず')
-    expect(rule).toContain('理由を帳票へ1行ずつ残して残存 bug から外す')
-    expect(rule).toContain('CodeRabbit が出ている PR は、その指摘も Devin Review と同じく今の head で解決済みであることをマージ条件にする')
-    expect(rule).toContain('`trial_expired_no_balance`')
-    expect(rule).toContain('severity を問わず全部')
-    expect(rule).toContain('修正を入れた後はその修正後の head')
+  it('公開リポジトリでは別の AI の must 0件・反証役の異議なし・bot 指摘の解決をマージ条件にする', () => {
+    const rule = section('### bot のレビューの扱い', '## 文句が出たら')
+    expect(rule).toContain('Devin Review は起こさず、待たず、マージの条件にしない')
+    expect(rule).toContain('反証役の異議が残っていない事が要る')
+    expect(rule).toContain('異議が残った回（unresolved が1以上）は数えない')
+    expect(rule).toContain('検査など、ほかの条件は変えない')
+    expect(rule).toContain('作った AI とは別のレビュー役')
+    expect(rule).toContain('反証役')
+    expect(rule).toContain('重さを問わず全部')
     expect(rule).toContain('直した commit か直さない理由')
-    expect(rule).toContain('「実施したテスト」に1行書く')
-    expect(rule).not.toContain('「マージ前の確かめ」に1行書く')
-    expect(rule).toContain('元の条件に戻す')
-    expect(rule).toContain('起動 API の呼び出しもしない')
-    expect(rule).toContain('状態や job-result の読み取りは 2d・4c の手順で行う')
+    expect(rule).toContain('解決してからマージする')
   })
 
-  it('bot 指摘の取り直しは 2d を正本にし、Devin API は公開リポジトリだけに使う', () => {
+  it('bot 指摘の取り直しは 2d を正本にし、Devin の API は呼ばない', () => {
     const cross = section('#### 2d', '#### 2e')
     expect(cross).toContain('bot の指摘の取り直しはこの節の手順だけを正本にする')
     expect(cross).toContain('Phase 3e の判定の直前')
     expect(cross).toContain('投稿の直前')
-    expect(cross).toContain('jobs と最終 version の job-result を取り直す')
-    expect(cross).toContain('visibility が `PUBLIC` の時だけ')
+    expect(cross).toContain('`reviewThreads` を取り直す')
+    expect(cross).not.toContain('api.devin.ai')
     expect(cross).toContain('`Cross-review skipped` の行は作らない')
   })
 
-  it('投稿直前は GitHub に無い Devin job-result の指摘も差し戻す', () => {
+  it('投稿直前は新しく付いた bot の指摘を差し戻す', () => {
     const prePost = section('If SHA matches → proceed.', '**Step 1')
     expect(prePost).toContain('canonical procedure is in 2d')
-    expect(prePost).toContain('no GitHub thread carries yet')
+    expect(prePost).toContain('a new `reviewThreads` thread')
   expect(prePost).toContain('re-run Phase 3e with the finding included')
     expect(prePost).not.toContain('re-run the same `reviewThreads` query used in 2d')
   })
@@ -228,8 +227,29 @@ describe('review-pr skill の投稿契約', () => {
   expect(evidence).toContain('返信の有無だけでは未対応から外さない')
     expect(evidence).toContain('仕様の根拠')
     expect(evidence).toContain('現物が返信どおり仕様であること')
-    expect(evidence).toContain('現 head の Devin Review の完了と、Devin Review・CodeRabbit の指摘の解決')
+    expect(evidence).toContain('公開リポジトリの運用条件（「bot のレビューの扱い」の条件）')
     expect(evidence).toContain('GitHub が強制しなくてもマージ条件として残る')
+  })
+
+  it('レビューの対象から外すかは Approve でなく今の head への判定で決める', () => {
+    const scope = section('#### 0.5a', '#### 0.5b')
+    expect(scope).toContain('`reviewDecision` は問わない')
+    expect(scope).not.toContain('`APPROVED` で、数えられる')
+    expect(scope).toContain('`commit.oid` が今の `headRefOid` と同じ')
+    const unverified = scope.indexOf('| `Cross-review unavailable:` か「反証役: 未実施」')
+    const waiting = scope.indexOf('| 「判定: must N件」（N は1以上）か `レビュアー異議あり:`')
+    const counted = scope.indexOf('| 「判定: must 0件」か、結論の行の「must 0 件」')
+    // 上から順に当てる表なので、must 0件の行が先に来ると反証が未実施の判定まで外れる。
+    expect(unverified).toBeGreaterThan(0)
+    expect(waiting).toBeGreaterThan(unverified)
+    expect(counted).toBeGreaterThan(waiting)
+    expect(scope).toContain('同じ head に review を重ねず')
+    expect(scope).toContain('まだ回せなくても、「判定: must N件」（N は1以上）が並んでいて、その review より後に作者の動きがあれば見る')
+    expect(scope).toContain('作者の動きに数えない')
+  })
+
+  it('MUST が1件以上の回も、次の回が読める判定の行を書く', () => {
+    expect(body).toContain('MUST が1件以上の時は、どの回でも本文に「判定: must N件」の1行を書く')
   })
 
   it('.claude 側の SKILL.md は正本と同じ', () => {

@@ -25,6 +25,6 @@ the org's authenticated `cloudflare-unified-mcp` `execute` tool instead.
 5. Secrets `ACCESS_TOKEN`/`SIGNING_SECRET` are `secret_text`: omit them from metadata — they
    persist. Supplying them REQUIRES a value every deploy.
 6. Verify live: `curl -H "Authorization: Bearer $TOK" https://r2-gallery.kouiso.workers.dev/v1/personal/folders?order=recent`
-   (token: 1Password `磯貝プライベート共有` → "R2 Gallery worker (notes-sync)" → `access_token`).
+   (token: 1Password 持ち主の共有 vault → "R2 Gallery worker (notes-sync)" → `access_token`).
 
 Account id: `6e206506efda3871a2d6e81da38b4b0b`. Cron `17 3 * * *` (trash purge) is unaffected.

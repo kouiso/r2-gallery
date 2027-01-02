@@ -71,14 +71,14 @@ adb install -r "$APK" >/dev/null
 SINCE=0
 
 launch
-first_launch_at=$SECONDS
 open_photos || { echo "::error::写真の一覧が出ません: $(screen texts)"; exit 1; }
 for _ in 1 2 3 4 5 6; do swipe_up; done
 sleep 3
 # 画面の読み取りが遅い環境では、ここまでで署名 URL の 60 秒を越える。
+# 速い環境でも同じ状態にするため、ページ送りが終わってから期限を越えるまで待つ。
 # 短い復帰を「URL が残っている復帰」として測るため、先に一度期限を越えさせ、
 # 新しい版では差し替えを終えた新しい URL から測り始める。
-while ((SECONDS - first_launch_at < 65)); do sleep 1; done
+sleep 65
 home
 sleep 5
 launch

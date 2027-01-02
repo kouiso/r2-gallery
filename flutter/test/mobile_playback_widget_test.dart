@@ -134,15 +134,21 @@ void main() {
       session.pipChanged(true);
       await tester.pump();
       expect(find.byTooltip('再生方法'), findsNothing);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      // Android の小窓は見えている間 inactive で、paused は画面が消えた時などに届く。
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       await tester.pump();
       expect(video.value.isPlaying, isTrue);
       await session.seek(const Duration(seconds: 37));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      await tester.pump();
+      expect(video.value.isPlaying, isFalse, reason: '背景再生を切ったので、画面が消えたら鳴らさない');
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       session.pipChanged(false);
       await tester.pump();
       await tester.pump();
       expect(video.value.position, const Duration(seconds: 37));
+      expect(video.value.isPlaying, isTrue);
       expect(owner.current, same(session));
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();

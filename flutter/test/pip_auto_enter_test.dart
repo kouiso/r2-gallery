@@ -800,7 +800,11 @@ void main() {
       session.pipChanged(true);
       video.value = video.value.copyWith(isPlaying: false, isCompleted: true);
       await Future<void>.delayed(const Duration(milliseconds: 10));
-      expect(port.bound, isNull, reason: '終了で clear 済み（native の snapshot は null）');
+      expect(
+        port.bound,
+        isNull,
+        reason: '終了で clear 済み（native の snapshot は null）',
+      );
       expect(port.pipSession, session.id);
       session.authorizationChanged(connectionChanged: false, locked: true);
       await Future<void>.delayed(const Duration(milliseconds: 10));
@@ -939,7 +943,7 @@ void main() {
       expect(session.pipPending, isFalse);
       // 終了表示の時は操作バーでなくリプレイが出る。
       expect(find.text('再生が終了しました'), findsOneWidget);
-      expect(find.text('リプレイ'), findsOneWidget);
+      expect(find.byIcon(Icons.replay), findsOneWidget);
     });
 
     testWidgets('許可が無い時は理由と「設定を開く」を出し、押すと設定へ行く', (tester) async {

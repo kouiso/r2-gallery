@@ -381,7 +381,8 @@ class PlaybackSession extends ChangeNotifier {
     if (!live || generation != _visibilityGeneration) return;
     if (foreground) {
       _budgetTimer?.cancel();
-      _pipExitTimer?.cancel();
+      // 小窓の開始通知を待っている間は、戻った後も期限の計時を残す。
+      if (!pipPending) _pipExitTimer?.cancel();
       final resume = _resume || controller.value.isPlaying;
       _resume = false;
       _resumePending = resume;

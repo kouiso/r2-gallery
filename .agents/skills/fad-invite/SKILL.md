@@ -11,7 +11,7 @@ Repo: r2-gallery. Looked at: `tools/app-distribute.sh`, `tools/app-distribute.te
 
 | env | Firebase project | OS | app id | tester |
 | --- | --- | --- | --- | --- |
-| prod | `r2-gallery-c0ca` (no. 380147062326, the prefix of the app id) | Android only | `com.r2gallery.app` (the build lane looks up its `1:380147062326:android:…` id in Firebase; the older app `app.r2gallery` is no longer shipped) | the owner only, pinned as a hash (`ALLOWED_TESTER_SHA256` in `tools/app-distribute.sh`; the address itself is not written in this public repo); groups are refused |
+| prod | `r2-gallery-c0ca` (no. 380147062326, the prefix of the app id) | Android only | `com.r2gallery.app` (the workflow uploads to the app in its `FIREBASE_APP_ID`; the older app `app.r2gallery` is no longer shipped) | the owner only, pinned as a hash (`ALLOWED_TESTER_SHA256` in `tools/app-distribute.sh`; the address itself is not written in this public repo); groups are refused |
 
 `r2-gallery-c0ca` is the production project. Report the env as 本番 / prod, never `single`.
 

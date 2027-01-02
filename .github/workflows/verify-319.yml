@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  TARGET: 21896bf9133365056c57fb4fce0ba88504838374
+  TARGET: 6b0e3e5392cd7b993b86561507b64d7030e9764d
   BASE: 474e006fe29e6e98981008911855eead5ee382b3
 
 jobs:

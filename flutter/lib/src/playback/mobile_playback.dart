@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
@@ -8,8 +9,26 @@ import 'package:video_player/video_player.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
 import '../state/app_state.dart';
+import '../store/kv.dart';
 import 'playback_session.dart';
 import 'player_platform_tap.dart';
+
+/// 鍵は接続先と写真の名前を含むので、端末の安全な保存先へ置く。
+class KvBackgroundOffStore implements BackgroundOffStore {
+  const KvBackgroundOffStore();
+
+  @override
+  Future<Set<String>> read() async {
+    final raw = await Kv.get(Keys.backgroundOff);
+    if (raw == null) return const {};
+    final decoded = jsonDecode(raw);
+    return decoded is List ? decoded.whereType<String>().toSet() : const {};
+  }
+
+  @override
+  Future<void> write(Set<String> keys) =>
+      Kv.set(Keys.backgroundOff, jsonEncode(keys.toList()));
+}
 
 class MobilePlayback {
   static PlaybackCoordinator? coordinator;
@@ -30,8 +49,12 @@ class MobilePlayback {
     if (!isMobile || coordinator != null) return;
     final audio = await AudioSession.instance;
     final port = NativePlaybackPort(audio);
-    final owner = PlaybackCoordinator(port);
+    final owner = PlaybackCoordinator(
+      port,
+      offStore: const KvBackgroundOffStore(),
+    );
     port.coordinator = owner;
+    await owner.restoreBackgroundPreferences();
     final tap = PlayerPlatformTap(VideoPlayerPlatform.instance, (id, creating) {
       if (creating is PlaybackSession) creating.nativePlayerId = id;
     });

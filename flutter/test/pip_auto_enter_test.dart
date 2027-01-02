@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:r2_gallery/src/playback/mobile_playback.dart';
@@ -218,7 +219,7 @@ void main() {
       await session.close();
     });
 
-    testWidgets('OS に断られても 2 秒後に音声の背景再生へ残り、エラーは出さない', (tester) async {
+    testWidgets('OS に断られても待ちの後は音声の背景再生へ残り、エラーは出さない', (tester) async {
       final port = FakePlaybackPort();
       final video = FakeVideo();
       final session = _make(port, video);
@@ -230,6 +231,62 @@ void main() {
       expect(video.value.isPlaying, isTrue);
       expect(session.message, isNull);
       expect(session.pip, isFalse);
+      await session.close();
+    });
+
+    testWidgets('自動の小窓の通知が 2 秒より遅れても、閉じずに受け入れる', (tester) async {
+      final port = FakePlaybackPort();
+      final video = FakeVideo();
+      final session = _make(port, video);
+      await session.initialize();
+      await session.play();
+      await session.lifecycle(AppLifecycleState.inactive);
+      await tester.pump(const Duration(milliseconds: 2500));
+      session.pipChanged(true);
+      expect(session.pip, isTrue);
+      expect(port.exits, 0);
+      expect(video.value.isPlaying, isTrue);
+      await session.close();
+    });
+
+    test('背景再生を切って小窓を頼んだ後に画面が消えたら止まり、点け直せば小窓で再生できる', () async {
+      final port = FakePlaybackPort();
+      final video = FakeVideo();
+      final session = _make(port, video);
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      await session.enterPip(_rect);
+      session.pipChanged(true);
+      await session.lifecycle(AppLifecycleState.inactive);
+      expect(video.value.isPlaying, isTrue);
+      await session.lifecycle(AppLifecycleState.hidden);
+      await session.lifecycle(AppLifecycleState.paused);
+      expect(video.value.isPlaying, isFalse);
+      expect(port.focus, isFalse);
+      await session.play();
+      expect(video.value.isPlaying, isFalse, reason: '画面が消えている間は鳴らさない');
+      await session.lifecycle(AppLifecycleState.hidden);
+      await session.lifecycle(AppLifecycleState.inactive);
+      await session.play();
+      expect(video.value.isPlaying, isTrue);
+      await session.close();
+    });
+
+    test('iOS の小窓は paused になるので、背景再生を切っていても止めない', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final video = FakeVideo();
+      final session = _make(FakePlaybackPort(), video);
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      await session.enterPip(_rect);
+      session.pipChanged(true);
+      await session.lifecycle(AppLifecycleState.inactive);
+      await session.lifecycle(AppLifecycleState.hidden);
+      await session.lifecycle(AppLifecycleState.paused);
+      expect(video.value.isPlaying, isTrue);
       await session.close();
     });
 

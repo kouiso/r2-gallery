@@ -16,14 +16,21 @@ if (CHECK === 'snapshot') {
   output.before = JSON.stringify(root);
   ok = true;
 } else if (CHECK === 'uploaded') {
-  // 実行前の一覧との差分で判定する。seed-photo.jpg のような元からあるキーでは通らない。
-  // 上げた側のキーは URI が返す名で決まる（実名の maestro-upload.jpg か、写真ピッカー系なら
-  // 番号・image:ID・media に MIME 拡張子を足した名）ので、名では絞らず「新しい .jpg が増えた」
-  // までを見る。選んだ1件そのものの同一性は見ていない（Files 経由で何か1つ上がったことの確認）
+  // 確認シートに出た名前から計算した保存先のキーで判定する。増えた .jpg の有無だけでは、
+  // 選んだ物と別の物が上がっても通ってしまう。同名がある時の連番は name-pattern.js が計算済み
+  if (!EXPECTED) throw new Error('uploaded には EXPECTED が要る');
   var before = JSON.parse(BEFORE);
-  var added = root.filter(function (k) { return before.indexOf(k) < 0; });
-  ok = added.some(function (k) { return k.slice(-4) === '.jpg'; });
-  console.log('added=' + JSON.stringify(added));
+  // 名前が合っていても中身が別の写真でありうる（端末が仮の名前を返す場合）ので、
+  // 端末に置いた元画像と同じ中身のキーの中に EXPECTED があるかも見る。アプリは中身を作り変えずに送る
+  if (!UPLOAD_SIZE || !UPLOAD_SHA256) throw new Error('uploaded には UPLOAD_SIZE と UPLOAD_SHA256 が要る');
+  var checked = http.post(WORKER + '/v1/a/objects/check', {
+    headers: { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items: [{ size: Number(UPLOAD_SIZE), sha256: UPLOAD_SHA256 }] })
+  });
+  if (checked.status !== 200) throw new Error('/v1/a/objects/check -> ' + checked.status);
+  var same = json(checked.body).results[0].matches.map(function (it) { return it.key; });
+  ok = before.indexOf(EXPECTED) < 0 && root.indexOf(EXPECTED) >= 0 && same.indexOf(EXPECTED) >= 0;
+  console.log('expected=' + EXPECTED + ' same=' + JSON.stringify(same));
 } else if (CHECK === 'trashed') {
   ok = root.indexOf('seed-photo.jpg') < 0 &&
     trash.indexOf('seed-photo.jpg') >= 0;

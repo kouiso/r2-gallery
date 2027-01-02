@@ -3,6 +3,7 @@
 # 接続先は CI の中の手元の Worker だけ。素材は全部ここで作る合成データ。
 # 使い方: check-27.sh <配布と同じ形の APK> <省データの判定を外した調査用 APK> <作業ディレクトリ>
 #   先に prepare.sh で手元の Worker を立てる。ROWS で行を絞れる。
+#   row_saver_label は LABEL_APK（裏の条件を外した調査用 APK）、row_fgs_timeout は API 35 以上の端末が要る。
 # #28 の検収はこの中の部品（expect・keys・fresh など）を source して使う。
 set -euo pipefail
 
@@ -604,6 +605,51 @@ row_saver_os() {
   say "PASS 省データの対照"
 }
 
+# 「省データ設定のため待機中」を端末の画面で読む。配る版は裏にいる時しか待たず、裏は画面を描かないので、
+# 裏の条件を外した調査用 APK を前面に置いて読む
+row_saver_label() {
+  adb install -r "${LABEL_APK:?}" >/dev/null
+  fresh; mobile; saver true
+  rate up 700000
+  upload r12.mp4
+  wait_until 180 ge counter $(($(counter up) + 10 * MB)) up || fail "サービスを張っても進まない"
+  open_sheet
+  stop_service
+  unroot
+  expect '省データ設定のため待機中' 60
+  adb install -r "$MAIN_APK" >/dev/null
+  say "PASS 省データの待ちの文言（調査用 APK）"
+}
+
+services_gone() { [ "$(services)" = 0 ]; }
+# Android 15 からの dataSync の時間切れ（onTimeout）。本来は裏で 6 時間なので、端末の設定で 60 秒に縮める
+row_fgs_timeout() {
+  local sdk n
+  sdk=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
+  [ "$sdk" -ge 35 ] || { fail "時間切れは API 35 以上でしか起きない: $sdk"; return 1; }
+  fresh
+  adb shell device_config put activity_manager data_sync_fgs_timeout_duration 60000
+  rate up 500000
+  import_page d1.html 1
+  wait_until 300 ge counter $(($(counter up) + 5 * MB)) up || fail "送信が始まらない"
+  home
+  [ "$(services)" -ge 1 ] || { fail "ホームへ出た直後にサービスが無い"; return 1; }
+  wait_until 180 services_gone || fail "時間切れでサービスが止まらない"
+  say "時間切れの後のサービス $(services) 件。通知: $(notes)"
+  # 止めそこねた時の強制終了は数秒遅れて来る
+  sleep 20
+  adb logcat -d | grep -iE 'TransferService.*(time|timeout)|(time limit|timed out).*com\.r2gallery' | head -5 | cut -c1-250 | tee -a "$WORK/evidence.log" || true
+  if adb logcat -d | grep -E "did not stop within its timeout|FATAL EXCEPTION|Process $ID .*has died"; then fail "時間切れでアプリが落ちた"; return 1; fi
+  [ -n "$(adb shell pidof "$ID" | tr -d '\r')" ] || { fail "時間切れの後にプロセスが無い"; return 1; }
+  n=$(flowed 20)
+  say "サービスが無い裏の20秒: 中継の up +$n bytes（記録だけ）"
+  launch
+  say "前面に戻した"
+  arrived d1.mp4 "$WORK/pages/d1.mp4" downloads/
+  adb shell device_config delete activity_manager data_sync_fgs_timeout_duration
+  say "PASS dataSync の時間切れ"
+}
+
 run_row() {
   local name=$1 st
   say "=== $name"
@@ -652,7 +698,7 @@ make_media() {
   enc 30 "$m/mid.mp4"
   # 中身と大きさが全部違うように、末尾に行ごとの長さの詰め物を足す
   mark() { { cat "$m/$1.mp4"; printf '%*s%s' $((++pad * 16)) '' "$2"; } > "$3"; }
-  for n in r1 r3 r8 r10 r11; do mark big $n "$m/$n.mp4"; done
+  for n in r1 r3 r8 r10 r11 r12; do mark big $n "$m/$n.mp4"; done
   for n in r5 r6 r7 r9 s1 e1; do mark mid $n "$m/$n.mp4"; done
   page() { local out=$1; shift; { echo '<!doctype html><meta charset="utf-8">'; for v in "$@"; do echo "<video src=\"$v\" controls preload=\"none\" width=\"320\"></video>"; done; } > "$p/$out.html"; }
   for n in v1 v4; do mark mid $n "$p/$n.mp4"; page $n $n.mp4; done

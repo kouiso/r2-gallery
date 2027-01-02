@@ -25,7 +25,12 @@ jobs:
         rows:
           - row_1_2 row_3 row_state row_4
           - row_offline row_dlswitch row_5 row_6 row_kill
-          - row_7 row_8 row_saver_wait row_saver_os
+          - row_7 row_8 row_saver_wait row_saver_os row_saver_label
+        api: [34]
+        include:
+          # dataSync の時間切れは Android 15 からしか起きないので、この行だけ別の版の端末で流す
+          - rows: row_fgs_timeout
+            api: 35
     env:
       WORK: ${{ github.workspace }}/.check-work
       ROWS: ${{ matrix.rows }}
@@ -81,6 +86,15 @@ jobs:
           sed -i '/return NetWait\.dataSaver;/d' "$POLICY"
           if grep -qF "$LINE" "$POLICY"; then exit 1; fi
           build probe.apk
+          git checkout -- "$POLICY"
+          # 調査用: 省データの待ちを前面でも起こす。待ちの文言を画面で読むためで、その行を流す台だけ作る
+          if [[ " $ROWS " == *" row_saver_label "* ]]; then
+            sed -i "s/$LINE/if (restricted) return NetWait.dataSaver;/" "$POLICY"
+            grep -qF 'if (restricted) return NetWait.dataSaver;' "$POLICY"
+            build label.apk
+            echo "LABEL_APK=$GITHUB_WORKSPACE/label.apk" >> "$GITHUB_ENV"
+            sha256sum label.apk
+          fi
           git checkout -- "$POLICY" "$MANIFEST"
           sha256sum app.apk probe.apk
 
@@ -101,7 +115,7 @@ jobs:
         timeout-minutes: 65
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: 34
+          api-level: ${{ matrix.api }}
           arch: x86_64
           profile: pixel_6
           # 37.3.10 は内蔵ブラウザがページを開いた所で本体が落ちた回が続いた（動画復号や Vulkan を切っても同じ）。

@@ -66,13 +66,26 @@ appId: com.r2gallery.app
       BEFORE: ${output.before}
 - tapOn: "アップロード"
 # 同名の保存済みキーがある時は name (2).jpg へ進むので、既存キーから今回の名を計算して待つ。
-# この待ちは画面の更新を待つだけで合否は決めない（合否は下の check.js の差分）
+# 画面の一覧はこの後のタイルの確認で、保存先は下の check.js で合否を決める
 - extendedWaitUntil:
     visible: ${output.pickedNamePattern}
     timeout: 60000
+# 上の待ちは閉じる前の確認シートに出ている名前でも満たせる。シートが閉じた後に
+# 同じ名前のタイルを開き、上げた物が一覧の項目になっている事を確かめる
+- extendedWaitUntil:
+    notVisible: "1件をアップロード"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: ${output.pickedNamePattern}
+    timeout: 60000
+- tapOn: ${output.pickedNamePattern}
+- extendedWaitUntil:
+    visible: ${output.uploadedViewerPattern}
+    timeout: 15000
 - runScript:
     file: check.js
     env:
       CHECK: uploaded
       BEFORE: ${output.before}
+      EXPECTED: ${output.expectedUploadedName}
 - assertTrue: ${output.check}

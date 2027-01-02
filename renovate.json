@@ -43,6 +43,11 @@
       "description": "path_provider 2.1.7 以降は Dart 3.13 を要求するので、Flutter 3.44.6（Dart 3.12）では解けない",
       "matchPackageNames": ["path_provider"],
       "allowedVersions": "<2.1.7"
+    },
+    {
+      "description": "image 4.14.0 以降は JPEG の復号が変わり、保存済みの署名とずれるため、署名の方式（alg）を上げるまで出さない",
+      "matchPackageNames": ["image"],
+      "allowedVersions": "<4.14.0"
     }
   ]
 }

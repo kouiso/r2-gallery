@@ -55,5 +55,6 @@ describe("renovate config", () => {
     expect(rule("@cloudflare/vitest-pool-workers").allowedVersions).toBe("<0.13.0");
     expect(rule("cached_network_image").allowedVersions).toBe("<4.0.4");
     expect(rule("path_provider").allowedVersions).toBe("<2.1.7");
+    expect(rule("image").allowedVersions).toBe("<4.14.0");
   });
 });

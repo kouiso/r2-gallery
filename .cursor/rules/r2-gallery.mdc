@@ -50,7 +50,7 @@ pnpm exec wrangler dev --local --port 8787 --config worker/wrangler.test.toml --
 - No secrets in the repo: worker `wrangler.toml`, `.dev.vars`, keystores, tokens stay git-ignored or in GitHub secrets / 1Password.
 - Worker deploys are operational (Cloudflare account `6e206506efda3871a2d6e81da38b4b0b`, worker `r2-gallery`) — never commit credentials for them.
 - Media keys must keep a media extension: files uploaded without an extension upload fine but never appear in listings.
-- FAD distribution ships the **Flutter release APK** (`app-release.apk`, applicationId `com.r2gallery.app`, signed with the pinned debug key) automatically after a merge to `main` — see `.agents/skills/fad-distribute`. Never ship a debug APK: Flutter debug builds run JIT with asserts and are several times slower than the KMP client was.
+- FAD distribution ships the **Flutter release APK** (`app-release.apk`, applicationId `com.r2gallery.app`, signed with the pinned debug key). Merging to `main` does not ship it: someone dispatches the operator-managed `r2-flutter-build` workflow with `distribute=true` — see `.agents/skills/fad-distribute`. Never ship a debug APK: Flutter debug builds run JIT with asserts and are several times slower than the KMP client was.
 - Web hosting: the `pages-dist` branch is the Pages production branch (no build, output = repo root). The Pages project is connected to this repository `kouiso/r2-gallery` directly, so `.github/workflows/web-deploy.yml` builds `flutter/build/web` on every push to `main` and pushes the dist commit to this repository's `pages-dist` (that push triggers the Pages deployment) — never edit `pages-dist` by hand. (Old path: it relayed the same dist to `kouiso/r2-gallery-archive`'s `pages-dist` with `PAGES_DEPLOY_KEY` because the project was bound to the archive repo by id; retired in PR #18 once the new project took over; issue #10 is still open.)
 - `ci.yml` runs `check` / `test` / `secrets-scan` on every push to `main` and every non-draft PR. Before pushing, run `node .github/ci/run.mjs fast` locally; the operator-managed `r2-flutter-build` lane (separate build repository) covers `flutter pub get` / `flutter test` / `flutter build apk --release` / `flutter build web`.
 - `.github/workflows/issue-heading-fix.yml` normalizes issue-form headings once when an issue opens; do not undo that normalization by hand.
@@ -65,7 +65,7 @@ pnpm exec wrangler dev --local --port 8787 --config worker/wrangler.test.toml --
 
 Canonical skills live in `.agents/skills/<name>/SKILL.md`:
 
-- `fad-distribute` — merging to `main` ships the APK to Firebase App Distribution automatically (operator-managed `r2-flutter-build` lane); confirm or force a release.
+- `fad-distribute` — ship the APK to Firebase App Distribution by dispatching the operator-managed `r2-flutter-build` workflow with `distribute=true` (merging ships nothing), and confirm a release.
 - `fad-invite` — FAD のテスター追加・削除: `fad-invite`. Run it before adding or removing any tester (one person at a time: env, project, OS, person).
 - `worker-deploy` — deploy `worker/` to the `r2-gallery` Cloudflare Worker without local CF credentials.
 - `review-pr` — review a PR (the verdict is posted to the PR as-is and also returned as one review text block). Mirrored in full (with `assets/`) under `.claude/skills/`, not as a stub.

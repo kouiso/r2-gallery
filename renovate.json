@@ -1,0 +1,53 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":disableDependencyDashboard"],
+  "timezone": "Asia/Tokyo",
+  "schedule": ["before 9am on the first day of the month"],
+  "enabledManagers": ["npm", "pub"],
+  "minimumReleaseAge": "3 days",
+  "prConcurrentLimit": 4,
+  "fetchChangeLogs": "off",
+  "packageRules": [
+    {
+      "description": "pub は ^ の範囲内の新しい版を replace では出さないので、下限を上げて出す",
+      "matchManagers": ["pub"],
+      "rangeStrategy": "bump"
+    },
+    {
+      "description": "Dart SDK の制約は Flutter の固定版（flutter/.flutter-version）に合わせるので、下限を自動で上げない",
+      "matchManagers": ["pub"],
+      "matchDepNames": ["dart"],
+      "rangeStrategy": "replace"
+    },
+    {
+      "description": "native_plugins は上流のコピーなので、旧 dependabot.yml と同じく更新しない",
+      "matchFileNames": ["native_plugins/**"],
+      "enabled": false
+    },
+    {
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "minor-patch",
+      "groupSlug": "minor-patch"
+    },
+    {
+      "description": "Vitest 4 へ移すまでは、Vitest 4 を要求する 0.13 以降を出さない",
+      "matchPackageNames": ["@cloudflare/vitest-pool-workers"],
+      "allowedVersions": "<0.13.0"
+    },
+    {
+      "description": "Flutter 3.44.6（Dart 3.12）では、依存先の material_ui 1.3.0 が撤回済みで、残る 1.4 以降が Dart 3.13 を要求するため 4.0.4 以降が解けない",
+      "matchPackageNames": ["cached_network_image"],
+      "allowedVersions": "<4.0.4"
+    },
+    {
+      "description": "path_provider 2.1.7 以降は Dart 3.13 を要求するので、Flutter 3.44.6（Dart 3.12）では解けない",
+      "matchPackageNames": ["path_provider"],
+      "allowedVersions": "<2.1.7"
+    },
+    {
+      "description": "image 4.14.0 以降は JPEG の復号が変わり、保存済みの署名とずれるため、署名の方式（alg）を上げるまで出さない",
+      "matchPackageNames": ["image"],
+      "allowedVersions": "<4.14.0"
+    }
+  ]
+}

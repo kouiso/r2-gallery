@@ -1,51 +1,8 @@
-# 依存の更新 PR は月1回（月初・日本時間）だけ。軽い更新（minor・patch）は1本にまとめ、
-# 後の項目で自動マージの対象にする。大きい更新は手動。
-# 公開から3日たっていない版は待つ。GitHub Actions も workflow の古い部品が残らないよう対象に入れる。
-# 上限は GitHub の仕様で項目ごとに数えられるため、各項目を2本に絞る。
+# npm と pub は Renovate（renovate.json）が見る。GitHub Actions の部品だけ Dependabot に残す。
+# なぜ: Renovate が使う GITHUB_TOKEN では workflow のファイルを直せない。
+# 月1回（月初・日本時間）、公開から3日たった版だけを、同時に2本まで出す。
 version: 2
 updates:
-  - package-ecosystem: "npm"
-    directory: "/"
-    schedule:
-      interval: "monthly"
-      time: "09:00"
-      timezone: "Asia/Tokyo"
-    cooldown:
-      default-days: 3
-    open-pull-requests-limit: 2
-    ignore:
-      # Vitest 4 へ移すまでは、Vitest 4 を要求する 0.13 以降を出さない。
-      - dependency-name: "@cloudflare/vitest-pool-workers"
-        versions: [">= 0.13.0"]
-    groups:
-      minor-patch:
-        applies-to: version-updates
-        update-types: ["minor", "patch"]
-
-  - package-ecosystem: "pub"
-    directory: "/flutter"
-    schedule:
-      interval: "monthly"
-      time: "09:00"
-      timezone: "Asia/Tokyo"
-    cooldown:
-      default-days: 3
-    open-pull-requests-limit: 2
-    ignore:
-      # Flutter 3.44.6（Dart 3.12）では、依存先の material_ui 1.3.0 が撤回済みで、残る 1.4 以降が Dart 3.13 を要求するため 4.0.4 以降が解けない。
-      - dependency-name: "cached_network_image"
-        versions: [">= 4.0.4"]
-      # 2.1.7 以降は Dart 3.13（Flutter 3.47）以上を要求するため、Flutter 3.44.6 では pub get が解けない。
-      - dependency-name: "path_provider"
-        versions: [">= 2.1.7"]
-      # 4.14.0 以降は JPEG の復号が変わり、保存済みの署名とずれるため、署名の方式（alg）を上げるまで出さない。
-      - dependency-name: "image"
-        versions: [">= 4.14.0"]
-    groups:
-      minor-patch:
-        applies-to: version-updates
-        update-types: ["minor", "patch"]
-
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

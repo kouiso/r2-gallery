@@ -206,6 +206,18 @@ void main() {
     });
   }
 
+  test('権利を返してから取り直す間に次の割込みが来たら、鳴らさず権利も持たない', () async {
+    await session.play();
+    await session.interrupt(begin: true);
+    audio.activations.clear();
+    final pressed = session.play();
+    final again = session.interrupt(begin: true);
+    await Future.wait([pressed, again]);
+    expect(video.value.isPlaying, isFalse);
+    expect(video.plays, 1);
+    expect(audio.activations, isNot(contains(true)));
+  });
+
   test('割込み後に断られたら何度押しても止まったままで、取れるようになったら鳴る', () async {
     await session.play();
     await session.interrupt(begin: true);

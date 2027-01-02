@@ -94,4 +94,30 @@ void main() {
       expect(video.value.isPlaying, isFalse);
     } finally { await binding.close(); app.dispose(); }
   });
+
+  testWidgets('背景再生を切って画面が消えた小窓も、猶予切れでロックして閉じる', (tester) async {
+    final clock = _Clock();
+    final app = _App(clock)..connected = true..hasPin = true..relockGraceMs = 1000;
+    final port = FakePlaybackPort();
+    final video = FakeVideo();
+    final binding = PlaybackBinding.attach(controller: video, app: app,
+        library: 'lib', coordinator: PlaybackCoordinator(port))!;
+    final session = binding.session;
+    try {
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      expect(await session.enterPip(const Rect.fromLTWH(0, 0, 320, 180)), isTrue);
+      session.pipChanged(true);
+      await session.lifecycle(AppLifecycleState.inactive);
+      await session.lifecycle(AppLifecycleState.hidden);
+      await session.lifecycle(AppLifecycleState.paused);
+      expect(video.value.isPlaying, isFalse);
+      clock.now = 1001;
+      await tester.pump(const Duration(milliseconds: 1001));
+      await tester.pump();
+      expect(app.locked, isTrue);
+      expect(port.exits, greaterThan(0));
+    } finally { await binding.close(); app.dispose(); }
+  });
 }

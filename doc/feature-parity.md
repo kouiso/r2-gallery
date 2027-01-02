@@ -76,7 +76,7 @@ KMP 版（`1ae3879^:kmp/`）にあって Flutter 版に無かった、利用者�
 | P2 | 操作ロック、±10秒、リプレイ、リトライ、読み込み中、一時停止アイコン | ☑ | `video_view_test.dart` |
 | P3 | 3.5秒で操作バーを隠す | ☑ | `video_view_test.dart`、`viewer_test.dart` P3/V1 |
 | P4 | 前景の動画再生中だけ画面保持 | ◐ | Android窓フラグ/Web Screen Wake Lockを実装。`screen_awake_test.dart` 18件とオフライン復帰操作回帰を追加。Android release build確認、実機/ブラウザ未検証 |
-| P5 | バックグラウンド再生・ロック画面の操作・PiP | ◐ | #196/#197/#316。Android/iOSの同一playerへsession・OS操作・PiPを接続。背景再生は既定で有効で、利用者は動画ごとの「再生方法」から切れる。切った設定はページ移動やリトライでsessionを作り直しても同じ接続先の同じ動画へ引き継ぐ。Dart/mock/widgetの回帰1298件PASS。Android release build・APK設定/DEX検査PASS（Media3の不正な定数参照1行を修正）。iOS native build・両OS実機は未実施。最新範囲は `doc/evidence/android-build-20261023/README.md`、設計は `doc/evidence/mobile-playback-20261022/README.md` |
+| P5 | バックグラウンド再生・ロック画面の操作・PiP | ◐ | #196/#197/#316。Android/iOSの同一playerへsession・OS操作・PiPを接続。背景再生は既定で有効で、利用者は動画ごとの「再生方法」から切れる。切った設定はページ移動やリトライでsessionを作り直しても同じ接続先の同じ動画へ引き継ぐ。切った設定はアプリを開き直しても残る。Dart/mock/widgetの回帰1305件PASS。Android release build・APK設定/DEX検査PASS（Media3の不正な定数参照1行を修正）。iOS native build・両OS実機は未実施。最新範囲は `doc/evidence/android-build-20261023/README.md`、設計は `doc/evidence/mobile-playback-20261022/README.md` |
 | P6 | 初回動画の付加情報取得と保存動画の復号負荷 | ◐ | 動画講評は情報シートまで遅延し、256KiB以上の保存復号は別isolate。mock/合成fixture前後比較と全614件PASS。実機first frameは未測定。`doc/evidence/video-startup-20261022/README.md` |
 
 ビューワーには #141 の動きも入っている（スワイプ、原本のキャッシュと縮小 decode、拡大した端からのページ送り、

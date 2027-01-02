@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:video_player/video_player.dart';
 
@@ -25,10 +26,21 @@ abstract class PlaybackPort {
   Future<void> openPipSettings(PlaybackSession session);
 }
 
+/// OS の小窓の開始通知を待つ時間。自動と手動で食い違うと、遅い端末で後から届いた小窓を閉じてしまう。
+const _pipStartWait = Duration(seconds: 3);
+
+/// 背景再生を切った動画の控え。アプリを開き直しても選択が戻らないよう端末へ置く。
+abstract class BackgroundOffStore {
+  Future<Set<String>> read();
+  Future<void> write(Set<String> keys);
+}
+
 /// 新しい native player を初期化する前に、古い所有者の解放を待つ。
 class PlaybackCoordinator {
-  PlaybackCoordinator(this.port);
+  PlaybackCoordinator(this.port, {this.offStore});
   final PlaybackPort port;
+  final BackgroundOffStore? offStore;
+  Future<void> _saveTail = Future<void>.value();
   PlaybackSession? current;
   PlaybackSession? creating;
   ValueChanged<PlaybackSession?>? onCreating;
@@ -38,14 +50,39 @@ class PlaybackCoordinator {
   final _prefix =
       '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-${Random.secure().nextInt(0x7fffffff).toRadixString(36)}';
   // ビューワーのページ送りやリトライで session を作り直しても、利用者が動画ごとに
-  // 選んだ背景再生の切り替えを失わないよう、アプリの生きている間だけ保持する。
+  // 選んだ背景再生の切り替えを失わないよう保持する。切った分は offStore にも残す。
   final _backgroundPreferences = <String, bool>{};
 
   bool? backgroundPreference(String key) => _backgroundPreferences[key];
 
+  /// session は作る時に控えを読むので、最初の session より前に呼ぶ。
+  Future<void> restoreBackgroundPreferences() async {
+    try {
+      for (final key in await offStore?.read() ?? const <String>{}) {
+        _backgroundPreferences[key] = false;
+      }
+    } catch (_) {
+      // 控えを読めなくても再生は使えるようにする。鍵は写真の名前を含むので出さない。
+      debugPrint('background playback preference unavailable');
+    }
+  }
+
   void setBackgroundPreference(String key, bool allowed) {
     _backgroundPreferences[key] = allowed;
+    final store = offStore;
+    if (store == null) return;
+    final off = {
+      for (final entry in _backgroundPreferences.entries)
+        if (!entry.value) entry.key,
+    };
+    // 続けて切り替えても、古い内容が後から上書きしないよう順に書く。
+    _saveTail = _saveTail.then((_) => store.write(off)).catchError((Object _) {
+      debugPrint('background playback preference not saved');
+    });
   }
+
+  @visibleForTesting
+  Future<void> get preferencesSaved => _saveTail;
 
   Future<bool> audio(bool active) {
     // 遅いfocus取得が、後から完了した停止・次の所有者を追い越さないよう順序を揃える。
@@ -142,6 +179,8 @@ class PlaybackSession extends ChangeNotifier {
   int _intent = 0;
   int _interruptedIntent = 0;
   int _visibilityGeneration = 0;
+  // 画面が消えるなどして小窓も見えていない間だけ true。
+  bool _unseen = false;
   Future<void>? _closeRun;
   Future<void>? _stopRun;
   Future<bool>? _focusRun;
@@ -162,9 +201,7 @@ class PlaybackSession extends ChangeNotifier {
   bool get mayPlayHere =>
       foreground ||
       (backgroundAllowed && backgroundSupported) ||
-      pip ||
-      pipPending ||
-      _autoPipWait;
+      (!_unseen && (pip || pipPending || _autoPipWait));
   bool get pipArmed => _pipArmed;
   bool get hasPlayIntent => _playPending || _resumePending;
   PlaybackPort get _port => coordinator.port;
@@ -298,6 +335,13 @@ class PlaybackSession extends ChangeNotifier {
     final wasArmed = _pipArmed;
     var suspendNow = false;
     foreground = state == AppLifecycleState.resumed;
+    final wasUnseen = _unseen;
+    // Android の小窓は見えている間 inactive に留まる。iOS は小窓の間も paused になるので除く。
+    _unseen =
+        defaultTargetPlatform == TargetPlatform.android &&
+        (state == AppLifecycleState.hidden ||
+            state == AppLifecycleState.paused);
+    final leftPip = !wasUnseen && _unseen && (pip || pipPending);
     if (foreground) {
       _clearAutoPipWait();
     } else if (state != AppLifecycleState.inactive) {
@@ -336,7 +380,7 @@ class PlaybackSession extends ChangeNotifier {
         await play();
       }
     } else {
-      if ((wasForeground || suspendNow) && !mayPlayHere) {
+      if ((wasForeground || suspendNow || leftPip) && !mayPlayHere) {
         await _suspendForBackground();
       }
       if (state == AppLifecycleState.detached) {
@@ -359,7 +403,7 @@ class PlaybackSession extends ChangeNotifier {
     _autoPipWait = true;
     _autoPipTimer?.cancel();
     // OS に自動の小窓を断られた端末は、従来どおりの背景再生の方針へ戻す。
-    _autoPipTimer = Timer(const Duration(seconds: 2), () {
+    _autoPipTimer = Timer(_pipStartWait, () {
       _autoPipWait = false;
       if (!live || foreground || pip || pipPending || mayPlayHere) return;
       unawaited(_suspendForBackground());
@@ -405,7 +449,11 @@ class PlaybackSession extends ChangeNotifier {
 
   Future<void> _scheduleBudget() async {
     _budgetTimer?.cancel();
-    if ((foreground && !pip) || !_backgroundPaused || !live || !mayPlayHere) {
+    // 止めた後も小窓には最後の絵が残るので、小窓がある間は猶予切れで閉じる。
+    if ((foreground && !pip) ||
+        !_backgroundPaused ||
+        !live ||
+        (!mayPlayHere && !pip && !pipPending)) {
       return;
     }
     final generation = _visibilityGeneration;
@@ -464,7 +512,7 @@ class PlaybackSession extends ChangeNotifier {
       // 開始通知が来ない場合は待機状態を残さず、背景再生の方針へ戻す。
       _pipExitTimer?.cancel();
       if (accepted) {
-        _pipExitTimer = Timer(const Duration(seconds: 3), () {
+        _pipExitTimer = Timer(_pipStartWait, () {
           if (!live || !pipPending) return;
           pipPending = false;
           message = '小窓を開始できませんでした';

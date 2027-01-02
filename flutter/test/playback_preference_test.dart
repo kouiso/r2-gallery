@@ -33,6 +33,21 @@ Future<void> _set(PlaybackCoordinator owner, String key, bool allowed) async {
   await binding.close();
 }
 
+/// 最初の [failures] 回は読めない控え。
+class _FlakyStore implements BackgroundOffStore {
+  _FlakyStore(this.failures);
+  int failures;
+  Set<String> saved = {'old'};
+  @override
+  Future<Set<String>> read() async {
+    if (failures-- > 0) throw StateError('locked');
+    return {...saved};
+  }
+
+  @override
+  Future<void> write(Set<String> keys) async => saved = keys;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
@@ -51,6 +66,27 @@ void main() {
 
     final next = await _launch();
     expect(_open(next, 'one.mp4').session.backgroundAllowed, isTrue);
+  });
+
+  test('起動で控えを読めなくても、次の切り替えで前に切った分を消さない', () async {
+    final store = _FlakyStore(1);
+    final owner = PlaybackCoordinator(FakePlaybackPort(), offStore: store);
+    await owner.restoreBackgroundPreferences();
+    owner.setBackgroundPreference('new', false);
+    await owner.preferencesSaved;
+    expect(store.saved, {'old', 'new'});
+  });
+
+  test('読み直しにも失敗したら、前の控えを上書きしない', () async {
+    final store = _FlakyStore(2);
+    final owner = PlaybackCoordinator(FakePlaybackPort(), offStore: store);
+    await owner.restoreBackgroundPreferences();
+    owner.setBackgroundPreference('new', false);
+    await owner.preferencesSaved;
+    expect(store.saved, {'old'});
+    owner.setBackgroundPreference('next', false);
+    await owner.preferencesSaved;
+    expect(store.saved, {'old', 'new', 'next'});
   });
 
   test('控えが壊れていても、起動は続いて既定に戻る', () async {

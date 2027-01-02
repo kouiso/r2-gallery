@@ -110,8 +110,10 @@ void main() {
       expect(await session.enterPip(const Rect.fromLTWH(0, 0, 320, 180)), isTrue);
       session.pipChanged(true);
       await session.lifecycle(AppLifecycleState.inactive);
-      await session.lifecycle(AppLifecycleState.hidden);
-      await session.lifecycle(AppLifecycleState.paused);
+      await Future.wait([
+        session.lifecycle(AppLifecycleState.hidden),
+        session.lifecycle(AppLifecycleState.paused),
+      ]);
       expect(video.value.isPlaying, isFalse);
       clock.now = 1001;
       await tester.pump(const Duration(milliseconds: 1001));

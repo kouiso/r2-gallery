@@ -52,33 +52,46 @@ class PlaybackCoordinator {
   // ビューワーのページ送りやリトライで session を作り直しても、利用者が動画ごとに
   // 選んだ背景再生の切り替えを失わないよう保持する。切った分は offStore にも残す。
   final _backgroundPreferences = <String, bool>{};
+  // 控えを読めていない間は、手元の分だけで上書きすると前に切った分が消える。
+  bool _restoreFailed = false;
 
   bool? backgroundPreference(String key) => _backgroundPreferences[key];
 
   /// session は作る時に控えを読むので、最初の session より前に呼ぶ。
   Future<void> restoreBackgroundPreferences() async {
     try {
-      for (final key in await offStore?.read() ?? const <String>{}) {
-        _backgroundPreferences[key] = false;
-      }
+      await _mergeStored();
     } catch (_) {
+      _restoreFailed = true;
       // 控えを読めなくても再生は使えるようにする。鍵は写真の名前を含むので出さない。
       debugPrint('background playback preference unavailable');
     }
+  }
+
+  // 読めるまでの間に利用者が選び直した分は、控えより新しいので残す。
+  Future<void> _mergeStored() async {
+    for (final key in await offStore?.read() ?? const <String>{}) {
+      _backgroundPreferences.putIfAbsent(key, () => false);
+    }
+    _restoreFailed = false;
   }
 
   void setBackgroundPreference(String key, bool allowed) {
     _backgroundPreferences[key] = allowed;
     final store = offStore;
     if (store == null) return;
-    final off = {
-      for (final entry in _backgroundPreferences.entries)
-        if (!entry.value) entry.key,
-    };
     // 続けて切り替えても、古い内容が後から上書きしないよう順に書く。
-    _saveTail = _saveTail.then((_) => store.write(off)).catchError((Object _) {
-      debugPrint('background playback preference not saved');
-    });
+    _saveTail = _saveTail
+        .then((_) async {
+          if (_restoreFailed) await _mergeStored();
+          await store.write({
+            for (final entry in _backgroundPreferences.entries)
+              if (!entry.value) entry.key,
+          });
+        })
+        .catchError((Object _) {
+          debugPrint('background playback preference not saved');
+        });
   }
 
   @visibleForTesting
@@ -181,6 +194,8 @@ class PlaybackSession extends ChangeNotifier {
   int _visibilityGeneration = 0;
   // 画面が消えるなどして小窓も見えていない間だけ true。
   bool _unseen = false;
+  // Flutter は hidden と paused を続けて送るので、先の通知が途中で抜けても後の通知が止められるよう残す。
+  bool _suspendDue = false;
   Future<void>? _closeRun;
   Future<void>? _stopRun;
   Future<bool>? _focusRun;
@@ -351,6 +366,11 @@ class PlaybackSession extends ChangeNotifier {
     } else if (wasForeground && wasArmed && !pip && !pipPending) {
       _startAutoPipWait();
     }
+    if (foreground) {
+      _suspendDue = false;
+    } else if (wasForeground || suspendNow || leftPip) {
+      _suspendDue = true;
+    }
     _syncPipArm();
     if (foreground) _backgroundPaused = false;
     if (state == AppLifecycleState.paused) _backgroundPaused = true;
@@ -380,9 +400,9 @@ class PlaybackSession extends ChangeNotifier {
         await play();
       }
     } else {
-      if ((wasForeground || suspendNow || leftPip) && !mayPlayHere) {
-        await _suspendForBackground();
-      }
+      final due = _suspendDue;
+      _suspendDue = false;
+      if (due && !mayPlayHere) await _suspendForBackground();
       if (state == AppLifecycleState.detached) {
         await close();
       } else {

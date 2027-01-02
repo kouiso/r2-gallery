@@ -291,6 +291,8 @@ class PlaybackSession extends ChangeNotifier {
     _notify();
     try {
       await _stopRun;
+      // 割込みの停止を待つ間は前の要求が残り、OS に聞かず成功が返るので先に手放す。
+      if (reclaim) await coordinator.audio(false);
       if (!controller.value.isInitialized ||
           !await _allowed(intent, reclaim: reclaim)) {
         return;

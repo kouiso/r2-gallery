@@ -1,0 +1,137 @@
+name: verify-319
+
+# PR #319 の端末の証拠を撮る一時的な検証 lane。この枝だけに置き、main には入れない。
+# 接続先は CI の中の手元の Worker だけ。素材は全部ここで作る合成データなので、画像を成果物に上げてよい。
+on:
+  push:
+    branches: ['verify/319**']
+
+permissions:
+  contents: read
+
+env:
+  TARGET: 44dd1bf7c6b55198cc8fff606a766e24bb73a207
+  BASE: 5796db4d4a2d0b9856188605913b853031cc1df8
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TARGET }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - id: fver
+        run: echo "v=$(cat flutter/.flutter-version)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "${{ steps.fver.outputs.v }}"
+          channel: stable
+      - run: pnpm install --frozen-lockfile
+      - name: fast と flutter analyze を流して終了コードを残す
+        env:
+          CI_SCAN_BASE: ${{ env.BASE }}
+          CI_SCAN_HEAD: ${{ env.TARGET }}
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/out"
+          git rev-parse HEAD
+          node .github/ci/run.mjs fast 2>&1 | tee "$RUNNER_TEMP/out/fast.log"; A=${PIPESTATUS[0]}
+          (cd flutter && flutter pub get && flutter analyze) 2>&1 | tee "$RUNNER_TEMP/out/analyze.log"; B=${PIPESTATUS[0]}
+          git status --short
+          echo "RESULT head=$(git rev-parse HEAD) fast=$A analyze=$B" | tee "$RUNNER_TEMP/out/result.txt"
+          [ "$A" = 0 ] && [ "$B" = 0 ]
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: checks
+          path: ${{ runner.temp }}/out
+
+  device:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      WORK: ${{ github.workspace }}/.w319
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: アプリと Worker が PR の head と同じかを見る
+        run: git diff --exit-code "$TARGET" -- flutter worker
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Start the local worker and seed media
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          sudo apt-get update -q
+          sudo apt-get install -y -q ffmpeg
+          bash .maestro/prepare.sh . "$WORK"
+          ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=15 -f lavfi -i sine=frequency=440 -t 900 \
+            -c:v libx264 -pix_fmt yuv420p -profile:v baseline -c:a aac -movflags +faststart "$WORK/seed-long.mp4"
+          curl -sf -X PUT -H "Authorization: Bearer live-token" -H "Content-Type: video/mp4" \
+            --data-binary "@$WORK/seed-long.mp4" "http://127.0.0.1:8787/v1/a/objects?key=seed-long.mp4"
+          mkdir -p "$WORK/web"
+          cp "$WORK/seed-long.mp4" "$WORK/web/other.mp4"
+          echo '<body style="margin:0"><h1>other app</h1><video src="other.mp4" autoplay controls loop style="width:100%"></video>' > "$WORK/web/index.html"
+          (cd "$WORK/web" && nohup npx -y http-server -p 8899 >/dev/null 2>&1 &)
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - id: fver
+        run: echo "v=$(cat flutter/.flutter-version)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "${{ steps.fver.outputs.v }}"
+          channel: stable
+      - name: Build release APKs (PR の head と変更前)
+        run: |
+          set -euo pipefail
+          build() { # 置き場所 出す名前
+            # maestro.yml と同じく、この確認用の APK だけ平文の通信を許す
+            sed -i 's#<application#<application android:usesCleartextTraffic="true"#' "$1/flutter/android/app/src/main/AndroidManifest.xml"
+            (cd "$1/flutter" && flutter pub get && flutter build apk --release \
+              --dart-define=R2_BAKED_ENDPOINT=http://127.0.0.1:8787 --dart-define=R2_BAKED_TOKEN=live-token)
+            cp "$1/flutter/build/app/outputs/flutter-apk/app-release.apk" "$WORK/$2.apk"
+          }
+          git worktree add -q --detach "$RUNNER_TEMP/base" "$BASE"
+          build "$RUNNER_TEMP/base" base
+          build . head
+          mkdir -p "$WORK/out"
+          (cd "$WORK" && sha256sum head.apk base.apk) | tee "$WORK/out/apk-sha256.txt"
+      - name: Install Maestro
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: 端末で撮る
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          script: bash .maestro/check-319/run.sh "$WORK"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: device
+          path: ${{ env.WORK }}/out
+          include-hidden-files: true

@@ -1,0 +1,6 @@
+appId: com.r2gallery.app
+---
+- runFlow: ../common/open-photo-tab.yaml
+- extendedWaitUntil:
+    visible: "seed-long\\.mp4(\\s.*)?"
+    timeout: 60000

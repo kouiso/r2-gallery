@@ -104,6 +104,9 @@ class ApiTraceInterceptor extends Interceptor {
     }
     options.extra['r2gTraceEndpoint'] = endpoint;
     if (!_policy.canSendTrace(endpoint)) {
+      // 応答が1つも返らない失敗には echo が無い。手元の記録に使う ID を控えておく。
+      // `r2gTrace` に入れると後から返る echo を採れないので、別の欄にする
+      options.extra['r2gTraceLocal'] = options.headers[header] ?? newTraceId();
       options.headers.remove(header);
       // 新しい Worker は inbound が無くても応答へ ID を返す。その echo を拾えば、
       // 互換確認の最初の1回もアプリと Worker の記録を結べる
@@ -143,6 +146,11 @@ class ApiTraceInterceptor extends Interceptor {
   void onError(DioException err, ErrorInterceptorHandler handler) {
     _policy.observeResponse(err.response);
     _adoptEcho(err.response);
+    // 接続失敗やタイムアウトは Worker 側の記録と結べない代わりに、アプリ側の1件は残す
+    if (err.response == null) {
+      err.requestOptions.extra['r2gTrace'] ??=
+          err.requestOptions.extra['r2gTraceLocal'];
+    }
     final body = err.response?.data;
     _mark(
       'api.fail',

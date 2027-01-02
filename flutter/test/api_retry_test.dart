@@ -15,10 +15,12 @@ class _ScriptedAdapter implements HttpClientAdapter {
   final bool echoTrace;
   final List<String> methods = [];
   final List<String?> traces = [];
+  final List<RequestOptions> sent = [];
 
   @override
   Future<ResponseBody> fetch(RequestOptions options,
       Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
+    sent.add(options);
     methods.add(options.method);
     traces.add(options.headers['x-r2g-trace-id'] as String?);
     final step = script.length >= methods.length
@@ -214,6 +216,55 @@ void main() {
 
     expect(adapter.traces[0], isNull);
     expect(adapter.traces[1], matches(r'^[A-Za-z0-9_-]{16,80}$'));
+  });
+
+  test('Web 互換確認の前に応答なしで失敗しても、記録に使う ID を残す', () async {
+    final adapter = _ScriptedAdapter(['offline']);
+    final api = ApiClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      retryDelay: Duration.zero,
+      tracePolicy: ApiTracePolicy(waitForServerEcho: true),
+    )..setConnection(const Connection('https://w.example', 'tk'));
+
+    await expectLater(api.libraries(), throwsA(isA<ApiError>()));
+
+    expect(adapter.traces, everyElement(isNull));
+    final recorded = adapter.sent.map((o) => o.extra['r2gTrace']).toList();
+    expect(recorded.first, matches(r'^[A-Za-z0-9_-]{16,80}$'));
+    expect(recorded.toSet(), hasLength(1));
+  });
+
+  test('応答なしの失敗の後でも、再試行で返った echo を採る', () async {
+    final adapter = _ScriptedAdapter(['offline', 200, 200], echoTrace: true);
+    final api = ApiClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      retryDelay: Duration.zero,
+      tracePolicy: ApiTracePolicy(waitForServerEcho: true),
+    )..setConnection(const Connection('https://w.example', 'tk'));
+
+    await api.libraries();
+    await api.libraries();
+
+    expect(adapter.sent[1].extra['r2gTrace'], 'server-trace-123456');
+    expect(adapter.traces.take(2), everyElement(isNull));
+    expect(adapter.traces[2], matches(r'^[A-Za-z0-9_-]{16,80}$'));
+  });
+
+  test('署名 URL の応答なしの失敗には ID を付けない', () async {
+    final adapter = _ScriptedAdapter(['offline']);
+    final api = ApiClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      retryDelay: Duration.zero,
+      tracePolicy: ApiTracePolicy(waitForServerEcho: true),
+    )..setConnection(const Connection('https://w.example', 'tk'));
+    final out = File('${Directory.systemTemp.path}/r2-signed-media-fail.bin');
+
+    await expectLater(
+        api.downloadToFile('https://w.example/m/lib/v1/photo.jpg', out.path),
+        throwsA(anything));
+
+    expect(adapter.sent, isNotEmpty);
+    expect(adapter.sent.map((o) => o.extra['r2gTrace']), everyElement(isNull));
   });
 
   test('Web 互換確認の echo を GET の再試行へ引き継ぐ', () async {

@@ -376,7 +376,7 @@ tools/app-distribute.sh      # Flutter release APK → build (if needed) + uploa
 ```
 
 Recipients are restricted to the owner: `QN_TESTERS` must only contain addresses in the
-script's `ALLOWED_TESTERS` (pinned by `tools/app-distribute.test.mjs`), and `QN_GROUPS`
+script's `ALLOWED_TESTER_SHA256` (pinned by `tools/app-distribute.test.mjs`), and `QN_GROUPS`
 is refused because group membership cannot be checked here. The FAD tester list itself
 is watched daily by the operator-managed `fad-testers-watch` lane.
 

@@ -6,7 +6,10 @@ import 'playback_session.dart';
 /// どちらも動画の描画面の矩形を [surfaceKey] から測り、失敗時は同じ理由を出す。
 /// [messenger] は async を跨ぐ前に同期で取った物を渡す（lint 対応）。
 Future<void> enterPipFromSurface(
-    ScaffoldMessengerState? messenger, PlaybackSession session, GlobalKey surfaceKey) async {
+  ScaffoldMessengerState? messenger,
+  PlaybackSession session,
+  GlobalKey surfaceKey,
+) async {
   final render = surfaceKey.currentContext?.findRenderObject();
   if (render is! RenderBox || !render.hasSize) return;
   final rect = render.localToGlobal(Offset.zero) & render.size;
@@ -17,10 +20,7 @@ Future<void> enterPipFromSurface(
         content: Text(session.message ?? '小窓を開始できませんでした'),
         // 許可が無い時は理由だけでなく次の一手も出す
         action: session.pipSettingsNeeded
-            ? SnackBarAction(
-                label: '設定を開く',
-                onPressed: session.openPipSettings,
-              )
+            ? SnackBarAction(label: '設定を開く', onPressed: session.openPipSettings)
             : null,
       ),
     );

@@ -91,4 +91,32 @@ void main() {
     expect(find.byType(OfflineViewer), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('保存した動画で切った背景再生は、開き直しても切れたまま', (tester) async {
+    app.connected = true;
+    app.deviceLockEnabled = false;
+    app.hasPin = false;
+    app.libraries = const [Library(id: 'lib', title: 'Fixture')];
+    final owner = PlaybackCoordinator(FakePlaybackPort());
+    Future<(FakeVideo, PlaybackSession)> open() async {
+      final video = FakeVideo();
+      await tester.pumpWidget(MaterialApp(home: OfflineViewer(
+        app: app, item: item, playbackFiles: files, controllerFactory: (_) => video,
+        playbackCoordinator: owner,
+      )));
+      await _io(tester, () => video.value.isPlaying);
+      return (video, owner.current!);
+    }
+
+    final (firstVideo, first) = await open();
+    expect(first.backgroundAllowed, isTrue);
+    await first.setBackgroundAllowed(false);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _io(tester, () => firstVideo.disposed);
+
+    final (_, second) = await open();
+    expect(second, isNot(same(first)));
+    expect(second.backgroundAllowed, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

@@ -2,9 +2,12 @@
 # 呼び出し側が WORK（作業ディレクトリ）を決めておく。
 
 # 動かすアプリを選ぶ。時間の測定は 2 つの版を別の id で並べて入れる
-use_app() { # $1=アプリ id
+use_app() { # $1=アプリ id $2=版（before は識別子を変える前の版）
   ID=$1
-  ACT=$ID/com.r2gallery.app.MainActivity
+  local activity=com.r2gallery.app.MainActivity
+  # Activity のクラス名は版の namespace で決まるので、識別子を変える前の版は別の名前
+  if [ "${2:-}" = before ]; then activity=app.r2gallery.r2_gallery.MainActivity; fi
+  ACT=$ID/$activity
 }
 use_app com.r2gallery.app.verify
 MEASURE_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

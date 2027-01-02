@@ -11,6 +11,7 @@ WORK=$3
 STRICT=$4
 # shellcheck source=measure/device.sh
 . "$(dirname "$0")/measure/device.sh"
+use_app "$ID" "$NAME"
 OUT=$WORK/check-$NAME.tsv
 FAILED=0
 LOCK_PIN=1234
@@ -73,6 +74,23 @@ launch
 open_photos || { echo "::error::写真の一覧が出ません: $(screen texts)"; exit 1; }
 for _ in 1 2 3 4 5 6; do swipe_up; done
 sleep 3
+# 画面の読み取りが遅い環境では、ここまでで署名 URL の期限を越える。
+# 速い環境でも同じ状態にするため、ページ送りが終わってから期限を越えるまで待つ。
+# 短い復帰を「URL が残っている復帰」として測るため、先に一度期限を越えさせ、
+# 新しい版では差し替えを終えた新しい URL から測り始める。
+url_ttl=$(sed -n 's/^URL_TTL_SECONDS = "\([0-9][0-9]*\)"$/\1/p' "$(dirname "$0")/wrangler.maestro.toml" | head -1)
+case $url_ttl in ''|*[!0-9]*) echo "::error::URL_TTL_SECONDS が読めません"; exit 1;; esac
+sleep $((url_ttl + 5))
+home
+sleep 5
+launch
+if [ "$STRICT" = strict ]; then
+  wait_event resign.done 60 || { echo "::error::期限切れの署名 URL の差し替えが終わりません"; exit 1; }
+else
+  wait_event resign.done 5 || true
+fi
+# 復帰前のページ送りを復帰後の要求として数えないよう、ここで要求を静める。
+wait_quiet 120
 top=$(screen names)
 result scroll INFO "$top"
 

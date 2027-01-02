@@ -11,6 +11,9 @@ import 'support/fake_video.dart';
 
 class _Audio extends Fake implements AudioSession {
   final activations = <bool>[];
+  bool grant = true;
+  // 実物のプラグインは断られた要求も持ち続け、残っている間は OS に聞かず成功を返す。
+  bool _held = false;
   @override
   Future<void> configure(AudioSessionConfiguration configuration) async {}
   @override
@@ -24,7 +27,13 @@ class _Audio extends Fake implements AudioSession {
         const AudioSessionConfiguration.music(),
   }) async {
     activations.add(active);
-    return true;
+    if (!active) {
+      _held = false;
+      return true;
+    }
+    if (_held) return true;
+    _held = true;
+    return grant;
   }
 }
 
@@ -167,6 +176,66 @@ void main() {
     );
   });
 
+  test('割込みの後は、通知の再生ボタンでも音の権利を取り直して鳴る', () async {
+    await session.play();
+    await session.interrupt(begin: true);
+    audio.activations.clear();
+    expect(
+      await native('command', {'session': session.id, 'action': 'play'}),
+      isTrue,
+    );
+    expect(audio.activations, [false, true]);
+    expect(video.value.isPlaying, isTrue);
+  });
+
+  for (final after in [0, 1, 2]) {
+    test('割込みの停止を待つ間（$after ms後）に再生を押しても、権利が無ければ鳴らない', () async {
+      await session.play();
+      video.pauseDelay = const Duration(milliseconds: 5);
+      audio.grant = false;
+      final interrupted = session.interrupt(begin: true);
+      await Future<void>.delayed(Duration(milliseconds: after));
+      final pressed = await native('command', {
+        'session': session.id,
+        'action': 'play',
+      });
+      await interrupted;
+      expect(pressed, isFalse);
+      expect(video.value.isPlaying, isFalse);
+      expect(video.plays, 1);
+    });
+  }
+
+  test('権利を返してから取り直す間に次の割込みが来たら、鳴らさず権利も持たない', () async {
+    await session.play();
+    await session.interrupt(begin: true);
+    audio.activations.clear();
+    final pressed = session.play();
+    final again = session.interrupt(begin: true);
+    await Future.wait([pressed, again]);
+    expect(video.value.isPlaying, isFalse);
+    expect(video.plays, 1);
+    expect(audio.activations, isNot(contains(true)));
+  });
+
+  test('割込み後に断られたら何度押しても止まったままで、取れるようになったら鳴る', () async {
+    await session.play();
+    await session.interrupt(begin: true);
+    audio.grant = false;
+    for (var press = 0; press < 2; press++) {
+      expect(
+        await native('command', {'session': session.id, 'action': 'play'}),
+        isFalse,
+      );
+      expect(video.value.isPlaying, isFalse);
+    }
+    audio.grant = true;
+    expect(
+      await native('command', {'session': session.id, 'action': 'play'}),
+      isTrue,
+    );
+  });
+
   test('nativeへ渡す情報は匿名の状態だけで、作品名・URL・資格情報・平文パスを含めない', () async {
     await session.play();
     await session.seek(const Duration(seconds: 29));
@@ -202,7 +271,8 @@ void main() {
     }
     await session.stop();
     expect(video.value.isPlaying, isFalse);
-    expect(session.backgroundAllowed, isFalse);
+    expect(session.backgroundAllowed, isTrue);
+    expect(session.backgroundSupported, isFalse);
     expect(session.message, contains('停止しました'));
     expect(audio.activations.last, isFalse);
   });

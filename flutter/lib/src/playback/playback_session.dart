@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:video_player/video_player.dart';
 
@@ -25,10 +26,21 @@ abstract class PlaybackPort {
   Future<void> openPipSettings(PlaybackSession session);
 }
 
+/// OS の小窓の開始通知を待つ時間。自動と手動で食い違うと、遅い端末で後から届いた小窓を閉じてしまう。
+const _pipStartWait = Duration(seconds: 3);
+
+/// 背景再生を切った動画の控え。アプリを開き直しても選択が戻らないよう端末へ置く。
+abstract class BackgroundOffStore {
+  Future<Set<String>> read();
+  Future<void> write(Set<String> keys);
+}
+
 /// 新しい native player を初期化する前に、古い所有者の解放を待つ。
 class PlaybackCoordinator {
-  PlaybackCoordinator(this.port);
+  PlaybackCoordinator(this.port, {this.offStore});
   final PlaybackPort port;
+  final BackgroundOffStore? offStore;
+  Future<void> _saveTail = Future<void>.value();
   PlaybackSession? current;
   PlaybackSession? creating;
   ValueChanged<PlaybackSession?>? onCreating;
@@ -37,6 +49,53 @@ class PlaybackCoordinator {
   int _nextId = 0;
   final _prefix =
       '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-${Random.secure().nextInt(0x7fffffff).toRadixString(36)}';
+  // ビューワーのページ送りやリトライで session を作り直しても、利用者が動画ごとに
+  // 選んだ背景再生の切り替えを失わないよう保持する。切った分は offStore にも残す。
+  final _backgroundPreferences = <String, bool>{};
+  // 控えを読めていない間は、手元の分だけで上書きすると前に切った分が消える。
+  bool _restoreFailed = false;
+
+  bool? backgroundPreference(String key) => _backgroundPreferences[key];
+
+  /// session は作る時に控えを読むので、最初の session より前に呼ぶ。
+  Future<void> restoreBackgroundPreferences() async {
+    try {
+      await _mergeStored();
+    } catch (_) {
+      _restoreFailed = true;
+      // 控えを読めなくても再生は使えるようにする。鍵は写真の名前を含むので出さない。
+      debugPrint('background playback preference unavailable');
+    }
+  }
+
+  // 読めるまでの間に利用者が選び直した分は、控えより新しいので残す。
+  Future<void> _mergeStored() async {
+    for (final key in await offStore?.read() ?? const <String>{}) {
+      _backgroundPreferences.putIfAbsent(key, () => false);
+    }
+    _restoreFailed = false;
+  }
+
+  void setBackgroundPreference(String key, bool allowed) {
+    _backgroundPreferences[key] = allowed;
+    final store = offStore;
+    if (store == null) return;
+    // 続けて切り替えても、古い内容が後から上書きしないよう順に書く。
+    _saveTail = _saveTail
+        .then((_) async {
+          if (_restoreFailed) await _mergeStored();
+          await store.write({
+            for (final entry in _backgroundPreferences.entries)
+              if (!entry.value) entry.key,
+          });
+        })
+        .catchError((Object _) {
+          debugPrint('background playback preference not saved');
+        });
+  }
+
+  @visibleForTesting
+  Future<void> get preferencesSaved => _saveTail;
 
   Future<bool> audio(bool active) {
     // 遅いfocus取得が、後から完了した停止・次の所有者を追い越さないよう順序を揃える。
@@ -64,6 +123,7 @@ class PlaybackCoordinator {
     VoidCallback? onPipBackground,
     bool Function()? canEnterPip,
     bool Function()? isLocked,
+    String? backgroundPreferenceKey,
   }) => PlaybackSession._(
     this,
     'r2g-$_prefix-${++_nextId}',
@@ -74,6 +134,7 @@ class PlaybackCoordinator {
     onPipBackground ?? () {},
     canEnterPip ?? () => true,
     isLocked ?? () => false,
+    backgroundPreferenceKey: backgroundPreferenceKey,
   );
 }
 
@@ -87,8 +148,14 @@ class PlaybackSession extends ChangeNotifier {
     this._onRelock,
     this._onPipBackground,
     this._canEnterPip,
-    this._isLocked,
-  );
+    this._isLocked, {
+    String? backgroundPreferenceKey,
+  }) : _backgroundPreferenceKey = backgroundPreferenceKey,
+       backgroundAllowed = backgroundPreferenceKey == null
+           ? true
+           : coordinator.backgroundPreference(backgroundPreferenceKey) ?? true {
+    _backgroundTurnedOff = !backgroundAllowed;
+  }
 
   final PlaybackCoordinator coordinator;
   final String id;
@@ -102,7 +169,12 @@ class PlaybackSession extends ChangeNotifier {
   int? nativePlayerId;
   bool foreground = true;
   bool _backgroundPaused = false;
-  bool backgroundAllowed = false;
+  // 動画を聴く用途では背面でも止まらないことが既定。利用者は再生方法から切れる。
+  bool backgroundAllowed;
+  // 端末側の失敗で切れた時と、利用者がスイッチで切った時を分ける。引き継ぐのは後者だけ。
+  bool _backgroundTurnedOff = false;
+  bool get backgroundTurnedOff => _backgroundTurnedOff;
+  final String? _backgroundPreferenceKey;
   bool pip = false;
   bool pipPending = false;
   bool pipSupported = false;
@@ -120,6 +192,10 @@ class PlaybackSession extends ChangeNotifier {
   int _intent = 0;
   int _interruptedIntent = 0;
   int _visibilityGeneration = 0;
+  // 画面が消えるなどして小窓も見えていない間だけ true。
+  bool _unseen = false;
+  // Flutter は hidden と paused を続けて送るので、先の通知が途中で抜けても後の通知が止められるよう残す。
+  bool _suspendDue = false;
   Future<void>? _closeRun;
   Future<void>? _stopRun;
   Future<bool>? _focusRun;
@@ -138,7 +214,9 @@ class PlaybackSession extends ChangeNotifier {
 
   bool get live => !closed && !_closing && identical(coordinator.current, this);
   bool get mayPlayHere =>
-      foreground || backgroundAllowed || pip || pipPending || _autoPipWait;
+      foreground ||
+      (backgroundAllowed && backgroundSupported) ||
+      (!_unseen && (pip || pipPending || _autoPipWait));
   bool get pipArmed => _pipArmed;
   bool get hasPlayIntent => _playPending || _resumePending;
   PlaybackPort get _port => coordinator.port;
@@ -146,6 +224,12 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> initialize() async {
     await coordinator.acquire(this);
     if (!live) return;
+    // 起動で控えを読めないままだと切った動画が背面で鳴るので、開く前に読み直す。
+    if (coordinator._restoreFailed) {
+      await coordinator.restoreBackgroundPreferences();
+      if (!live) return;
+    }
+    _applyStoredBackgroundOff();
     coordinator.creating = this;
     coordinator.onCreating?.call(this);
     controller.addListener(_changed);
@@ -164,8 +248,22 @@ class PlaybackSession extends ChangeNotifier {
     }
   }
 
-  Future<bool> _allowed(int intent) async {
-    if (!live || _audioInterrupted || !mayPlayHere || intent != _intent) {
+  // session は控えを読み直す前に作られることがあるので、開く時に切った分を反映し直す。
+  void _applyStoredBackgroundOff() {
+    final key = _backgroundPreferenceKey;
+    if (key == null || coordinator.backgroundPreference(key) != false) return;
+    if (!backgroundAllowed) return;
+    backgroundAllowed = false;
+    _backgroundTurnedOff = true;
+    _notify();
+  }
+
+  /// [reclaim] は音の権利を取り直す途中。割込み中の印だけを見逃し、他の条件は同じ。
+  Future<bool> _allowed(int intent, {bool reclaim = false}) async {
+    if (!live ||
+        (_audioInterrupted && !reclaim) ||
+        !mayPlayHere ||
+        intent != _intent) {
       return false;
     }
     if (!await _authorize()) return false;
@@ -177,17 +275,28 @@ class PlaybackSession extends ChangeNotifier {
         return false;
       }
     }
-    return live && !_audioInterrupted && mayPlayHere && intent == _intent;
+    return live &&
+        (!_audioInterrupted || reclaim) &&
+        mayPlayHere &&
+        intent == _intent;
   }
 
-  Future<void> play() async {
+  /// 本人の再生操作。権利を手放すと割込みの終了は届かないので、ここで取り直す。
+  Future<void> play() => _play(reclaim: _audioInterrupted);
+
+  Future<void> _play({required bool reclaim}) async {
     final intent = ++_intent;
     _resume = false;
     _playPending = true;
     _notify();
     try {
       await _stopRun;
-      if (!controller.value.isInitialized || !await _allowed(intent)) return;
+      // 割込みの停止を待つ間は前の要求が残り、OS に聞かず成功が返るので先に手放す。
+      if (reclaim) await coordinator.audio(false);
+      if (!controller.value.isInitialized ||
+          !await _allowed(intent, reclaim: reclaim)) {
+        return;
+      }
       final focus = coordinator.audio(true);
       _focusRun = focus;
       final activated = await focus;
@@ -197,6 +306,8 @@ class PlaybackSession extends ChangeNotifier {
         _notify();
         return;
       }
+      // 待つ間に来た次の割込みの印は消さない。
+      if (reclaim && intent == _intent) _audioInterrupted = false;
       if (!await _allowed(intent)) return;
       if (!_bound) {
         await _port.bind(this);
@@ -250,9 +361,19 @@ class PlaybackSession extends ChangeNotifier {
       return;
     }
     backgroundAllowed = enabled;
+    _backgroundTurnedOff = !enabled;
+    _rememberBackgroundAllowed();
+    _syncPipArm();
     _notify();
     await _scheduleBudget();
     if (!mayPlayHere) await pause();
+  }
+
+  void _rememberBackgroundAllowed() {
+    final key = _backgroundPreferenceKey;
+    if (key != null) {
+      coordinator.setBackgroundPreference(key, backgroundAllowed);
+    }
   }
 
   Future<void> lifecycle(AppLifecycleState state) async {
@@ -262,6 +383,14 @@ class PlaybackSession extends ChangeNotifier {
     final wasArmed = _pipArmed;
     var suspendNow = false;
     foreground = state == AppLifecycleState.resumed;
+    final wasUnseen = _unseen;
+    // Android の小窓は見えている間 inactive に留まる。iOS は小窓の間も paused になるので除く。
+    _unseen =
+        defaultTargetPlatform == TargetPlatform.android &&
+        (state == AppLifecycleState.hidden ||
+            state == AppLifecycleState.paused);
+    // 小窓を戻す途中は pip が先に false になるので、小窓の有無で絞らない。
+    final becameUnseen = !wasUnseen && _unseen;
     if (foreground) {
       _clearAutoPipWait();
     } else if (state != AppLifecycleState.inactive) {
@@ -270,6 +399,11 @@ class PlaybackSession extends ChangeNotifier {
       _clearAutoPipWait();
     } else if (wasForeground && wasArmed && !pip && !pipPending) {
       _startAutoPipWait();
+    }
+    if (foreground) {
+      _suspendDue = false;
+    } else if (wasForeground || suspendNow || becameUnseen) {
+      _suspendDue = true;
     }
     _syncPipArm();
     if (foreground) _backgroundPaused = false;
@@ -281,7 +415,8 @@ class PlaybackSession extends ChangeNotifier {
     if (!live || generation != _visibilityGeneration) return;
     if (foreground) {
       _budgetTimer?.cancel();
-      _pipExitTimer?.cancel();
+      // 小窓の開始通知を待っている間は、戻った後も期限の計時を残す。
+      if (!pipPending) _pipExitTimer?.cancel();
       final resume = _resume || controller.value.isPlaying;
       _resume = false;
       _resumePending = resume;
@@ -297,12 +432,13 @@ class PlaybackSession extends ChangeNotifier {
       if (!allowed) {
         await stop();
       } else if (resume) {
-        await play();
+        // 戻っただけでは、他のアプリが使っている音を取り返さない。
+        await _play(reclaim: false);
       }
     } else {
-      if ((wasForeground || suspendNow) && !mayPlayHere) {
-        await _suspendForBackground();
-      }
+      final due = _suspendDue;
+      _suspendDue = false;
+      if (due && !mayPlayHere) await _suspendForBackground();
       if (state == AppLifecycleState.detached) {
         await close();
       } else {
@@ -312,7 +448,8 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   Future<void> _suspendForBackground() async {
-    _resume = controller.value.isPlaying;
+    // 止まったまま画面をもう一度消しても、戻った時に再開する印は消さない。
+    _resume = _resume || controller.value.isPlaying;
     ++_intent;
     await controller.pause();
     await _focusRun;
@@ -323,7 +460,7 @@ class PlaybackSession extends ChangeNotifier {
     _autoPipWait = true;
     _autoPipTimer?.cancel();
     // OS に自動の小窓を断られた端末は、従来どおりの背景再生の方針へ戻す。
-    _autoPipTimer = Timer(const Duration(seconds: 2), () {
+    _autoPipTimer = Timer(_pipStartWait, () {
       _autoPipWait = false;
       if (!live || foreground || pip || pipPending || mayPlayHere) return;
       unawaited(_suspendForBackground());
@@ -342,10 +479,12 @@ class PlaybackSession extends ChangeNotifier {
     final size = v.size;
     final width = size.width.isFinite ? size.width.round() : 0;
     final height = size.height.isFinite ? size.height.round() : 0;
+    // 背景再生を切った動画が、自動小窓だけは継続する抜け道にならないようにする。
     final armed =
         live &&
         _bound &&
         pipSupported &&
+        backgroundAllowed &&
         foreground &&
         !pip &&
         !pipPending &&
@@ -367,7 +506,11 @@ class PlaybackSession extends ChangeNotifier {
 
   Future<void> _scheduleBudget() async {
     _budgetTimer?.cancel();
-    if ((foreground && !pip) || !_backgroundPaused || !live || !mayPlayHere) {
+    // 止めた後も小窓には最後の絵が残るので、小窓がある間は猶予切れで閉じる。
+    if ((foreground && !pip) ||
+        !_backgroundPaused ||
+        !live ||
+        (!mayPlayHere && !pip && !pipPending)) {
       return;
     }
     final generation = _visibilityGeneration;
@@ -410,40 +553,58 @@ class PlaybackSession extends ChangeNotifier {
       final accepted = await _port.enterPip(this, rect);
       if (!live) return false;
       if (!await _allowed(intent)) {
-        pipPending = false;
-        await _port.exitPip(this);
-        return false;
+        // 画面が消えて見えないだけの時に小窓を閉じると native がアプリの画面ごと終えるので、音だけ止める。
+        if (!(_unseen && !mayPlayHere) || !await _authorize()) {
+          pipPending = false;
+          await _port.exitPip(this);
+          return false;
+        }
+        await _suspendForBackground();
       }
       if (!accepted) {
         pipPending = false;
         final permitted = await _pipPermitted();
-        pipSettingsNeeded = !permitted;
-        message = permitted
-            ? '小窓再生はこの端末または設定では利用できません'
-            : '端末の設定で、このアプリの小窓表示が許可されていません';
-        if (!mayPlayHere) await pause();
+        // 画面が消えている間は pause すると再開の印が消え、戻れば続きを再生するので文言も出さない。
+        if (!_hiddenAndSilenced) {
+          pipSettingsNeeded = !permitted;
+          message = permitted
+              ? '小窓再生はこの端末または設定では利用できません'
+              : '端末の設定で、このアプリの小窓表示が許可されていません';
+          if (!mayPlayHere) await pause();
+        }
       }
       // 開始通知が来ない場合は待機状態を残さず、背景再生の方針へ戻す。
       _pipExitTimer?.cancel();
-      if (accepted) {
-        _pipExitTimer = Timer(const Duration(seconds: 3), () {
-          if (!live || !pipPending) return;
-          pipPending = false;
-          message = '小窓を開始できませんでした';
-          unawaited(_port.exitPip(this));
-          if (!mayPlayHere) unawaited(pause());
-          _notify();
-        });
-      }
+      if (accepted) _startPipTimeout();
       _notify();
       return accepted;
     } catch (_) {
       pipPending = false;
-      message = '小窓を開始できませんでした';
-      if (!mayPlayHere) await pause();
+      if (!_hiddenAndSilenced) {
+        message = '小窓を開始できませんでした';
+        if (!mayPlayHere) await pause();
+      }
       if (live) _notify();
       return false;
     }
+  }
+
+  bool get _hiddenAndSilenced => _unseen && !mayPlayHere;
+
+  void _startPipTimeout() {
+    _pipExitTimer = Timer(_pipStartWait, () {
+      if (!live || !pipPending) return;
+      // 見えていない間に閉じると native がアプリの画面ごと終えるので、見えるまで数え直す。
+      if (_unseen) {
+        _startPipTimeout();
+        return;
+      }
+      pipPending = false;
+      message = '小窓を開始できませんでした';
+      unawaited(_port.exitPip(this));
+      if (!mayPlayHere) unawaited(pause());
+      _notify();
+    });
   }
 
   Future<bool> _pipPermitted() async {
@@ -492,20 +653,16 @@ class PlaybackSession extends ChangeNotifier {
     }
     if (!active && restoring == false) {
       // ×で閉じたと native が決めた。時間差を待たずに止める。
-      backgroundAllowed = false;
+      // ×は今の再生を止めるだけで、背景再生を切る選択ではないので、許可は変えない。
       unawaited(stop());
     } else if (!active && restoring == null) {
       // native が値を渡さない古い経路でだけ、通常画面への復帰と小窓の閉鎖を、
       // resumed通知が届く余地を置いて分ける。値がある時は時間で決めない。
-      _pipExitTimer = Timer(
-        const Duration(milliseconds: 250),
-        () {
-          if (live && !foreground && !pip) {
-            backgroundAllowed = false;
-            unawaited(stop());
-          }
-        },
-      );
+      _pipExitTimer = Timer(const Duration(milliseconds: 250), () {
+        if (live && !foreground && !pip) {
+          unawaited(stop());
+        }
+      });
     }
   }
 
@@ -536,7 +693,8 @@ class PlaybackSession extends ChangeNotifier {
     _playPending = false;
     _resumePending = false;
     _interrupted = false;
-    _pipExitTimer?.cancel();
+    // 小窓の開始待ち中に自然終了した時は期限の計時を残す。止めると操作ボタンが戻らない。
+    if (closePip || !pipPending) _pipExitTimer?.cancel();
     _clearAutoPipWait();
     // 小窓を閉じない停止（小窓の中で自然終了）でも、最後のフレームは小窓に残る。
     // 猶予の期限を過ぎても出しっぱなしにしないよう、タイマーは小窓を閉じる停止の時だけ止める
@@ -588,7 +746,6 @@ class PlaybackSession extends ChangeNotifier {
 
   void systemUnavailable() {
     message = 'システムの再生操作を利用できないため停止しました';
-    backgroundAllowed = false;
     backgroundSupported = false;
     pipSupported = false;
     unawaited(stop());

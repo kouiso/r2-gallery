@@ -48,6 +48,7 @@ class VideoView extends StatefulWidget {
   final ScreenAwakeCoordinator? screenAwake;
   final PlaybackCoordinator? playbackCoordinator;
   final String? playbackLibrary;
+  final String? playbackKey;
 
   VideoView({
     super.key,
@@ -60,6 +61,7 @@ class VideoView extends StatefulWidget {
     this.screenAwake,
     this.playbackCoordinator,
     this.playbackLibrary,
+    this.playbackKey,
   }) : controllerFactory = controllerFactory ?? _networkController,
        system = system ?? PlatformPlayerSystem();
 
@@ -122,7 +124,7 @@ class _VideoViewState extends State<VideoView>
   // 署名URLの引き直しで同じ動画が新URLへ変わった時、停止中なら動かし直さないための印（#24 作業B）
   bool? _refreshAutoplay;
   // 署名URLの引き直しで作り直す時に、利用者が選んだ設定を新しいプレイヤーへ引き継ぐ
-  bool _carryBackground = false;
+  bool _carryBackgroundOff = false;
   double? _carryVolume;
   // 読み込み中（まだ再生を始めていない）にロックが掛かった印。ロックは再生の意図を取り消すので、
   // 解除後の URL 差し替えで null の _refreshAutoplay が「自動再生する」に化けないよう覚えておく
@@ -161,6 +163,7 @@ class _VideoViewState extends State<VideoView>
       controller: c,
       app: AppLockScope.maybeOf(context),
       library: widget.playbackLibrary,
+      mediaKey: widget.playbackKey,
       coordinator: widget.playbackCoordinator,
     );
     _session?.addListener(_onPlaybackChanged);
@@ -187,12 +190,12 @@ class _VideoViewState extends State<VideoView>
           }
           // 再生を始める前に反映する。ロックでの停止や自動再生の取り消しはこの後の _maybeStart が従来どおり行う
           final volume = _carryVolume;
-          final background = _carryBackground;
+          final backgroundOff = _carryBackgroundOff;
           _carryVolume = null;
-          _carryBackground = false;
+          _carryBackgroundOff = false;
           if (volume != null) await c.setVolume(volume);
-          if (background && mounted && c == _c) {
-            await _session?.setBackgroundAllowed(true);
+          if (backgroundOff && mounted && c == _c) {
+            await _session?.setBackgroundAllowed(false);
           }
         })
         .then((_) {
@@ -431,8 +434,9 @@ class _VideoViewState extends State<VideoView>
       // 署名URLの引き直しでは同じメディアが新しいURLへ変わるだけなので、
       // 再生位置と再生/一時停止をそのまま引き継ぐ（#24 作業B）
       // 前の差し替えの設定がまだ反映前なら、それを残す（初期化前の動画は音量を持たず、セッションも既定のまま）
-      _carryBackground =
-          _carryBackground || (_session?.backgroundAllowed ?? false);
+      // 背景再生は既定でオンなので、利用者が切った時だけ引き継ぐ
+      _carryBackgroundOff =
+          _carryBackgroundOff || (_session?.backgroundTurnedOff ?? false);
       if (_volumeViaPlayer && _c.value.isInitialized) {
         _carryVolume = _c.value.volume;
       }

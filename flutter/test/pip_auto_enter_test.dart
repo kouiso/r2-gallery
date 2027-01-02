@@ -33,6 +33,16 @@ PlaybackSession _make(
 Future<void> _send(PlaybackSession session, List<AppLifecycleState> states) =>
     Future.wait([for (final state in states) session.lifecycle(state)]);
 
+/// 小窓の返事を [answer] まで返さない。
+class _SlowPip extends FakePlaybackPort {
+  final answer = Completer<void>();
+  @override
+  Future<bool> enterPip(PlaybackSession session, Rect rect) async {
+    await answer.future;
+    return super.enterPip(session, rect);
+  }
+}
+
 bool _everArmed(FakePlaybackPort port) => port.arms.any((a) => a.$1);
 
 class _Gated extends FakeVideo {
@@ -272,6 +282,62 @@ void main() {
       expect(port.focus, isFalse);
       await session.play();
       expect(video.value.isPlaying, isFalse, reason: '画面が消えている間は鳴らさない');
+      await _send(session, [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+      ]);
+      await session.play();
+      expect(video.value.isPlaying, isTrue);
+      await session.close();
+    });
+
+    test('背景再生を切った小窓で画面を2回消しても、アプリへ戻れば再生を続ける', () async {
+      final port = FakePlaybackPort();
+      final video = FakeVideo();
+      final session = _make(port, video);
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      await session.enterPip(_rect);
+      session.pipChanged(true);
+      await session.lifecycle(AppLifecycleState.inactive);
+      for (var i = 0; i < 2; i++) {
+        await _send(session, [
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+        ]);
+        expect(video.value.isPlaying, isFalse);
+        await _send(session, [
+          AppLifecycleState.hidden,
+          AppLifecycleState.inactive,
+        ]);
+      }
+      session.pipChanged(false, restoring: true);
+      await session.lifecycle(AppLifecycleState.resumed);
+      expect(video.value.isPlaying, isTrue);
+      await session.close();
+    });
+
+    test('小窓を頼んだ直後に画面が消えても、小窓は閉じずに音だけ止める', () async {
+      final port = _SlowPip();
+      final video = FakeVideo();
+      final session = _make(port, video);
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      final entered = session.enterPip(_rect);
+      await Future<void>.delayed(Duration.zero);
+      await _send(session, [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]);
+      port.answer.complete();
+      expect(await entered, isTrue);
+      expect(port.exits, 0);
+      expect(video.value.isPlaying, isFalse);
+      expect(port.focus, isFalse);
+      session.pipChanged(true);
       await _send(session, [
         AppLifecycleState.hidden,
         AppLifecycleState.inactive,

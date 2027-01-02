@@ -278,6 +278,7 @@ class PlaybackSession extends ChangeNotifier {
     backgroundAllowed = enabled;
     _backgroundTurnedOff = !enabled;
     _rememberBackgroundAllowed();
+    _syncPipArm();
     _notify();
     await _scheduleBudget();
     if (!mayPlayHere) await pause();
@@ -377,10 +378,12 @@ class PlaybackSession extends ChangeNotifier {
     final size = v.size;
     final width = size.width.isFinite ? size.width.round() : 0;
     final height = size.height.isFinite ? size.height.round() : 0;
+    // 背景再生を切った動画が、自動小窓だけは継続する抜け道にならないようにする。
     final armed =
         live &&
         _bound &&
         pipSupported &&
+        backgroundAllowed &&
         foreground &&
         !pip &&
         !pipPending &&

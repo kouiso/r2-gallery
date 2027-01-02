@@ -13,7 +13,7 @@ void main() {
   testWidgets('版数はビルドの値から出し、Flutter の文字を含めない', (t) async {
     PackageInfo.setMockInitialValues(
       appName: 'R2 Gallery',
-      packageName: 'app.r2gallery',
+      packageName: 'com.r2gallery.app',
       version: '9.8.7',
       buildNumber: '654',
       buildSignature: '',
@@ -27,7 +27,7 @@ void main() {
   testWidgets('版数が取れないときは製品名だけを出す', (t) async {
     PackageInfo.setMockInitialValues(
       appName: 'R2 Gallery',
-      packageName: 'app.r2gallery',
+      packageName: 'com.r2gallery.app',
       version: '',
       buildNumber: '',
       buildSignature: '',

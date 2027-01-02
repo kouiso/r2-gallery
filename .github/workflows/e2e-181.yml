@@ -21,7 +21,7 @@ jobs:
     env:
       WORK: ${{ github.workspace }}/.w181
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: ci
           persist-credentials: false
@@ -36,7 +36,7 @@ jobs:
         run: |
           SHA=$(gh api "repos/${{ github.repository }}/commits/${{ inputs.build_ref }}" --jq .sha)
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: app
           ref: ${{ steps.ref.outputs.sha }}
@@ -81,7 +81,7 @@ jobs:
           curl -s -H "Authorization: Bearer $TOKEN" \
             "http://127.0.0.1:8787/v1/a/folders?order=recent" | head -c 300; echo
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'

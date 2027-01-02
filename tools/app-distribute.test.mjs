@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -22,9 +23,9 @@ describe("FAD tester instructions", () => {
   });
 });
 
-function sh(args, env = {}) {
+function sh(args, env = {}, script = SCRIPT) {
   try {
-    const stdout = execFileSync("bash", [SCRIPT, ...args], {
+    const stdout = execFileSync("bash", [script, ...args], {
       encoding: "utf8",
       env: { ...process.env, ...env },
       timeout: 15_000,
@@ -61,6 +62,9 @@ describe("app-distribute.sh", () => {
   });
 });
 
+const OWNER = "owner@example.com";
+const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+
 // firebase-tools を本当に叩かんよう、PATH の先頭に引数を書き出すだけの pnpm を置いて流す
 function distributeWith(env) {
   const dir = mkdtempSync(join(tmpdir(), "app-distribute-"));
@@ -71,15 +75,26 @@ function distributeWith(env) {
     const pnpm = join(dir, "pnpm");
     writeFileSync(pnpm, `#!/usr/bin/env bash\nprintf '%s\\n' "$@" > "${argsFile}"\n`);
     chmodSync(pnpm, 0o755);
+    // 本物の宛先はテストにも書かない。ハッシュだけを見本の持ち主に替えた写しを流す
+    mkdirSync(join(dir, "tools"));
+    const script = join(dir, "tools/app-distribute.sh");
+    writeFileSync(
+      script,
+      readFileSync(SCRIPT, "utf8").replace(/^ALLOWED_TESTER_SHA256=.*$/m, `ALLOWED_TESTER_SHA256="${sha256(OWNER)}"`),
+    );
     const clean = Object.fromEntries(
       Object.entries(process.env).filter(([k]) => !k.startsWith("QN_")),
     );
-    const r = sh([apk], {
-      ...clean,
-      PATH: `${dir}:${process.env.PATH}`,
-      FIREBASE_APP_ID: "test-app",
-      ...env,
-    });
+    const r = sh(
+      [apk],
+      {
+        ...clean,
+        PATH: `${dir}:${process.env.PATH}`,
+        FIREBASE_APP_ID: "test-app",
+        ...env,
+      },
+      script,
+    );
     let args = null;
     try {
       args = readFileSync(argsFile, "utf8").trim().split("\n");
@@ -96,15 +111,17 @@ describe("app-distribute.sh tester allow list", () => {
   it("pins the allow list to the owner only", () => {
     // なぜ: 宛先を広げるにはこの行を変える PR が要る、という状態を保つ
     const src = readFileSync(SCRIPT, "utf8");
-    const lines = src.split("\n").filter((l) => l.startsWith("ALLOWED_TESTERS="));
-    expect(lines).toEqual(['ALLOWED_TESTERS=("kouiso@ritmo.co.jp")']);
+    const lines = src.split("\n").filter((l) => l.startsWith("ALLOWED_TESTER_SHA256="));
+    expect(lines).toEqual([
+      'ALLOWED_TESTER_SHA256="a0b21ea3a8b178b252e57ae5ddfdd978211fba7d4ff439b6b4dbbffb55c61be4"',
+    ]);
   });
 
   it("uploads to the owner, normalising case and spaces", () => {
-    const r = distributeWith({ QN_TESTERS: " Kouiso@Ritmo.co.jp " });
+    const r = distributeWith({ QN_TESTERS: " Owner@Example.com " });
     expect(r.code).toBe(0);
     expect(r.args).toContain("--testers");
-    expect(r.args[r.args.indexOf("--testers") + 1]).toBe("kouiso@ritmo.co.jp");
+    expect(r.args[r.args.indexOf("--testers") + 1]).toBe(OWNER);
   });
 
   it("uploads without notifying anyone when no tester is given", () => {
@@ -115,14 +132,14 @@ describe("app-distribute.sh tester allow list", () => {
   });
 
   it("refuses a tester outside the allow list before uploading", () => {
-    const r = distributeWith({ QN_TESTERS: "kouiso@ritmo.co.jp,someone@example.com" });
+    const r = distributeWith({ QN_TESTERS: `${OWNER},someone@example.com` });
     expect(r.code).toBe(1);
     expect(r.err).toContain("refused: tester not in allow list: someone@example.com");
     expect(r.args).toBeNull();
   });
 
   it("refuses tester groups because their members cannot be checked", () => {
-    const r = distributeWith({ QN_TESTERS: "kouiso@ritmo.co.jp", QN_GROUPS: "beta-testers" });
+    const r = distributeWith({ QN_TESTERS: OWNER, QN_GROUPS: "beta-testers" });
     expect(r.code).toBe(1);
     expect(r.err).toContain("refused: QN_GROUPS");
     expect(r.args).toBeNull();

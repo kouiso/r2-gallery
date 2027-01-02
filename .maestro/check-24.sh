@@ -11,6 +11,7 @@ WORK=$3
 STRICT=$4
 # shellcheck source=measure/device.sh
 . "$(dirname "$0")/measure/device.sh"
+use_app "$ID" "$NAME"
 OUT=$WORK/check-$NAME.tsv
 FAILED=0
 LOCK_PIN=1234

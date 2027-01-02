@@ -1,0 +1,7 @@
+appId: com.r2gallery.app
+---
+# 起動直後の「画面ロックがありません」を閉じて、下タブが出るまで待つ
+- runFlow: ../common/dismiss-no-lock.yaml
+- extendedWaitUntil:
+    visible: "写真(\\s.*)?"
+    timeout: 30000

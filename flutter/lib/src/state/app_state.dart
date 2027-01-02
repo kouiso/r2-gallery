@@ -454,7 +454,7 @@ class AppState extends ChangeNotifier {
     if (!_transfersWired) return;
     transfers.setForeground(v);
     webQueue.setForeground(v);
-    // Android の時間切れでサービスだけが止まると、ここからは分からない。張ってあっても害は無い
+    // Android の時間切れでサービスだけが止まることがあるので張り直す。張ってあっても害は無い
     if (v && _keepAlive) {
       unawaited(
           transferPlatform.setKeepAlive(true, waiting: _keepAliveWaiting));

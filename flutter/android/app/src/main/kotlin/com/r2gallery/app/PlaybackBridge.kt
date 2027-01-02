@@ -1,4 +1,4 @@
-package app.r2gallery.r2_gallery
+package com.r2gallery.app
 
 import android.app.Activity
 import android.app.AppOpsManager
@@ -59,7 +59,7 @@ object PlaybackBridge {
 
     fun register(context: Context, messenger: BinaryMessenger) {
         this.context = context.applicationContext
-        channel = MethodChannel(messenger, "app.r2gallery/playback").also { bridge ->
+        channel = MethodChannel(messenger, "com.r2gallery.app/playback").also { bridge ->
             bridge.setMethodCallHandler { call, result ->
                 val session = call.argument<String>("session")
                 if (call.method == "bind") {

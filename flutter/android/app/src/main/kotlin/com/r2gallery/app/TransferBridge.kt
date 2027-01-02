@@ -1,4 +1,4 @@
-package app.r2gallery.r2_gallery
+package com.r2gallery.app
 
 import android.Manifest
 import android.app.Activity
@@ -20,7 +20,7 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 /**
- * 転送キューと端末をつなぐ口。サービスの開始・停止と、既定の回線と省データ設定の変化を Dart へ流す
+ * 転送キューと端末をつなぐ口。サービスの開始・停止と、既定の回線・省データ設定・サービスの有無の変化を Dart へ流す
  * （KMP 版 ConnectivityMonitor と同じく既定の回線だけを見る。別経路が生えただけで「繋がった」にしない）。
  */
 object TransferBridge {
@@ -34,7 +34,7 @@ object TransferBridge {
 
     fun register(activity: Activity, messenger: BinaryMessenger) {
         val app = activity.applicationContext
-        MethodChannel(messenger, "app.r2gallery/transfer").setMethodCallHandler { call, result ->
+        MethodChannel(messenger, "com.r2gallery.app/transfer").setMethodCallHandler { call, result ->
             val waiting = call.argument<Number>("waiting")?.toInt()?.coerceAtLeast(0) ?: 0
             when (call.method) {
                 "start" -> {
@@ -60,7 +60,7 @@ object TransferBridge {
                 else -> result.notImplemented()
             }
         }
-        EventChannel(messenger, "app.r2gallery/connectivity").setStreamHandler(
+        EventChannel(messenger, "com.r2gallery.app/connectivity").setStreamHandler(
             object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
                     val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -118,6 +118,8 @@ object TransferBridge {
             }
         }
         callback = cb
+        // 省データでも裏の通信が通るのはサービスがある間だけなので、有無が変わるたびに流し直す
+        TransferService.onRunningChanged = { if (callback === cb) emit(cm, events) }
         lastCaps = currentCapabilities(cm)
         emit(cm, events)
         cm.registerDefaultNetworkCallback(cb)
@@ -140,6 +142,7 @@ object TransferBridge {
         val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         callback?.let { cb -> cm?.let { runCatching { it.unregisterNetworkCallback(cb) } } }
         callback = null
+        TransferService.onRunningChanged = null
         saverReceiver?.let { runCatching { app.unregisterReceiver(it) } }
         saverReceiver = null
         lastCaps = null
@@ -171,6 +174,7 @@ object TransferBridge {
         "dataSaver" to (
             cm.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
             ),
+        "serviceRunning" to TransferService.running,
     )
 
     // Android 13 以降は通知の許可が無いと転送中の通知が出ない（転送自体は続く）。最初の転送の時に1回だけ聞く

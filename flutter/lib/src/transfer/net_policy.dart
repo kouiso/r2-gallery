@@ -26,7 +26,8 @@ NetWait? transferWait(
   };
   // 従量制は見ない。設定の名前（Wi‑Fi接続時のみ）と違う止め方をしないため
   if (wifiOnly && !net.wifi) return NetWait.wifi;
-  // OS が裏の通信を止めるので、始めても失敗するだけ
-  if (net.dataSaver && net.metered && !foreground) return NetWait.dataSaver;
+  // OS が裏の通信を止めるので、始めても失敗するだけ。ただし前面サービスを張っている間は通る
+  final restricted = net.dataSaver && net.metered && !net.serviceRunning;
+  if (restricted && !foreground) return NetWait.dataSaver;
   return null;
 }

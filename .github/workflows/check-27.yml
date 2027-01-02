@@ -1,0 +1,144 @@
+name: check-27
+
+# Wi‑Fi 接続時のみ・省データ（#27）の検収を Android エミュレータで流す。verify/27 で始まる枝へ push した時だけ動く。
+# 接続先は CI の中の手元の Worker だけで、トークンも素材もこの確認用の固定値・合成データ。
+# 成果物は行ごとの合否・時刻と通信量の記録・要求の記録だけ（署名や画像は含めない）。
+on:
+  push:
+    branches: ['verify/27**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-27-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # 行は互いに独立なので、分けて別々のエミュレータで流す。1台を長く使うと途中で落ちた回があった
+    strategy:
+      fail-fast: false
+      matrix:
+        rows:
+          - row_1_2 row_3 row_state row_4
+          - row_offline row_dlswitch row_5 row_6 row_kill
+          - row_7 row_8 row_saver_wait row_saver_os row_saver_label
+        api: [34]
+        include:
+          # dataSync の時間切れは Android 15 からしか起きないので、この行だけ別の版の端末で流す
+          - rows: row_fgs_timeout
+            api: 35
+    env:
+      WORK: ${{ github.workspace }}/.check-work
+      ROWS: ${{ matrix.rows }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Start the local worker and seed media
+        run: |
+          pnpm install --frozen-lockfile
+          sudo apt-get update -q
+          sudo apt-get install -y -q ffmpeg jq
+          bash .maestro/prepare.sh . "$WORK"
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Flutter の版をリポジトリの正本から読む
+        id: fver
+        run: echo "v=$(cat flutter/.flutter-version)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: "${{ steps.fver.outputs.v }}"
+          channel: stable
+
+      - name: Build the release APKs for the local worker
+        run: |
+          set -euo pipefail
+          # 端末は 10.0.2.2 へ自分の回線で繋ぐ（回線の切り替えと省データを効かせるため）。http なので平文を許す。配らない
+          MANIFEST=flutter/android/app/src/main/AndroidManifest.xml
+          sed -i 's#<application#<application android:usesCleartextTraffic="true"#' "$MANIFEST"
+          grep -q 'usesCleartextTraffic="true"' "$MANIFEST"
+          build() { # 出力
+            (cd flutter && flutter build apk --release \
+              --dart-define=R2_BAKED_ENDPOINT=http://10.0.2.2:8790 \
+              --dart-define=R2_BAKED_TOKEN=live-token)
+            cp flutter/build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/$1"
+          }
+          (cd flutter && flutter pub get)
+          build app.apk
+          # 調査用: 省データの判定だけを外す。サービスを張ったまま裏で OS が通信を通すかを見る
+          POLICY=flutter/lib/src/transfer/net_policy.dart
+          LINE='if (restricted && !foreground) return NetWait.dataSaver;'
+          grep -qF "$LINE" "$POLICY"
+          sed -i '/return NetWait\.dataSaver;/d' "$POLICY"
+          if grep -qF "$LINE" "$POLICY"; then exit 1; fi
+          build probe.apk
+          git checkout -- "$POLICY"
+          # 調査用: 省データの待ちを前面でも起こす。待ちの文言を画面で読むためで、その行を流す台だけ作る
+          if [[ " $ROWS " == *" row_saver_label "* ]]; then
+            sed -i "s/$LINE/if (restricted) return NetWait.dataSaver;/" "$POLICY"
+            grep -qF 'if (restricted) return NetWait.dataSaver;' "$POLICY"
+            build label.apk
+            echo "LABEL_APK=$GITHUB_WORKSPACE/label.apk" >> "$GITHUB_ENV"
+            sha256sum label.apk
+          fi
+          git checkout -- "$POLICY" "$MANIFEST"
+          sha256sum app.apk probe.apk
+
+      - name: Install Maestro
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the checks on emulator
+        # 端末を使う命令は中で時間を切っている。それでも固まった時の最後の歯止め
+        timeout-minutes: 65
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          profile: pixel_6
+          # 37.3.10 は内蔵ブラウザがページを開いた所で本体が落ちた回が続いた（動画復号や Vulkan を切っても同じ）。
+          # それより前の安定版（36.1 系）に固定する
+          emulator-build: 13823996
+          script: bash .maestro/check-27.sh app.apk probe.apk "$WORK"
+
+      - name: Summarize
+        if: always()
+        run: |
+          {
+            echo "## check-27（${GITHUB_SHA}） ${ROWS}"
+            echo '```'
+            cat "$WORK/results.tsv" "$WORK/evidence.log" 2>/dev/null || echo "エミュレータまで進んでいません"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: check-27-${{ strategy.job-index }}
+          if-no-files-found: ignore
+          path: |
+            ${{ env.WORK }}/results.tsv
+            ${{ env.WORK }}/evidence.log
+            ${{ env.WORK }}/net-all.log

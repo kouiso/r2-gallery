@@ -428,6 +428,12 @@ const _wifi =
     NetState(online: true, wifi: true, metered: false, dataSaver: false);
 const _mobile =
     NetState(online: true, wifi: false, metered: true, dataSaver: false);
+const _saverServed = NetState(
+    online: true,
+    wifi: false,
+    metered: true,
+    dataSaver: true,
+    serviceRunning: true);
 const _saver =
     NetState(online: true, wifi: false, metered: true, dataSaver: true);
 const _upOnly = TransferNetPolicy(uploadWifiOnly: true);
@@ -2455,6 +2461,20 @@ void main() {
       expect(q.waitingCount, 0);
       w.holdPart = null;
       q.setForeground(true);
+      await finish(q);
+    });
+
+    test('省データでもサービスを張っている間は裏でも続け、サービスが止まると待つ', () async {
+      final q = await stallAtPart2();
+      q.setNetwork(_saverServed);
+      q.setForeground(false);
+      expect(q.tasks.single.status, TransferStatus.running);
+      q.setNetwork(_saver);
+      final t = q.tasks.single;
+      expect(t.status, TransferStatus.queued);
+      expect(q.waitOf(t.id), NetWait.dataSaver);
+      w.holdPart = null;
+      q.setNetwork(_saverServed);
       await finish(q);
     });
 

@@ -20,7 +20,7 @@ abstract class LockClock {
   Future<ClockReading> read();
 }
 
-const _channel = MethodChannel('app.r2gallery/lock');
+const _channel = MethodChannel('com.r2gallery.app/lock');
 
 bool get _isAndroid => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 

@@ -32,14 +32,14 @@ dependencies:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
-  cupertino_icons: ^1.0.8
-  dio: ^5.7.0
+  cupertino_icons: ^2.0.0
+  dio: ^5.12.0
   shared_preferences: ^2.3.0
   flutter_secure_storage: ^11.2.0
   video_player: ^2.9.2
   audio_session: 0.2.4
   video_player_platform_interface: 6.9.0
-  file_picker: ^13.1.0
+  file_picker: ^13.6.3
   image: ^4.13.1
   crypto: ^3.0.8
   app_links: ^6.3.2
@@ -47,7 +47,7 @@ dependencies:
   get_thumbnail_video: 0.7.3
   flutter_cache_manager: ^3.4.5
   webview_flutter: 4.14.1
-  local_auth: ^3.0.1
+  local_auth: ^3.0.4
   cryptography: ^2.9.0
   path_provider: ^2.1.6
   package_info_plus: ^10.2.2

@@ -1,4 +1,4 @@
-package app.r2gallery.r2_gallery
+package com.r2gallery.app
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -44,6 +44,7 @@ class TransferService : Service() {
             giveUp { stopSelf(startId) }
             return START_NOT_STICKY
         }
+        onRunningChanged?.invoke()
         // 転送の処理は Flutter の画面側で動いている。プロセスごと作り直されても続きは次の起動で台帳から再開するので、
         // 中身の無いサービスだけを OS に立て直させない
         return START_NOT_STICKY
@@ -70,12 +71,14 @@ class TransferService : Service() {
     private fun giveUp(stopService: () -> Unit) {
         // onDestroy より先に下ろす。後から来た update がサービスに付かない通知を出して残さないため
         running = false
+        onRunningChanged?.invoke()
         stopService()
         SharedEngine.releaseIfDetached(applicationContext)
     }
 
     override fun onDestroy() {
         running = false
+        onRunningChanged?.invoke()
         super.onDestroy()
     }
 
@@ -92,12 +95,15 @@ class TransferService : Service() {
     companion object {
         private const val CHANNEL = "transfers"
         private const val NOTIFICATION_ID = 42
-        private const val ACTION_STOP = "app.r2gallery.transfer.STOP"
+        private const val ACTION_STOP = "com.r2gallery.app.transfer.STOP"
 
         /** 転送中か（サービスが前面で動いているか）。画面を閉じた時にエンジンを残すかの目安。 */
         @Volatile
         var running = false
             private set
+
+        /** サービスが張れた・消えたことの知らせ先（回線の見張りが使う）。main スレッドで呼ぶ。 */
+        var onRunningChanged: (() -> Unit)? = null
 
         @Volatile
         private var waiting = 0
@@ -140,6 +146,7 @@ class TransferService : Service() {
         fun stop(context: Context) {
             // サービスの onDestroy は後から届く。止めると決めた時点で転送中ではないとみなし、エンジンを畳む判断を遅らせない
             running = false
+            onRunningChanged?.invoke()
             // 動いていないサービスへ startService で止めに行くと、裏からの起動制限に掛かることがある
             context.stopService(Intent(context, TransferService::class.java))
         }

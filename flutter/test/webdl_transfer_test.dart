@@ -426,6 +426,12 @@ const _wifi =
     NetState(online: true, wifi: true, metered: false, dataSaver: false);
 const _mobile =
     NetState(online: true, wifi: false, metered: true, dataSaver: false);
+const _saverServed = NetState(
+    online: true,
+    wifi: false,
+    metered: true,
+    dataSaver: true,
+    serviceRunning: true);
 const _saver =
     NetState(online: true, wifi: false, metered: true, dataSaver: true);
 const _upOnly = TransferNetPolicy(uploadWifiOnly: true);
@@ -904,7 +910,7 @@ void main() {
     });
 
     test('http/https 以外へのリダイレクトはたどらず失敗にする', () async {
-      s.redirects['bad.mp4'] = 'file:///data/data/app.r2gallery/shared_prefs/x.mp4';
+      s.redirects['bad.mp4'] = 'file:///data/data/com.r2gallery.app/shared_prefs/x.mp4';
       queue.enqueue('lib', [video('bad.mp4')]);
       await run();
       final t = queue.tasks.single;
@@ -2473,6 +2479,20 @@ void main() {
         release.complete();
         await settle(q);
         expect(q.tasks.single.status, WebTaskStatus.done);
+      });
+
+      test('省データでもサービスを張っている間は裏でも続ける', () async {
+        final r = await stallSending();
+        r.q.setPolicy(const TransferNetPolicy());
+        r.q.setNetwork(_saverServed);
+        r.q.setForeground(false);
+        expect(r.t.status, WebTaskStatus.uploading, reason: r.t.error);
+        s.stallPart = null;
+        r.q.setNetwork(_saver);
+        await settle(r.q);
+        expect(r.t.status, WebTaskStatus.queued, reason: r.t.error);
+        r.q.setNetwork(_saverServed);
+        await finish(r);
       });
 
       test('省データで裏に回ると止め、前面に戻ると再開する', () async {

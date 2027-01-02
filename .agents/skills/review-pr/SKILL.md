@@ -8,9 +8,11 @@ argument-hint: "<PR番号またはURL>"
 
 このファイルが `/review-pr` の唯一の正本。
 
+作る側と共通の条件（証跡・点検表・承認・マージ）は skill `pr-rules` が正本で、レビューの前に必ず読む。レビュー観点の正本はこのファイル、共通条件の正本は `pr-rules`。
+
 ## 投稿
 
-引数は PR の番号か URL だけ。判定は AI がそのまま PR に投稿する（磯貝さん 2026-12-05「今はもう全部AI任せなのでAIがやる」）。
+引数は PR の番号か URL だけ。判定は AI がそのまま PR に投稿する（持ち主 2026-12-05「今はもう全部AI任せなのでAIがやる」）。
 下書き（pending review）にせず、人の承認も待たない。
 
 - 投稿は Phase 4 で、確定した review として出す。`event` は Phase 3e の表で決める（正本はそこ1か所）。Phase 4a・4b・末尾の規則は、その決めに従って出すだけで、`event` を自分で選び直さない。
@@ -27,19 +29,14 @@ argument-hint: "<PR番号またはURL>"
   Codex は `.claude/skills/` を自動で読まんので、貼らんと投稿の決まりが効かん。
   貼る範囲は「## 投稿」から「### 配布」の直前まで。
 
-### 公開リポジトリの Devin Review
+### bot のレビューの扱い
 
-- 対象: 公開かどうかは `gh repo view <owner/repo> --json visibility --jq .visibility` が `PUBLIC` かで決める。公開なら全 PR で Devin Review（devin-ai-integration の bot）を使う。
-- 起動: Devin Review は PR 作成時に自動で走るとは限らない。今の head（`headRefOid`）にレビューが無ければ、PR の作成者か監督が、この skill の外で別の操作として `/devin review` とコメントして起動する。コメントが使えない時は `POST https://api.devin.ai/pr-review/maybe-launch` に `{"pr_path":"github.com/<owner>/<repo>/pull/<number>","surface":"webapp"}` を送る。この skill を実行している間は、起動のコメントも起動 API の呼び出しもしない。状態や job-result の読み取りは 2d・4c の手順で行う。
-- 完了の判定: GitHub の check ではなく公開 API を使う。`GET https://api.devin.ai/pr-review/jobs?pr_path=github.com/<owner>/<repo>/pull/<number>` で `commit_sha` が今の head（`headRefOid`）と一致し、`status` が `completed`、最終 version の `metadata.is_finished` が true の job だけを完了とする。最終 version の `job-result` は `curl --compressed 'https://api.devin.ai/pr-review/job-result/<job_id>/<version_id>?pr_path=github.com/<owner>/<repo>/pull/<number>'` で読む。GitHub check の `status: COMPLETED` は実行が止まった意味で、キャンセルを成功と区別しないので完了の根拠に使わない。
-- bug の仕分け: `lifeguard_result.bugs` は配列の件数だけで判定せず、1件ずつ今の head の diff と照合する。`resolved_by_devin` が true のもの・現在の head で直っているもの・誤検知と分かったものは、理由を帳票へ1行ずつ残して残存 bug から外す。判断できないものは残存 bug に残す。残存 bug が0件なら指摘なしとする。`analyses` や `needs_investigation` の memo はマージを止めないが、読んで判断を残す。
-- マージの条件: 公開リポジトリの PR は、マージする head で Devin Review が完了し、今の head で成り立つ bug 指摘が0件であることを、ほかのマージ条件に追加で満たす。job が無い、別の head のものだけがある、`completed` でない、最終 version が unfinished、または結果を取れない間は未実施・実行中としてマージしない。CodeRabbit が出ている PR は、その指摘も Devin Review と同じく今の head で解決済みであることをマージ条件にする。
-- 残高切れの代わり: Devin Review が残高切れ（HTTP 402 `trial_expired_no_balance` など）で走らない間は、今の head（修正を入れた後はその修正後の head）の監督の「判定: must 0件」（レビュー役と反証役つき）で代える。代える時も、監督・Devin Review・CodeRabbit の指摘には severity を問わず全部、直した commit か直さない理由の返信があることをマージ条件にする。代えたことは PR の「実施したテスト」に1行書く。走れる状態に戻ったら元の条件に戻す。
-- 位置づけ: レビュー担当は2つの bot の指摘を入力として読み、判断は自分で書く。2つは補助で、マージに要る別のレビュー担当のレビューの代わりにはならない。ただし上の公開リポジトリの完了条件は満たす（kouiso 2026-11-30「公開リポジトリはDevinReviewをガンガン使ってください」「PublicPRはDevinレビューに全て合格するのを必須要件とします。（無料なので）Coderabbitが出ている場合はcoderabbitの指摘も解決が必要です」）。
+- **bot のレビューの扱い**: Devin Review は起こさず、待たず、マージの条件にしない。マージの前に、今の head への「判定: must 0件」が、作った AI とは別のレビュー役から出ていて、反証役の異議が残っていない事が要る。判定は COMMENT でもよい。Approve は付けられる時に付け、無くても止めない。検査など、ほかの条件は変えない。手順 2d の相互確認が反証役の確かめに当たる。`Cross-review unavailable:` の回と、異議が残った回（unresolved が1以上）は数えない。数える回の 4a の COMMENT で MUST が 0 件の時は、本文に「判定: must 0件」の1行を書く。4b の COMMENT は、結論の行の「must 0 件」がこれに当たる。MUST が1件以上の時は、どの回でも本文に「判定: must N件」の1行を書く。すでに付いている Devin Review と CodeRabbit の指摘は、重さを問わず全部に、直した commit か直さない理由を返信し、解決してからマージする。
+- レビュー担当は bot の指摘を入力として読み、判断は自分で書く。
 
 ## 文句が出たら、その場でこのファイルを直す（/bad を待たへん）
 
-WHEN `/review-pr` が走っとる最中に、磯貝さんが不満を示した — 次の語のどれかが来たら
+WHEN `/review-pr` が走っとる最中に、持ち主が不満を示した — 次の語のどれかが来たら
 そう判定する（意味を汲むんやのうて字面で判定する。判定に迷う余地を残さん）:
 
 ```
@@ -54,12 +51,12 @@ THEN **同じターンの中で**、`/bad` を打たれるのを待たずに次�
 
 1. 今出した成果物を直す（説明を足すんやのうて、形を変える）
 2. **このファイル（`.claude/skills/review-pr/SKILL.md`）に節を1つ足す。**
-   `WHEN <字面で判定できる条件> THEN <やること>` ／ `Detection:` ／ `Origin: <日付> <磯貝さんの逐語>`
+   `WHEN <字面で判定できる条件> THEN <やること>` ／ `Detection:` ／ `Origin: <日付> <持ち主の逐語>`
    の3点を必ず含める。逐語は言い換えん
 3. このリポジトリの PR で直す（branch を切って commit し、PR を出す）
 4. 報告は1行だけ: `同じミスを止める規則を SKILL.md に足した（<sha>）`
 
-BECAUSE `/bad` を打つのは磯貝さんの手間や。打たれた時だけ直る仕組みは、打つ気力が無い時の
+BECAUSE `/bad` を打つのは持ち主の手間や。打たれた時だけ直る仕組みは、打つ気力が無い時の
 不満を全部取り落とす。2026-08-25 の実測で、1日に出た同種の不満8件のうち `/bad` が付いたのは
 4件で、付かんかった4件は同じ形で再発した。
 
@@ -67,10 +64,10 @@ BECAUSE `/bad` を打つのは磯貝さんの手間や。打たれた時だけ�
 30節を超えたら、同じクラスの節を統合して数を減らす（削るんやのうて畳む）。
 
 Detection: `/review-pr` の最中に上の語が出た AND 同ターンで `SKILL.md` への commit が無い = VIOLATION。
-Detection: 節を足したが `Origin:` に磯貝さんの逐語が無い（要約・言い換え）= VIOLATION。
+Detection: 節を足したが `Origin:` に持ち主の逐語が無い（要約・言い換え）= VIOLATION。
 Detection: 「次のセッションで直す」「後で足す」と書いた = VIOLATION（後回しは修復やない）。
 
-Origin: 2026-08-25 磯貝さん「badとかのスキルが実行されなくても私から文句が来たら同じミスを
+Origin: 2026-08-25 持ち主「badとかのスキルが実行されなくても私から文句が来たら同じミスを
 しないように常に自動で改善するようにして」「いちいち説明するのめんどくさいから自動でこの
 スキルは成長して欲しい」。
 
@@ -229,6 +226,8 @@ cosmetic issues written in MUST-tone AND real mischarge bugs tagged medium.
   hot paths — these lose readability AND performance, so they are not taste).
   Pre-existing debt is NEVER MUST: propose separately as follow-up (§2.1).
 - f. 画面・API・CLI・CI の設定など動きが変わる PR で、今の版（head）で撮った実機か実行の証拠が PR 本文かコメントに無い。証拠の形は、前後の動きは動画、静止点は注釈つきの画像、CLI・CI はログ。
+- g. 使う人に見える物（画面・文言・リンク・通知・操作の手順・制限）か、後で手入れが要る物（設定項目・CI を止める検査・hook・決まり）を、出どころの無いまま足す・変える・外す。見方は Appendix A の「根拠の無い変更」。
+- h. TypeScript の検査を切るコメント（`oxlint-disable`・`eslint-disable`・`biome-ignore`・`@ts-ignore`・`@ts-expect-error` など）を、差分で新しく足す。外すのは2つだけ。生成の道具が出すファイルの中の物と、規則が止める書き方そのものが仕様で要る所（制御文字を弾く正規表現など）で理由を同じ所のコメントに書いた物。`any`・非 null の `!`・型の検査を切るコメントは、理由があっても外さない。
 
 **SUGGEST gate (kouiso 2026-07-23) — emit ONLY when ALL THREE hold:**
 1. Introduced by THIS PR's diff (PR起因) — never pre-existing code
@@ -369,14 +368,14 @@ Before any review work, fetch each PR's linked Issue and exclude PRs that fail a
 | Filter | Exclude condition |
 | --- | --- |
 | PR `isDraft` | true → exclude (WIP) |
-| PR `reviewDecision` | `APPROVED` → exclude (already approved) |
+| 今の head への判定 | 下の「今の head への判定で外す」の表で決める（`reviewDecision` は問わない） |
 | Linked Issue project status | NOT `Code Review` → exclude (not ready) |
 
 Issue status fetch is a 2-step process: PR → linked Issue node ID → Issue's project items.
 
 ```bash
 # Step 1: get PR metadata + linked Issue node IDs
-gh pr view <PR_NUMBER> --repo <OWNER/REPO> --json isDraft,reviewDecision,closingIssuesReferences
+gh pr view <PR_NUMBER> --repo <OWNER/REPO> --json isDraft,reviewDecision,closingIssuesReferences,headRefOid,reviews
 # closingIssuesReferences gives Issue numbers; resolve to node IDs:
 gh api graphql -f query='{
   repository(owner:"<OWNER>", name:"<REPO>") {
@@ -398,6 +397,27 @@ gh api graphql -f query='{
     }
   }
 }'
+```
+
+**今の head への判定で外す**: 作った AI とは別のレビュー役が出した review のうち、`commit.oid` が今の `headRefOid` と同じで、`body` に下の印のどれかがある物を探し、一番新しい1つを見る。表は上から順に当て、最初に当てはまった行で決める。
+
+| 一番新しい review の印 | 扱い |
+| --- | --- |
+| 無い（review が無い・古い head への判定だけ・Approve だけで判定の行が無い） | 見る |
+| `Cross-review unavailable:` か「反証役: 未実施」のように、反証が未実施と書いてある（「判定: must 0件」が並んでいても、この行に当てる） | 外さない。2d を回せるようになっていれば、もう一度見る。まだ回せなくても、「判定: must N件」（N は1以上）が並んでいて、その review より後に作者の動きがあれば見る。どちらでもない時は同じ head に review を重ねず、「反証待ち」と報告する |
+| 「判定: must N件」（N は1以上）か `レビュアー異議あり:` | その review より後に作者の動きがあれば見る。無ければ外し、「作者待ち」と報告する |
+| 「判定: must 0件」か、結論の行の「must 0 件」 | 外す。マージの条件に数えられる判定が済んでいる |
+
+- 作者の動きは、PR の作者の名義で付いたスレッドか PR への書き込みと、PR の本文の更新。新しい commit が来た時は head が変わるので、表の1行目に当たる。
+- 作者とレビュー役が同じ名義の時は、レビュー役が出した物（review とそのインラインの指摘、出し直し、`@<author>` を付けた bot への返信）を作者の動きに数えない。bot の書き込みと、bot による本文の更新も数えない。
+- 今の判定がある事を分かったうえで、もう一度見るよう頼まれた PR は、この表では外さない。
+- 外した PR と「反証待ち」の PR は、番号と理由を1行ずつ報告する。
+
+```bash
+# 作者の動き: 上の review の submittedAt より後の物だけを見る
+gh api --paginate repos/<OWNER>/<REPO>/pulls/<PR_NUMBER>/comments --jq '.[] | [.user.login, .created_at, .pull_request_review_id, .in_reply_to_id, .body] | @json'
+gh api --paginate repos/<OWNER>/<REPO>/issues/<PR_NUMBER>/comments --jq '.[] | [.user.login, .created_at, .body] | @json'
+gh api graphql -f query='{ repository(owner:"<OWNER>", name:"<REPO>") { pullRequest(number: <PR_NUMBER>) { author { login } lastEditedAt editor { login } } } }'
 ```
 
 **Exception**: a related-PR pair (Phase 0.5b) may include a Draft side. Report to kouiso for judgment instead of auto-adding.
@@ -426,6 +446,8 @@ Classify a found PR as a likely pair if ANY of:
 - Branch name match (e.g., `feature/723_welcome-time-sale` across native + api)
 - Same issue number `#NNN` in title/body
 - Same parent epic via `closingIssuesReferences` chain
+
+見つけた PR にも 0.5a の「今の head への判定で外す」を当てる。外れる PR はマージ順を見るためだけに表へ載せ、レビューはし直さない。
 
 **Surface ALL detected pairs to kouiso at scope confirmation** with a table:
 
@@ -495,7 +517,7 @@ Every finding carries two more items.
 - 裏取り — name at least two of: **履歴**（その値を誰がいつ入れたか。`git log -S` で読む）
   / **全件**（同じ書き方がリポジトリに何箇所あるか。N of N で数える）/ **代替**（他の直し方が
   在るか、無いことを確かめたか）。値を読んだだけの指摘は出さん。
-- 判断 — 書き出しは `自分で決めた: …` か `磯貝さん判断が要る理由: …` のどちらか。
+- 判断 — 書き出しは `自分で決めた: …` か `持ち主判断が要る理由: …` のどちらか。
   後者は、自分が何を調べて何が決まらんかったかを書いた時だけ通る。
 
 **時間をかければ決まることは、自分で決めて結論だけ出す。** ワシの1分は依頼者の30分に相当する。
@@ -803,7 +825,7 @@ Launch one subagent per review dimension (or merged dimension pair, for Small sc
 
 **Before calling Agent**, parent must:
 
-1. Read the 「レビュー基準」 section of this file and copy the `[MUST]` / `[SHOULD]` / `[SUGGEST]` catalog tables as literal markdown strings (call them `MUST_CATALOG`, `SHOULD_CATALOG`, `SUGGEST_CATALOG`)
+1. Read the category-code table under Phase 3a Check 1 of this file (the single source of the catalog; the 「レビュー基準」 section has no category rows) and copy its `[MUST]` / `[SHOULD]` / `[SUGGEST]` rows as literal markdown strings (call them `MUST_CATALOG`, `SHOULD_CATALOG`, `SUGGEST_CATALOG`). Also copy the whole `**MUST = any ONE of:**` list (a–h, including every condition and exception written in each item) verbatim as `MUST_CRITERIA` — category codes alone do not carry what h covers
 2. Capture `gh pr diff <PR_NUMBER>` output as `PR_DIFF` (the literal unified diff)
 3. Capture author self-comments from Phase 1 as `AUTHOR_COMMENTS`
 4. Build `SPEC_BASELINE` from the **PBI**, not the SBI: copy the parent PBI's `AC` / `TO-BE` /
@@ -869,6 +891,8 @@ Agent({
     PBI, the PBI wins and the contradiction is itself a finding.
     
     === MANDATORY: Severity catalog (use these exact category codes) ===
+    [MUST] criteria (a–h, verbatim):
+    ${MUST_CRITERIA}
     [MUST] catalog:
     ${MUST_CATALOG}
     [SHOULD] catalog:
@@ -948,9 +972,9 @@ Gate requirements:
 公開リポジトリでも、この 2d は省略しない。
 
 - Devin Review と CodeRabbit の指摘は、Phase 2 の候補と同じ扱いで読み、この 2d の相互確認にかける。Devin Review は入力であって、2d を走らせる engine でも、2d の代わりでもない。
-- bot の指摘の取り直しはこの節の手順だけを正本にする。2d の手順 3 の前・Phase 3e の判定の直前・投稿の直前に、`gh api graphql` の query（mutation は使わない）で `reviewThreads` を取り直し、Devin Review は、visibility が `PUBLIC` の時だけ公開 API の jobs と最終 version の job-result を取り直す。
+- bot の指摘の取り直しはこの節の手順だけを正本にする。2d の手順 3 の前・Phase 3e の判定の直前・投稿の直前に、`gh api graphql` の query（mutation は使わない）で `reviewThreads` を取り直す。
 - 数える対象は、head を問わず isResolved=false の全スレッドで、isOutdated のものは別に数を書く。W は 2d の異議の数なので、bot のスレッド自体は W に入れない。bot の指摘への 2d の異議が R3 を通って残った時だけ、その異議を W に数える。
-- Devin Review が実行中か未実施なら、手元にある分で 2d を回し、帳票に「未完了」と書く。2d の開始後に届いた bot の指摘があれば、それを 2d の相互確認にかけてから 3a に戻してトリアージし直す。取り直したスレッドは、Phase 3b.5 の重複判定でも Phase 1 の取得結果に加えて照合する（同じ指摘を別スレッドの下書きにしない）。
+- 2d の開始後に届いた bot の指摘があれば、それを 2d の相互確認にかけてから 3a に戻してトリアージし直す。取り直したスレッドは、Phase 3b.5 の重複判定でも Phase 1 の取得結果に加えて照合する（同じ指摘を別スレッドの下書きにしない）。
 - 2d を回せない時（Fallback の「両方使えない」）も、`reviewThreads` の取り直しと Phase 3e 用の未解決数の取得はする。2d の出力行は `Cross-review @<sha>` か `Cross-review unavailable:` のままで、`Cross-review skipped` の行は作らない。
 
 After the unified Coverage Matrix exists (2c for Small/Medium/Large; the parent's directly-produced matrix for Trivial), cross-examine the candidate findings with Codex (a second, independent engine) BEFORE Phase 3 triage; if Codex is unavailable, a fresh read-only Claude subagent that has not seen this review runs the same rounds. Purpose: (1) refute Claude-side false positives, (2) surface misses that Claude's systematic blind spots hide. Never Devin or Grok (kouiso 2026-11-10: 「devinは点検であんまりやくにたたないから君たちのチームで動いたほうがいいよ」「1でありつつclaudeかcodex」).
@@ -1045,8 +1069,8 @@ PR そのものへの指摘（本文・タイトル・テンプレ・証跡・is
 
 | Try in order | Catalog source |
 | --- | --- |
-| `[MUST]` | BUG / SECURITY / TYPE-UNSAFE / TYPE-NONULL-ASSERT / TYPE-LOOSE / STYLE-ENUM / STYLE-NO-DESTRUCT / PERF-NAMED / DESIGN-DEEP-NEST / DESIGN-WRONG-CONTROL / DESIGN-WRONG-COLLECTION / DESIGN-DUPLICATION / MAINTAIN-MAGIC-NUM-5 / STYLE-RETURNVAL-MISUSE / CONFLICT-ARTIFACT / EVIDENCE-MISSING（Severity Decision Tree の MUST の f。この一覧に無くても落とさない） |
-| `[SHOULD]` | DESIGN-EXTRACT-FUNCTION / DESIGN-COMMON-EXTRACT-2 / PERF-OPTIONAL / NAMING-IMPROVEMENT |
+| `[MUST]` | BUG / SECURITY / TYPE-UNSAFE / TYPE-NONULL-ASSERT / TYPE-LOOSE / STYLE-ENUM / STYLE-NO-DESTRUCT / PERF-NAMED / DESIGN-DEEP-NEST / DESIGN-WRONG-CONTROL / DESIGN-WRONG-COLLECTION / DESIGN-DUPLICATION / MAINTAIN-MAGIC-NUM-5 / STYLE-RETURNVAL-MISUSE / CONFLICT-ARTIFACT / UNGROUNDED-CHANGE（MUST の g） / LINT-SUPPRESS（MUST の h） / EVIDENCE-MISSING（Severity Decision Tree の MUST の f。この一覧に無くても落とさない） |
+| `[SHOULD]` | DESIGN-EXTRACT-FUNCTION / DESIGN-COMMON-EXTRACT-2 / PERF-OPTIONAL / NAMING-IMPROVEMENT / TEST-STANDARD（Appendix A の「テストを書く・直す・消す基準」に反する物） |
 | `[SUGGEST]` | STYLE-HOIST-ARROW / MAINTAIN-MAGIC-NUM-2 / STATE-MGMT / CLEANUP-LEAK / CATCH-SWALLOW |
 | `[Q]` | intent-unclear |
 | `[IMO]` | alternative-style AND reviewee is education-target (account age < 6 months OR merged-PR count < 10 — `gh api .../users/<login>` + `gh search prs`) |
@@ -1112,7 +1136,7 @@ Origin: 2026-07-30 kouiso 「webはいままいぺーじや課金管理以外の
 
 | Condition | Adjustment |
 | --- | --- |
-| `*.test.ts` / `__tests__/` / `cypress/` / `e2e/` | -1 step (MUST→SHOULD, SHOULD→SUGGEST, etc.) |
+| `*.test.ts` / `__tests__/` / `cypress/` / `e2e/` | -1 step (MUST→SHOULD, SHOULD→SUGGEST, etc.)。TEST-STANDARD と LINT-SUPPRESS には当てない |
 | generated / lockfile / `*.snap` / `*.lock` | -1 step |
 | PR diff 外の既存コードにもとからある問題 | **drop** (scope violation) |
 | domain core / shared util / shared schema | no adjustment |
@@ -1201,7 +1225,10 @@ Mechanical branch on counts (no AI judgment). 件数は、今回投稿する指�
 | `[MUST] = 0` AND `[SHOULD] = 0` AND cross-review unresolved W = 0 AND Phase 3c の「前回の指摘が未対応」の開示が有る（画像だけの Approve body には書けない） | Phase 4a、`event: COMMENT`。Approve しない。「前回の指摘が未対応」の1行をレビュー本文に書く |
 | `[MUST] = 0` AND `[SHOULD] = 0` AND cross-review unresolved W ≥ 1 AND Phase 3c の「前回の指摘が未対応」の開示が有る | Phase 4a、`event: COMMENT`。Approve しない。未解決の異議と「前回の指摘が未対応」の1行を両方レビュー本文に書く |
 
-**`event` の決め方はこの表が唯一の正本。** 次の2つだけがこの表を上書きして `COMMENT` に落とす:
+`Cross-review unavailable:` の回は 4b に入らない。4b に当たる回は 4a の `event: COMMENT` にする。どの event でも、本文にその `Cross-review unavailable:` の行を書き、「判定: must 0件」も「must 0 件」も書かない。異議が残った回（W ≥ 1）も、どちらも書かない。
+
+**`event` の決め方はこの表が唯一の正本。** 次の3つだけがこの表を上書きして `COMMENT` に落とす:
+- 上の `Cross-review unavailable:` の回。落とすのは表が 4b を選んだ時だけ。
 - 自分が作った PR など、GitHub の仕様で `REQUEST_CHANGES` / `APPROVE` が使えない時。
 - 上の「UI unseen」の時。落とすのは表が `APPROVE` を選んだ時だけ。表が `REQUEST_CHANGES` を選んだ時は、画面を見ていなくてもそのまま出す（コードで確かめた必須修正を `COMMENT` に弱めない）。
 
@@ -1507,7 +1534,7 @@ if none remain, the new Phase 3e table decides (no findings → the Approve bran
 
 If SHA matches → proceed.
 
-Before posting, run the bot-finding refresh whose canonical procedure is in 2d. If a Devin Review or CodeRabbit finding arrived after the last cross-review refresh (a new `reviewThreads` thread, or an item in the current head's Devin `job-result` that no GitHub thread carries yet), do not post yet: send that finding back through 2d and Phase 3a, re-run Phase 3e with the finding included, then rebuild the affected comments.
+Before posting, run the bot-finding refresh whose canonical procedure is in 2d. If a Devin Review or CodeRabbit finding arrived after the last cross-review refresh (a new `reviewThreads` thread), do not post yet: send that finding back through 2d and Phase 3a, re-run Phase 3e with the finding included, then rebuild the affected comments.
 
 **Step 1 — Return the review text.** Step build-v のコードブロックをそのまま返事に書く（開示部分も丸番号ごとの指摘もまとめて）。
 
@@ -1526,7 +1553,7 @@ Before posting, run the bot-finding refresh whose canonical procedure is in 2d. 
 1. **LGTM image fetch** (2-tier fallback):
    - Tier 1: `WebFetch(url="https://lgtmeow.com/", prompt="Extract one LGTM cat image URL in the form https://lgtm-images.lgtmeow.com/<date>/<uuid>.webp. Return only the URL, nothing else.")`
    - Tier 2: if Tier 1 returns no URL or returns prose instead, use `Bash`: `curl -sL https://lgtmeow.com/ | grep -oE 'https://lgtm-images\.lgtmeow\.com/[^"'\'']+\.(webp|png|jpg|gif)' | head -1`
-   - If both fail, Approve without the image（本文は手順2の `@devin` の行と件数の行と付ける行が無い指摘と「見落とし N件」の行だけ。どれも無ければ空）.
+   - If both fail, Approve without the image（本文は手順2の「判定: must 0件」の行と `@devin` の行と件数の行と付ける行が無い指摘と「見落とし N件」の行だけ）.
 
    Retry once on transient failure per tier.
 2. **Approve body construction — image only, zero prose**:
@@ -1539,13 +1566,14 @@ Before posting, run the bot-finding refresh whose canonical procedure is in 2d. 
    never in an Approve body.
    例外は、SUGGEST 以下の指摘を今回新しく出す時だけ。画像の下に「インライン N件・本文 N件」の1行を足し、付ける行が無い指摘はその下に1件2行までで足す（Step build-h）。今回新しく出す指摘が1件も無ければ（既存スレッドへの返信だけの時も）、件数の行は書かない。2e の見落としがある時は「見落とし N件」の1行も足す。
    Devin の PR の時は、本文の先頭に `@devin` の行も書く。
+   `APPROVE` で出す時は、画像の下（画像が無い時は本文）に「判定: must 0件」の1行を必ず書く。マージできるかを見る AI は、この行で判定を見分ける。
 3. **Post**: 冒頭の Step 0 で確かめた head を使う。`POST /repos/<O>/<R>/pulls/<N>/reviews` with `commit_id`（Step 0 で確かめたレビュー対象 head）, Phase 3e の表で決めた `event`（この枝では `APPROVE`） and `body: <approve_body>`. SUGGEST 以下の指摘が残っていれば、同じ呼び出しの `comments[]`（項目は 4a Step 2 と同じ。新規スレッドだけ）に載せる。Phase 3b.5 で予約した既存のボットスレッドへの返信は、review の投稿後に 4a Step 2 と同じ返信 API（`POST /repos/<O>/<R>/pulls/<N>/comments/<COMMENT_ID>/replies`、`@<author>` 付き）で出す。`APPROVE` が使えない時（自分の PR など）は `COMMENT`。この時だけ、画像のすぐ下に結論の行「must 0 件・should 0 件。自分の PR のため承認は出さない」を1行足す。
 4. **Confirm**: 4a-post の Post-post verification を同じように行い、report the PR URL and re-display the body verbatim.
 
 **Prohibited in 4b**:
 - ANY non-image text in the Approve body — kudos, verification summary, follow-up
   request, `LGTM 🙏`. The Approve body is the image markdown line and nothing else.
-  手順2の、`@devin` の行と件数の行と付ける行が無い指摘と「見落とし N件」の行のほかは、例外は `APPROVE` が使えず `COMMENT` で出す時だけで、その時は画像の下へ
+  手順2の、「判定: must 0件」の行と `@devin` の行と件数の行と付ける行が無い指摘と「見落とし N件」の行のほかは、例外は `APPROVE` が使えず `COMMENT` で出す時だけで、その時は画像の下へ
   その結論の行を1行だけ足す。
   Check it yourself before posting (the hook was removed 2026-11-17).
 
@@ -1576,7 +1604,7 @@ For every unresolved thread, produce one row:
 `isResolved` を見て「未対応」と書くのと同じ誤りや。確かめる前に「詰まり」「ブロッカー」
 「マージへの一手」と呼ぶな。
 
-公開リポジトリの運用条件（現 head の Devin Review の完了と、Devin Review・CodeRabbit の指摘の解決）は、GitHub が強制しなくてもマージ条件として残る。下の3手は GitHub 側の強制を調べる手順なので、この運用条件を消さず、可否欄では両方を分けて書く。残高切れで Devin Review が走らない間の代わりの決まり（今の head の監督の must 0件）もここに含める。
+公開リポジトリの運用条件（「bot のレビューの扱い」の条件）は、GitHub が強制しなくてもマージ条件として残る。下の3手は GitHub 側の強制を調べる手順なので、この運用条件を消さず、可否欄では両方を分けて書く。
 
 止める仕組みを探す3手（3つとも走らせてから可否を言う）:
 
@@ -1681,7 +1709,7 @@ subagent へ渡す prompt にはこの節を貼る。
 以下のアンチパターンを発見したら**必ず指摘**：
 
 1. **TypeScript/JavaScript**
-   - `any`型の使用（型安全性の放棄）
+   - TypeScript の検査を切るコメントの追加（MUST の h）。外すのは、生成の道具が出すファイルの中の物と、規則が止める書き方そのものが仕様で要る所で理由を同じ所に書いた物だけ。`any`・非 null の `!`・型の検査を切る物は、理由があっても外さない
    - `as`による型アサーション（型ユーティリティで解決すべき）
    - ネストが深すぎる条件分岐（早期リターンで解決）
    - マジックナンバー・マジックストリング（定数化すべき）
@@ -1734,6 +1762,38 @@ PRの差分に含まれるコメントを全てチェックし、以下に該当
 1. **スコープ外の変更** - Issue/PRの目的と関係ない変更
 2. **余計なフォーマット変更** - 目的と無関係なインデント変更
 3. **不要なコードの追加** - 使われていないimport、変数、console.log
+
+### 根拠の無い変更
+
+書いた人が良かれと思って足した制限・確認画面・注意書き・検査は、本人には気づきにくい。印象で決めず、出どころをたどって決める。
+
+1. 差分が足す・変える・外す物のうち、使う人に見える物と、後で手入れが要る仕組みだけを書き出す。単体試験・E2E・コメント・動きの変わらない内部の直しは書き出さない。頼まれた物を動かすのに欠かせない部品（読み込み中と失敗の表示など）は、頼まれた物に含める。
+2. 物ごとに出どころを1つ探す。探すのは PR と、紐づく Issue と、親 PBI の本文・コメント・レビューまで。出どころになるのは、人の言葉（リンクか日付つきの引用）、実害の証拠、法令やストア規約の条文、測った数字。AI が自分の考えで書いた文は、投稿者の名義が人でも出どころにしない。
+3. 条文や規約が理由なら原文を開く。求めている範囲を超えて足した分は、出どころが無い物として扱う。
+4. 理由が「念のため」「一般的に」「利用者は〜のはず」の類なら、出どころを必ず開く。
+5. 決まった事だけが書かれ、人の言葉の引用が無い物は、MUST にせず `[Q]` で原文と日付を求める。
+
+出どころが無ければ MUST（g）。指摘には、外す行と、探した場所と、「出どころを PR 本文に写せば取り下げる」を書く。コードか再現で実在を示せる認証・権限・個人情報・課金・データ消失の穴の直しは、この節の対象にしない。
+
+### テストを書く・直す・消す基準
+
+テストは、決めた振る舞いが壊れた時に落ちるために書く。カバレッジの数字は、守られていない振る舞いを探す手がかりにだけ使う。「テストが無い」で終えず、足す入力を具体的に書く。
+
+- 本番コードの振る舞いを変えたら、同じ PR でテストを足すか直す。要らない時は、理由を PR 本文に書く。
+- 期待値は仕様・Issue から取る。実装を動かして出た値を写さない。
+- 入力は同値クラスごとに代表1件と、結果が変わる境界（下限の外・下限・上限・上限の外）を取る。失敗の経路（無効な入力・権限なし・外部の失敗）も書く。
+- その直しを守るために足したテストは、直した行を戻すと落ちることを確かめる。落ちないなら何も守っていないので、書き直すか消す。
+- mock の呼ばれ方だけを確かめず、観測できる結果を確かめる。外への送信そのものが振る舞いである所は、送った内容を確かめる。
+- 仕様が変わって守る物が無くなったテストは、理由を PR 本文に書いてから消す。
+- 落ちるテストや不安定なテストを、消す・`skip`・期待値を弱めるで緑にしない。
+
+### 証跡の監査
+
+PR 本文とコメントの証跡（動画・画像・ログ）を、差分と突き合わせて見る。証跡の決まりの正本は skill `pr-rules`。
+
+- 差分で変わった振る舞いが写っているか。別の画面・今の head より前の版・別の環境やデータの物は、証跡が無い物として扱う（MUST の f）。
+- 変わった経路の前後が欠けていれば不足。同じ画面の重複や無関係な画面の大量添付は `[SHOULD]`。
+- 点検表の印と実態が合っているか。見ていない画面や動かしていない挙動を、承認の根拠にしない。
 
 ## Inline posting is mandatory (kouiso personal, every repo)
 Every reviewer round has a poster step: findings are posted to the PR's Files changed as inline comments (`POST /pulls/{n}/reviews`, `comments[]` with path/line, `event` は Phase 3e の表で決めた値, one call per round; findings with no line in the diff go in the review body (Step build-h); one out-of-range entry in comments[] makes the whole call fail with 422), as a human reviewer would. A reviewer that only returns findings (JSON) to an orchestrator is not a review unless the caller posts them inline. Fixes are answered in the inline threads, never silently. This applies to every PR review, hand-written Workflows included, not only when this skill or a repo code-review skill runs. A script or prompt must contain `POST /pulls/{n}/reviews` with `comments`, or the literal line `inline-post: caller`. Check it yourself before launch (the hook was removed 2026-11-17). Origin: 2026-10-28 kouiso, a Workflow posted only a final LGTM.

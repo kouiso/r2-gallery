@@ -120,3 +120,21 @@ jobs:
         run: |
           echo "head: $(git rev-parse HEAD)"
           node .github/ci/run.mjs fast
+
+  web:
+    runs-on: ${{ vars.RUNNER_LINUX || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - id: fver
+        run: echo "v=$(cat flutter/.flutter-version)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ steps.fver.outputs.v }}
+          cache: true
+      - name: web build
+        working-directory: flutter
+        run: |
+          flutter pub get
+          echo "head: $(git rev-parse HEAD)"
+          flutter build web --release

@@ -1209,7 +1209,9 @@ class AppState extends ChangeNotifier {
     } on Object catch (e) {
       if (!current()) return false;
       final refused = e is ApiError && (e.status == 400 || e.status == 403);
-      final denied = refused && e is ApiError && e.code == 'access_denied';
+      final denied = e is ApiError &&
+          (e.status == 400 || e.status == 403) &&
+          e.code == 'access_denied';
       captureAccessError = denied
           ? 'Cloudflare Access で許可されていません'
           : refused

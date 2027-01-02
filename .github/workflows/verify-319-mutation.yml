@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        drop: [none, persistence, pipwait, unseen, relock, android-only, carry, reread, old-lib]
+        drop: [none, persistence, pipwait, unseen, relock, android-only, carry, reread, keepresume, keeppip, corrupt, old-lib]
     name: drop-${{ matrix.drop }}
     steps:
       - uses: actions/checkout@v7
@@ -50,8 +50,13 @@ jobs:
                   "_suspendDue = false;\n    if (foreground) {\n    } else if",
               )],
               "reread": [("if (_restoreFailed) await _mergeStored();", "")],
+              "keepresume": [("_resume = _resume || controller.value.isPlaying;", "_resume = controller.value.isPlaying;")],
+              "keeppip": [("!(_unseen && !mayPlayHere) || ", "true || ")],
+              "corrupt": [("} on FormatException {", "} on StateError {")],
               "old-lib": [],
           }[os.environ["DROP"]]
+          if os.environ["DROP"] == "corrupt":
+              path = "flutter/lib/src/playback/mobile_playback.dart"
           text = open(path, encoding="utf-8").read()
           for old, new in edits:
               assert text.count(old) == 1, old

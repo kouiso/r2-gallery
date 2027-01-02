@@ -38,6 +38,9 @@ updates:
       # 2.1.7 以降は Dart 3.13（Flutter 3.47）以上を要求するため、Flutter 3.44.6 では pub get が解けない。
       - dependency-name: "path_provider"
         versions: [">= 2.1.7"]
+      # 4.14.0 以降は JPEG の復号が変わり、保存済みの署名とずれるため、署名の方式（alg）を上げるまで出さない。
+      - dependency-name: "image"
+        versions: [">= 4.14.0"]
     groups:
       minor-patch:
         applies-to: version-updates

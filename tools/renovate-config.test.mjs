@@ -11,8 +11,8 @@ function rule(packageName) {
 }
 
 describe("renovate config", () => {
-  it("covers npm, Flutter pub, and GitHub Actions only", () => {
-    expect(config.enabledManagers).toEqual(["npm", "pub", "github-actions"]);
+  it("covers npm, and Flutter pub only", () => {
+    expect(config.enabledManagers).toEqual(["npm", "pub"]);
   });
 
   it("runs monthly before 09:00 in Japan and waits three days", () => {
@@ -21,9 +21,9 @@ describe("renovate config", () => {
     expect(config.minimumReleaseAge).toBe("3 days");
   });
 
-  it("caps open PRs at six across all managers", () => {
-    // 旧 Dependabot は ecosystem ごとに2本まで。Renovate は全 manager で数えるので、上限が消えないよう値を固定する。
-    expect(config.prConcurrentLimit).toBe(6);
+  it("caps open PRs at four across npm and pub", () => {
+    // 旧 Dependabot は ecosystem ごとに2本まで。Renovate は npm と pub を合わせて数えるので4本に固定する。
+    expect(config.prConcurrentLimit).toBe(4);
   });
 
   it("groups minor and patch updates into one PR", () => {

@@ -1,0 +1,18 @@
+# npm と pub は Renovate（renovate.json）が見る。GitHub Actions の部品だけ Dependabot に残す。
+# なぜ: Renovate が使う GITHUB_TOKEN では workflow のファイルを直せない。
+# 月1回（月初・日本時間）、公開から3日たった版だけを、同時に2本まで出す。
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+      time: "09:00"
+      timezone: "Asia/Tokyo"
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 2
+    groups:
+      minor-patch:
+        applies-to: version-updates
+        update-types: ["minor", "patch"]

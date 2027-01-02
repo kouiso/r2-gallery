@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
@@ -8,8 +9,31 @@ import 'package:video_player/video_player.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
 import '../state/app_state.dart';
+import '../store/kv.dart';
 import 'playback_session.dart';
 import 'player_platform_tap.dart';
+
+/// 鍵は接続先と写真の名前を含むので、端末の安全な保存先へ置く。
+class KvBackgroundOffStore implements BackgroundOffStore {
+  const KvBackgroundOffStore();
+
+  @override
+  Future<Set<String>> read() async {
+    final raw = await Kv.get(Keys.backgroundOff);
+    if (raw == null) return const {};
+    // 壊れた控えは読み直しても直らないので、空として次の切り替えで書き直す。
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is List ? decoded.whereType<String>().toSet() : const {};
+    } on FormatException {
+      return const {};
+    }
+  }
+
+  @override
+  Future<void> write(Set<String> keys) =>
+      Kv.set(Keys.backgroundOff, jsonEncode(keys.toList()));
+}
 
 class MobilePlayback {
   static PlaybackCoordinator? coordinator;
@@ -30,8 +54,12 @@ class MobilePlayback {
     if (!isMobile || coordinator != null) return;
     final audio = await AudioSession.instance;
     final port = NativePlaybackPort(audio);
-    final owner = PlaybackCoordinator(port);
+    final owner = PlaybackCoordinator(
+      port,
+      offStore: const KvBackgroundOffStore(),
+    );
     port.coordinator = owner;
+    await owner.restoreBackgroundPreferences();
     final tap = PlayerPlatformTap(VideoPlayerPlatform.instance, (id, creating) {
       if (creating is PlaybackSession) creating.nativePlayerId = id;
     });
@@ -179,7 +207,10 @@ class NativePlaybackPort implements PlaybackPort {
         // video_player の初期化後に設定し、iOS側も別の音声と混ぜない方針に揃える。
         await audio.configure(const AudioSessionConfiguration.music());
       }
-      return await audio.setActive(active);
+      final granted = await audio.setActive(active);
+      // 断られた要求がプラグインに残ると、次は OS に聞かず成功が返るので消す。
+      if (active && !granted) await audio.setActive(false);
+      return granted;
     } catch (_) {
       return false;
     }
@@ -285,6 +316,7 @@ class PlaybackBinding {
     required VideoPlayerController controller,
     required AppState? app,
     String? library,
+    String? mediaKey,
     PlaybackCoordinator? coordinator,
     bool Function()? canAccess,
   }) {
@@ -299,6 +331,11 @@ class PlaybackBinding {
                 account == app.offlineAccountId &&
                 app.connected &&
                 (app.locked || (lib != null && app.canReadOffline(lib)))));
+    // 署名URLではなく接続先ごとの media へ結び付ける。account/lib/key へ区切り文字が
+    // 入っても別の組と衝突しないよう、長さを前置した形にする。
+    final preferenceKey = lib != null && mediaKey != null
+        ? '${account?.length ?? 0}:${account ?? ''}${lib.length}:$lib$mediaKey'
+        : null;
     late PlaybackSession session;
     session = owner.create(
       controller: controller,
@@ -316,6 +353,7 @@ class PlaybackBinding {
       onPipBackground: () => app?.onBackground(),
       canEnterPip: () => app == null || !app.canLock || app.relockGraceMs > 0,
       isLocked: () => app?.locked ?? false,
+      backgroundPreferenceKey: preferenceKey,
     );
     void changed() => session.authorizationChanged(
       connectionChanged: !connectionValid(),

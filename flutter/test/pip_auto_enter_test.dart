@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:r2_gallery/src/playback/mobile_playback.dart';
@@ -27,6 +28,20 @@ PlaybackSession _make(
   canEnterPip: canEnter,
   isLocked: locked,
 );
+
+/// エンジンと同じく、前の通知の処理を待たずに続けて送る。
+Future<void> _send(PlaybackSession session, List<AppLifecycleState> states) =>
+    Future.wait([for (final state in states) session.lifecycle(state)]);
+
+/// 小窓の返事を [answer] まで返さない。
+class _SlowPip extends FakePlaybackPort {
+  final answer = Completer<void>();
+  @override
+  Future<bool> enterPip(PlaybackSession session, Rect rect) async {
+    await answer.future;
+    return super.enterPip(session, rect);
+  }
+}
 
 bool _everArmed(FakePlaybackPort port) => port.arms.any((a) => a.$1);
 
@@ -114,6 +129,47 @@ void main() {
       await session.close();
     });
 
+    test('背景再生を切ると入る設定が外れ、戻すと付き直す', () async {
+      final port = FakePlaybackPort();
+      final session = _make(port, FakeVideo());
+      await session.initialize();
+      await session.play();
+      expect(port.arms.last, (true, 16, 9));
+      await session.setBackgroundAllowed(false);
+      expect(port.arms.last.$1, isFalse);
+      await session.setBackgroundAllowed(true);
+      expect(port.arms.last, (true, 16, 9));
+      await session.close();
+    });
+
+    test('背景再生を切った動画は自動小窓へ入らず、inactive で止まる', () async {
+      final port = FakePlaybackPort();
+      final video = FakeVideo();
+      final session = _make(port, video);
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      await session.lifecycle(AppLifecycleState.inactive);
+      expect(video.value.isPlaying, isFalse);
+      expect(session.pip, isFalse);
+      expect(session.pipPending, isFalse);
+      await session.close();
+    });
+
+    test('背景再生を切っても、ボタンで頼んだ小窓には入れる', () async {
+      final port = FakePlaybackPort();
+      final video = FakeVideo();
+      final session = _make(port, video);
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      expect(await session.enterPip(_rect), isTrue);
+      session.pipChanged(true);
+      expect(session.pip, isTrue);
+      expect(video.value.isPlaying, isTrue);
+      await session.close();
+    });
+
     test('終了後・失敗後は入る設定が外れる', () async {
       for (final failed in [false, true]) {
         final port = FakePlaybackPort();
@@ -177,7 +233,7 @@ void main() {
       await session.close();
     });
 
-    testWidgets('OS に断られたら 2 秒後に従来の動き（一時停止）へ戻り、エラーは出さない', (tester) async {
+    testWidgets('OS に断られても待ちの後は音声の背景再生へ残り、エラーは出さない', (tester) async {
       final port = FakePlaybackPort();
       final video = FakeVideo();
       final session = _make(port, video);
@@ -186,21 +242,332 @@ void main() {
       await session.lifecycle(AppLifecycleState.inactive);
       expect(video.value.isPlaying, isTrue);
       await tester.pump(const Duration(seconds: 3));
-      expect(video.value.isPlaying, isFalse);
+      expect(video.value.isPlaying, isTrue);
       expect(session.message, isNull);
       expect(session.pip, isFalse);
       await session.close();
     });
 
-    test('入る設定でない時（毎回ロック）は従来どおりすぐ止まる', () async {
+    testWidgets('自動の小窓の通知が 2 秒より遅れても、閉じずに受け入れる', (tester) async {
       final port = FakePlaybackPort();
       final video = FakeVideo();
-      final session = _make(port, video, canEnter: () => false);
+      final session = _make(port, video);
       await session.initialize();
       await session.play();
       await session.lifecycle(AppLifecycleState.inactive);
-      expect(video.value.isPlaying, isFalse);
+      await tester.pump(const Duration(milliseconds: 2500));
+      session.pipChanged(true);
+      expect(session.pip, isTrue);
+      expect(port.exits, 0);
+      expect(video.value.isPlaying, isTrue);
       await session.close();
+    });
+
+    test('背景再生を切って小窓を頼んだ後に画面が消えたら止まり、点け直せば小窓で再生できる', () async {
+      final port = FakePlaybackPort();
+      final video = FakeVideo();
+      final session = _make(port, video);
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      await session.enterPip(_rect);
+      session.pipChanged(true);
+      await session.lifecycle(AppLifecycleState.inactive);
+      expect(video.value.isPlaying, isTrue);
+      await _send(session, [
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]);
+      expect(video.value.isPlaying, isFalse);
+      expect(port.focus, isFalse);
+      await session.play();
+      expect(video.value.isPlaying, isFalse, reason: '画面が消えている間は鳴らさない');
+      await _send(session, [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+      ]);
+      await session.play();
+      expect(video.value.isPlaying, isTrue);
+      await session.close();
+    });
+
+    test('背景再生を切った小窓で画面を2回消しても、アプリへ戻れば再生を続ける', () async {
+      final port = FakePlaybackPort();
+      final video = FakeVideo();
+      final session = _make(port, video);
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      await session.enterPip(_rect);
+      session.pipChanged(true);
+      await session.lifecycle(AppLifecycleState.inactive);
+      for (var i = 0; i < 2; i++) {
+        await _send(session, [
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+        ]);
+        expect(video.value.isPlaying, isFalse);
+        await _send(session, [
+          AppLifecycleState.hidden,
+          AppLifecycleState.inactive,
+        ]);
+      }
+      session.pipChanged(false, restoring: true);
+      await session.lifecycle(AppLifecycleState.resumed);
+      expect(video.value.isPlaying, isTrue);
+      await session.close();
+    });
+
+    test('小窓を頼んだ直後に画面が消えても、小窓は閉じずに音だけ止める', () async {
+      final port = _SlowPip();
+      final video = FakeVideo();
+      final session = _make(port, video);
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      final entered = session.enterPip(_rect);
+      await Future<void>.delayed(Duration.zero);
+      await _send(session, [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]);
+      port.answer.complete();
+      expect(await entered, isTrue);
+      expect(port.exits, 0);
+      expect(video.value.isPlaying, isFalse);
+      expect(port.focus, isFalse);
+      session.pipChanged(true);
+      await _send(session, [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+      ]);
+      await session.play();
+      expect(video.value.isPlaying, isTrue);
+      await session.close();
+    });
+
+    test('画面が消えている間に小窓を断られても、戻れば続きから再生する', () async {
+      final port = _SlowPip()..refuse = true;
+      final video = FakeVideo();
+      final session = _make(port, video);
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      final entered = session.enterPip(_rect);
+      await Future<void>.delayed(Duration.zero);
+      await _send(session, [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]);
+      port.answer.complete();
+      expect(await entered, isFalse);
+      expect(video.value.isPlaying, isFalse);
+      await _send(session, [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]);
+      expect(video.value.isPlaying, isTrue);
+      expect(session.message, isNull);
+      await session.close();
+    });
+
+    testWidgets('小窓の開始通知が画面の消えた間に遅れても、小窓は閉じない', (tester) async {
+      final port = FakePlaybackPort();
+      final video = FakeVideo();
+      final session = _make(port, video);
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      await session.enterPip(_rect);
+      await _send(session, [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]);
+      await tester.pump(const Duration(seconds: 4));
+      expect(port.exits, 0);
+      expect(session.pipPending, isTrue);
+      session.pipChanged(true);
+      await _send(session, [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+      ]);
+      await session.play();
+      expect(video.value.isPlaying, isTrue);
+      expect(port.exits, 0);
+      await session.close();
+    });
+
+    testWidgets('小窓の開始通知が来ないままアプリへ戻ったら、待ちを終えて操作ボタンへ戻す', (tester) async {
+      final port = FakePlaybackPort();
+      final session = _make(port, FakeVideo());
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      await session.enterPip(_rect);
+      await _send(session, [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]);
+      await tester.pump(const Duration(seconds: 4));
+      await _send(session, [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]);
+      await tester.pump(const Duration(seconds: 4));
+      expect(session.pipPending, isFalse, reason: '操作ボタンを隠す待ちを残さない');
+      expect(port.exits, 1);
+      await session.close();
+    });
+
+    testWidgets('開始通知が来ないまま resumed まで戻ると、画面の操作ボタンが出る', (tester) async {
+      final port = FakePlaybackPort();
+      final owner = PlaybackCoordinator(port);
+      final video = FakeVideo();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: Scaffold(
+            body: VideoView(
+              url: 'https://fixture.invalid/pending-pip.mp4',
+              controllerFactory: (_) => video,
+              playbackCoordinator: owner,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      final session = owner.current!;
+      await session.setBackgroundAllowed(false);
+      expect(find.byKey(const ValueKey('pip-button')), findsOneWidget);
+      await session.enterPip(_rect);
+      await tester.pump();
+      expect(session.pipPending, isTrue);
+      expect(find.byKey(const ValueKey('pip-button')), findsNothing);
+      await _send(session, [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]);
+      await tester.pump(const Duration(seconds: 4));
+      await _send(session, [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump();
+      expect(session.pipPending, isFalse);
+      expect(find.byKey(const ValueKey('video-gestures')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('video-gestures')));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const ValueKey('pip-button')), findsOneWidget);
+    });
+
+    test('画面が消えて戻るまでの通知が続けて届いても、戻れば再生を続ける', () async {
+      final video = FakeVideo();
+      final session = _make(FakePlaybackPort(), video);
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      await session.enterPip(_rect);
+      session.pipChanged(true);
+      await session.lifecycle(AppLifecycleState.inactive);
+      await _send(session, [
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]);
+      expect(video.value.isPlaying, isFalse);
+      await _send(session, [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]);
+      expect(video.value.isPlaying, isTrue);
+      await _send(session, [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]);
+      expect(video.value.isPlaying, isTrue);
+      await session.close();
+    });
+
+    test('背景再生を切った動画は、裏へ回る通知が続けて届いても止まる', () async {
+      final port = FakePlaybackPort();
+      final video = FakeVideo();
+      final session = _make(port, video);
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      await _send(session, [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]);
+      expect(video.value.isPlaying, isFalse);
+      expect(port.focus, isFalse);
+      await session.close();
+    });
+
+    test('iOS の小窓は paused になるので、背景再生を切っていても止めない', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final video = FakeVideo();
+      final session = _make(FakePlaybackPort(), video);
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      await session.enterPip(_rect);
+      session.pipChanged(true);
+      await session.lifecycle(AppLifecycleState.inactive);
+      await _send(session, [
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]);
+      expect(video.value.isPlaying, isTrue);
+      await session.close();
+    });
+
+    testWidgets('毎回ロックは、裏に回り切った時点で停止してロックする', (tester) async {
+      // 猶予が無制限の偽物では実際の動きにならないので、AppState の猶予をそのまま使う
+      final app = _App(_Clock())
+        ..connected = true
+        ..hasPin = true
+        ..relockGraceMs = 0;
+      final port = FakePlaybackPort();
+      final video = FakeVideo();
+      final binding = PlaybackBinding.attach(
+        controller: video,
+        app: app,
+        library: 'lib',
+        coordinator: PlaybackCoordinator(port),
+      )!;
+      final session = binding.session;
+      try {
+        await session.initialize();
+        await session.play();
+        await session.lifecycle(AppLifecycleState.inactive);
+        expect(video.value.isPlaying, isTrue, reason: 'inactive だけでは止めない');
+        app.onBackground();
+        await session.lifecycle(AppLifecycleState.paused);
+        await tester.pump(const Duration(milliseconds: 2));
+        await tester.pump();
+        expect(app.locked, isTrue);
+        expect(video.value.isPlaying, isFalse);
+      } finally {
+        await binding.close();
+        app.dispose();
+      }
     });
 
     test('頼んでいない小窓は、入る設定でなければ閉じる', () async {
@@ -284,7 +651,7 @@ void main() {
       await session.close();
     });
 
-    test('native が「×」と決めたら、すぐ止めて背景再生も切る', () async {
+    test('native が「×」と決めたら、すぐ止める。背景再生の選択は変えない', () async {
       final port = FakePlaybackPort();
       final video = FakeVideo();
       final session = _make(port, video);
@@ -296,8 +663,41 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(video.value.isPlaying, isFalse);
       expect(port.bound, isNull);
+      expect(session.backgroundAllowed, isTrue);
       await session.close();
     });
+
+    for (final allowed in [false, true]) {
+      testWidgets(
+        allowed
+            ? '背景再生を入れた動画は、小窓を戻す途中に画面を消しても鳴り続ける'
+            : '背景再生を切った動画は、小窓を戻す途中に画面を消すと止まる',
+        (tester) async {
+          final port = FakePlaybackPort();
+          final video = FakeVideo();
+          final session = _make(port, video);
+          await session.initialize();
+          await session.play();
+          await session.setBackgroundAllowed(allowed);
+          await session.enterPip(_rect);
+          await session.lifecycle(AppLifecycleState.inactive);
+          session.pipChanged(true);
+          session.pipChanged(false, restoring: true);
+          await _send(session, [
+            AppLifecycleState.hidden,
+            AppLifecycleState.paused,
+          ]);
+          expect(video.value.isPlaying, allowed);
+          await _send(session, [
+            AppLifecycleState.hidden,
+            AppLifecycleState.inactive,
+            AppLifecycleState.resumed,
+          ]);
+          expect(video.value.isPlaying, isTrue);
+          await session.close();
+        },
+      );
+    }
 
     testWidgets('古い経路（値が無い）は従来の 250ms 判定を保険に残す', (tester) async {
       final port = FakePlaybackPort();
@@ -310,6 +710,7 @@ void main() {
       session.pipChanged(false);
       await tester.pump(const Duration(milliseconds: 300));
       expect(video.value.isPlaying, isFalse);
+      expect(session.backgroundAllowed, isTrue);
       await session.close();
     });
   });
@@ -399,7 +800,11 @@ void main() {
       session.pipChanged(true);
       video.value = video.value.copyWith(isPlaying: false, isCompleted: true);
       await Future<void>.delayed(const Duration(milliseconds: 10));
-      expect(port.bound, isNull, reason: '終了で clear 済み（native の snapshot は null）');
+      expect(
+        port.bound,
+        isNull,
+        reason: '終了で clear 済み（native の snapshot は null）',
+      );
       expect(port.pipSession, session.id);
       session.authorizationChanged(connectionChanged: false, locked: true);
       await Future<void>.delayed(const Duration(milliseconds: 10));
@@ -509,6 +914,36 @@ void main() {
       await session.lifecycle(AppLifecycleState.resumed);
       await tester.pump();
       expect(find.text('再生が終了しました'), findsOneWidget);
+    });
+
+    testWidgets('開始通知が来ないまま画面が消えて再生が終わっても、戻るとリプレイが出る', (tester) async {
+      final (owner, _, video) = await pumpView(tester);
+      final session = owner.current!;
+      await session.enterPip(_rect);
+      await tester.pump();
+      expect(find.byTooltip('再生方法'), findsNothing);
+      await _send(session, [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]);
+      video.value = video.value.copyWith(
+        isPlaying: false,
+        isCompleted: true,
+        position: video.value.duration,
+      );
+      await tester.pump(const Duration(seconds: 4));
+      await _send(session, [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump();
+      expect(session.pipPending, isFalse);
+      // 終了表示の時は操作バーでなくリプレイが出る。
+      expect(find.text('再生が終了しました'), findsOneWidget);
+      expect(find.byIcon(Icons.replay), findsOneWidget);
     });
 
     testWidgets('許可が無い時は理由と「設定を開く」を出し、押すと設定へ行く', (tester) async {

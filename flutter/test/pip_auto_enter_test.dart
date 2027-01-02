@@ -141,6 +141,20 @@ void main() {
       await session.close();
     });
 
+    test('背景再生を切っても、ボタンで頼んだ小窓には入れる', () async {
+      final port = FakePlaybackPort();
+      final video = FakeVideo();
+      final session = _make(port, video);
+      await session.initialize();
+      await session.play();
+      await session.setBackgroundAllowed(false);
+      expect(await session.enterPip(_rect), isTrue);
+      session.pipChanged(true);
+      expect(session.pip, isTrue);
+      expect(video.value.isPlaying, isTrue);
+      await session.close();
+    });
+
     test('終了後・失敗後は入る設定が外れる', () async {
       for (final failed in [false, true]) {
         final port = FakePlaybackPort();

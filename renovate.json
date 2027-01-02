@@ -6,6 +6,7 @@
   "enabledManagers": ["npm", "pub"],
   "minimumReleaseAge": "3 days",
   "prConcurrentLimit": 4,
+  "fetchChangeLogs": "off",
   "packageRules": [
     {
       "description": "pub は ^ の範囲内の新しい版を replace では出さないので、下限を上げて出す",

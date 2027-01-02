@@ -2,6 +2,7 @@ name: Renovate
 
 # なぜ: GitHub App を入れずに依存の更新 PR を作るため。いつ PR を出すかは renovate.json の schedule が決める。
 # PR を作るには、リポジトリの設定「Allow GitHub Actions to create and approve pull requests」が要る。
+# 作られた PR の CI は、PR の画面で「Approve workflows to run」を押すまで動かない。PR が更新されるたびに押す。
 on:
   schedule:
     - cron: "7 16,18,20 * * *" # 毎日 01:07・03:07・05:07 JST (schedule の枠が9時までなので1回抜けても拾う)

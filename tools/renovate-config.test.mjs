@@ -26,6 +26,11 @@ describe("renovate config", () => {
     expect(config.prConcurrentLimit).toBe(4);
   });
 
+  it("keeps release notes out of PR bodies", () => {
+    // リリースノートの語で PR 本文の検査が赤になるのを防ぐ。
+    expect(config.fetchChangeLogs).toBe("off");
+  });
+
   it("groups minor and patch updates into one PR", () => {
     const group = config.packageRules.find((r) => r.groupName === "minor-patch");
     expect(group, "minor-patch の group の規則が renovate.json に無い").toBeDefined();

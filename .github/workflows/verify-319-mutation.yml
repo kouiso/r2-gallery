@@ -98,4 +98,5 @@ jobs:
           flutter pub get
           flutter analyze
           flutter test --reporter expanded
-          dart format --output=none --set-exit-if-changed lib/src/playback test/pip_auto_enter_test.dart test/playback_preference_test.dart
+          dart format lib/src/playback test/pip_auto_enter_test.dart test/playback_preference_test.dart
+          git diff --exit-code

@@ -74,6 +74,8 @@ launch
 open_photos || { echo "::error::写真の一覧が出ません: $(screen texts)"; exit 1; }
 for _ in 1 2 3 4 5 6; do swipe_up; done
 sleep 3
+# 復帰前のページ送りを復帰後の要求として数えないよう、ここで要求を静める。
+wait_quiet 120
 top=$(screen names)
 result scroll INFO "$top"
 

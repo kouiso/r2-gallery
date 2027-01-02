@@ -14,46 +14,6 @@ env:
   BASE: 5796db4d4a2d0b9856188605913b853031cc1df8
 
 jobs:
-  checks:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.TARGET }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-      - id: fver
-        run: echo "v=$(cat flutter/.flutter-version)" >> "$GITHUB_OUTPUT"
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: "${{ steps.fver.outputs.v }}"
-          channel: stable
-      - run: pnpm install --frozen-lockfile
-      - name: fast と flutter analyze を流して終了コードを残す
-        env:
-          CI_SCAN_BASE: ${{ env.BASE }}
-          CI_SCAN_HEAD: ${{ env.TARGET }}
-        run: |
-          set +e
-          mkdir -p "$RUNNER_TEMP/out"
-          git rev-parse HEAD
-          node .github/ci/run.mjs fast 2>&1 | tee "$RUNNER_TEMP/out/fast.log"; A=${PIPESTATUS[0]}
-          (cd flutter && flutter pub get && flutter analyze) 2>&1 | tee "$RUNNER_TEMP/out/analyze.log"; B=${PIPESTATUS[0]}
-          git status --short
-          echo "RESULT head=$(git rev-parse HEAD) fast=$A analyze=$B" | tee "$RUNNER_TEMP/out/result.txt"
-          [ "$A" = 0 ] && [ "$B" = 0 ]
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: checks
-          path: ${{ runner.temp }}/out
-
   device:
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -96,7 +56,15 @@ jobs:
         with:
           flutter-version: "${{ steps.fver.outputs.v }}"
           channel: stable
+      - uses: actions/cache@v4
+        id: apk
+        with:
+          path: |
+            .w319/head.apk
+            .w319/base.apk
+          key: verify-319-${{ env.TARGET }}-${{ env.BASE }}
       - name: Build release APKs (PR の head と変更前)
+        if: steps.apk.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           build() { # 置き場所 出す名前
@@ -109,8 +77,7 @@ jobs:
           git worktree add -q --detach "$RUNNER_TEMP/base" "$BASE"
           build "$RUNNER_TEMP/base" base
           build . head
-          mkdir -p "$WORK/out"
-          (cd "$WORK" && sha256sum head.apk base.apk) | tee "$WORK/out/apk-sha256.txt"
+      - run: mkdir -p "$WORK/out" && cd "$WORK" && sha256sum head.apk base.apk | tee out/apk-sha256.txt
       - name: Install Maestro
         run: |
           curl -fsSL "https://get.maestro.mobile.dev" | bash

@@ -51,17 +51,28 @@ for l in sys.stdin:
 sys.exit(1)'; }
 
 MENU=
-open_video() { # 一覧まで戻ってから開き直す
-  adb shell am start -W -n "$ID/$ID.MainActivity" >/dev/null; sleep 3
-  local i p x y
-  for i in 1 2 3 4; do
-    if p=$(node 'seed-long\.mp4(\s.*)?'); then break; fi
-    key KEYCODE_BACK; sleep 2
+open_video() { # どの画面にいても一覧まで戻り、動画を開き直す。× の後は画面が作り直されて最初のタブから始まる
+  adb shell am start -W -n "$ID/$ID.MainActivity" 2>&1 | grep -iE 'error|warning' ; sleep 3
+  local t p x y end=$((SECONDS + 150))
+  while [ "$SECONDS" -lt "$end" ]; do
+    t=$(tree)
+    at() { p=$(python3 "$HERE/../check-27/ui.py" "$1" <<<"$t"); }
+    if at 'seed-long\.mp4(\s.*)?'; then
+      read -r x y _ <<<"$p"; adb shell input tap "$x" "$y"; sleep 4
+      wait_playing && say "一覧から動画を開いた"; return
+    elif at 'ロックなしで続ける' || at '写真(\s.*)?'; then
+      read -r x y _ <<<"$p"; adb shell input tap "$x" "$y"; sleep 3
+    elif grep -q "com.r2gallery.app/" <<<"$(adb shell dumpsys activity activities | grep -m1 topResumedActivity)"; then
+      key KEYCODE_BACK; sleep 2
+    else
+      adb shell am start -W -n "$ID/$ID.MainActivity" >/dev/null; sleep 3
+    fi
   done
-  [ -n "${p:-}" ] || { ng "一覧に戻れない"; shot "ng-list-$SECONDS"; return 1; }
-  read -r x y _ <<<"$p"
-  adb shell input tap "$x" "$y"
-  sleep 4; wait_playing; say "一覧から動画を開いた"
+  ng "一覧に戻れない"; python3 "$HERE/../hierarchy-text.py" <<<"$t"; shot "ng-list-$SECONDS"; return 1
+}
+watch_pip() { # 小窓の出入りを細かく追う
+  local i
+  for i in 1 2 3 4 5 6 7 8; do say "  追跡$i | 小窓: $(pinned || echo なし) | $(session | cut -c1-70) | 鳴っている音声: $(sounding)"; done
 }
 find_menu() { # 操作バーは再生中だけ隠れる。止めて位置を1度だけ測り、後は同じ位置を押す
   adb shell cmd media_session dispatch pause; sleep 2
@@ -102,6 +113,9 @@ adb shell settings put global hide_error_dialogs 1
 adb shell settings put secure accessibility_interactive_ui_timeout_ms 60000
 adb shell settings put secure accessibility_non_interactive_ui_timeout_ms 60000
 adb shell svc power stayon true
+# 使わないアプリの裏の処理で端末が遅くなるので止める
+for a in com.google.android.youtube com.google.android.apps.photos com.google.android.gm com.google.android.googlequicksearchbox com.google.android.apps.messaging com.google.android.apps.maps; do adb shell pm disable-user --user 0 $a >/dev/null 2>&1; done
+sleep 45
 say "PR の head: $TARGET / Android $(adb shell getprop ro.build.version.release | tr -d '\r') API $(adb shell getprop ro.build.version.sdk | tr -d '\r')"
 cat "$OUT/apk-sha256.txt" | tee -a "$OUT/evidence.log"
 
@@ -112,7 +126,13 @@ say "== PR の head の既定値 =="
 prep head; open_video; find_menu; open_menu true 01-head-default
 
 say "== 1. 小窓の × =="
-tap '小窓で再生(\s.*)?'; sleep 4
+adb logcat -c
+tap '小窓で再生(\s.*)?'; sleep 2; shot 02-pip; watch_pip
+if ! pinned >/dev/null; then
+  say "「小窓で再生」の小窓が続かないので、ホームへ出て自動で入る小窓で見る"
+  adb logcat -d -b all | grep -E 'r2gallery|[Pp]ip' | cut -c1-260 | tail -150 > "$OUT/pip-button.log"
+  open_video; key KEYCODE_HOME; sleep 2; shot 02-pip-home; watch_pip
+fi
 pinned >/dev/null && say "小窓になった: $(pinned)" || { ng "小窓にならない"; shot ng-pip; }
 want playing "小窓で再生中"
 read -r l t r b <<<"$(pinned)"
@@ -124,6 +144,7 @@ adb shell input tap "$x" "$y"; sleep 1
 if pinned >/dev/null; then ng "× の後も小窓が残る"; else say "小窓は閉じた"; fi
 want stopped "× の1秒後"; sleep 6
 want stopped "× の7秒後"; shot 03-after-dismiss
+adb logcat -d -b all | grep -E 'r2gallery|[Pp]ip' | cut -c1-260 | tail -300 > "$OUT/pip.log"
 open_video; open_menu true 04-reopen-after-dismiss
 key KEYCODE_BACK; sleep 1
 

@@ -412,7 +412,8 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   Future<void> _suspendForBackground() async {
-    _resume = controller.value.isPlaying;
+    // 止まったまま画面をもう一度消しても、戻った時に再開する印は消さない。
+    _resume = _resume || controller.value.isPlaying;
     ++_intent;
     await controller.pause();
     await _focusRun;
@@ -516,9 +517,13 @@ class PlaybackSession extends ChangeNotifier {
       final accepted = await _port.enterPip(this, rect);
       if (!live) return false;
       if (!await _allowed(intent)) {
-        pipPending = false;
-        await _port.exitPip(this);
-        return false;
+        // 画面が消えて見えないだけの時に小窓を閉じると native がアプリの画面ごと終えるので、音だけ止める。
+        if (!(_unseen && !mayPlayHere) || !await _authorize()) {
+          pipPending = false;
+          await _port.exitPip(this);
+          return false;
+        }
+        await _suspendForBackground();
       }
       if (!accepted) {
         pipPending = false;

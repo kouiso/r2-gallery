@@ -56,5 +56,7 @@ describe("dependabot config", () => {
     expect(npm).toContain('versions: [">= 0.13.0"]');
     expect(pub).toContain('dependency-name: "cached_network_image"');
     expect(pub).toContain('versions: [">= 4.0.4"]');
+    expect(pub).toContain('dependency-name: "path_provider"');
+    expect(pub).toContain('versions: [">= 2.1.7"]');
   });
 });
